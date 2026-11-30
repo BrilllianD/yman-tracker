@@ -64,6 +64,12 @@ implementer must not change any rule here without changing the server's document
     commits, so the fallback extrapolates to at most about 2.7 s per `ls -a --json` call, and
     only for trackers with tasks closed before this release. One `git log` per task would be
     20,000 processes, at 5 ms or more each over 100 s, which is ruled out.
+    Measured afterwards at that scale (2026-11-30, git 2.56.0, the same machine under other
+    load): a synthetic history of 100,000 commits with yman's subjects, 40,000 of them matching
+    `status=`, repacked and with a commit-graph; the grep form took 1.45 s median and 1.93 s
+    maximum over 10 runs. A tracker of that size with one task closed before this release pays
+    that on every `ls --json` that prints a terminal task; the server's mirror index is such a
+    caller.
 11. **Older yman and the stored key.** Every yman from `v0.2.0` on keeps an unknown top-level
     `m.yml` key verbatim through a rewrite (commit `9f9ddd2`, first in `v0.2.0`; at `v0.10.0`:
     `src/yml.rs:331-335` keeps it, `src/yml.rs:65-67` replays it after the known keys,
