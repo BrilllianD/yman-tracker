@@ -7,6 +7,11 @@ under [Releasing](README.md#releasing) in the README.
 
 ## [Unreleased]
 
+### Added
+
+- `ls --json` and `show --json` report `closed_at`, the time a task last entered a
+  terminal status; `m.yml` stores it as `closed`. `show` prints it after `updated`.
+
 ## [0.10.0] - 2026-11-27
 
 ### Fixed

@@ -112,6 +112,9 @@ fn create(ctx: &mut Context, spec: &Spec, id: String, title: String, body: Strin
     // directory rather than being created and immediately moved.
     let status_dir = ctx.config().archive_dir(&spec.status).map(str::to_string);
     let mut meta = Meta::new(spec.status.clone(), spec.tags.clone());
+    if ctx.config().is_terminal(&spec.status) {
+        meta.closed = Some(meta.created);
+    }
     meta.assignee = spec.assignee.clone();
     meta.links = spec.links.clone();
     meta.related = spec.related.clone();

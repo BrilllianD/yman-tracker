@@ -30,6 +30,7 @@ fn apply(ctx: &mut Context, a: SetArgs) -> Result<Option<String>> {
     let mut title_changed = false;
     let old_rel = t.rel();
     let was_open = !ctx.config().is_terminal(&t.meta.status);
+    let old_status = t.meta.status.clone();
 
     // `--waits-on` is `--status blocked` plus `--relate`; clap keeps it apart
     // from `--status`.
@@ -184,6 +185,15 @@ fn apply(ctx: &mut Context, a: SetArgs) -> Result<Option<String>> {
         )?;
     }
     t.touch();
+    // Every move into a terminal status stamps the close time, whatever the
+    // status before; a move to an open one clears it; a set that leaves the
+    // status alone keeps it, except that a stale value on an open task goes.
+    let terminal = ctx.config().is_terminal(&t.meta.status);
+    if t.meta.status != old_status {
+        t.meta.closed = terminal.then_some(t.meta.updated);
+    } else if !terminal {
+        t.meta.closed = None;
+    }
     t.write_meta()?;
     // The body lives in t.md next to the title, but only the title names
     // the folder, so a body change never renames.

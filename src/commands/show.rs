@@ -1,13 +1,14 @@
 use crate::cli::ShowArgs;
+use crate::closed;
 use crate::discussion;
 use crate::json;
 use crate::plan;
 use crate::repo::Context;
 use crate::task::{self, Task, format_ts};
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 
 pub fn run(ctx: &mut Context, a: ShowArgs) -> Result<()> {
-    let mut seen: Vec<String> = Vec::new();
     let mut objects: Vec<String> = Vec::new();
     // Several ids print as an array in `--json`; a repeated id counts once.
     let mut distinct: Vec<&str> = Vec::new();
@@ -18,6 +19,8 @@ pub fn run(ctx: &mut Context, a: ShowArgs) -> Result<()> {
     }
     let many = distinct.len() > 1;
     let mut failure = None;
+    // Lookups first, so `closed_at` can resolve every task in one history walk.
+    let mut found: Vec<Task> = Vec::new();
     for id in distinct {
         let t = match task::find(&ctx.ydir, id) {
             Ok(t) => t,
@@ -27,10 +30,13 @@ pub fn run(ctx: &mut Context, a: ShowArgs) -> Result<()> {
             }
         };
         // Two spellings of one task print once.
-        if seen.iter().any(|s| s == t.id()) {
+        if found.iter().any(|f| f.id() == t.id()) {
             continue;
         }
-        seen.push(t.id().to_string());
+        found.push(t);
+    }
+    let closed = closed::closed_at(ctx, &found.iter().collect::<Vec<_>>());
+    for (n, (t, c)) in found.iter().zip(closed).enumerate() {
         let related_by = related_by(&ctx.ydir, t.id())?;
 
         // Both output forms trim the discussion the same way: `-n` keeps the
@@ -48,12 +54,12 @@ pub fn run(ctx: &mut Context, a: ShowArgs) -> Result<()> {
         }
 
         if a.json {
-            objects.push(json_object(&t, &related_by, &entries, total));
+            objects.push(json_object(t, &related_by, &entries, total, c));
         } else {
-            if seen.len() > 1 {
+            if n > 0 {
                 println!();
             }
-            print_text(ctx, &t, &related_by, &entries, total, trimmed);
+            print_text(ctx, t, &related_by, &entries, total, trimmed, c);
         }
     }
     if a.json && !objects.is_empty() {
@@ -87,6 +93,7 @@ fn print_text(
     entries: &[discussion::Chunk],
     total: usize,
     trimmed: bool,
+    closed: Option<DateTime<Utc>>,
 ) {
     println!("{}  {}", t.id(), t.title);
     println!(
@@ -100,11 +107,19 @@ fn print_text(
             t.meta.tags.join(", ")
         }
     );
-    println!(
-        "created: {}   updated: {}",
-        format_ts(&t.meta.created),
-        format_ts(&t.meta.updated)
-    );
+    match closed {
+        Some(c) => println!(
+            "created: {}   updated: {}   closed: {}",
+            format_ts(&t.meta.created),
+            format_ts(&t.meta.updated),
+            format_ts(&c)
+        ),
+        None => println!(
+            "created: {}   updated: {}",
+            format_ts(&t.meta.created),
+            format_ts(&t.meta.updated)
+        ),
+    }
     if !t.meta.links.is_empty() {
         println!("links:    {}", t.meta.links.join(", "));
     }
@@ -172,6 +187,7 @@ fn json_object(
     related_by: &[String],
     entries: &[discussion::Chunk],
     total: usize,
+    closed: Option<DateTime<Utc>>,
 ) -> String {
     let attachments = json::array(t.meta.attachments.iter().map(|at| {
         json::Object::new()
@@ -201,6 +217,7 @@ fn json_object(
         .raw("related_by", json::strings(related_by))
         .str("created", &format_ts(&t.meta.created))
         .str("updated", &format_ts(&t.meta.updated))
+        .opt("closed_at", closed.as_ref().map(format_ts).as_deref())
         .str("dir", &t.rel())
         .str("body", t.body.trim_matches('\n'))
         .raw("attachments", attachments)

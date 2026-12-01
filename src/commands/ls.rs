@@ -1,10 +1,12 @@
 use crate::cli::LsArgs;
+use crate::closed;
 use crate::json;
 use crate::plan;
 use crate::repo::Context;
 use crate::tags;
 use crate::task::{self, Entry, Task, format_ts};
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use std::io::IsTerminal;
 
 use super::table::{cmp_tasks, display_width, join_row, print_body};
@@ -80,7 +82,8 @@ pub fn run(ctx: &mut Context, a: LsArgs) -> Result<()> {
     }
 
     if a.json {
-        print_json(&tasks, &broken, a.long);
+        let closed = closed::closed_at(ctx, &tasks.iter().collect::<Vec<_>>());
+        print_json(&tasks, &closed, &broken, a.long);
     } else {
         print_table(&tasks, &broken, a.long);
     }
@@ -143,14 +146,20 @@ fn count(n: usize) -> String {
     if n == 0 { String::new() } else { n.to_string() }
 }
 
-fn print_json(tasks: &[Task], broken: &[(String, String, String)], long: bool) {
+fn print_json(
+    tasks: &[Task],
+    closed: &[Option<DateTime<Utc>>],
+    broken: &[(String, String, String)],
+    long: bool,
+) {
     let mut items: Vec<String> = Vec::new();
-    for t in tasks {
+    for (t, c) in tasks.iter().zip(closed) {
         let mut obj = super::task_json(t)
             .raw("links", json::strings(&t.meta.links))
             .raw("related", json::strings(&t.meta.related))
             .str("created", &format_ts(&t.meta.created))
             .str("updated", &format_ts(&t.meta.updated))
+            .opt("closed_at", c.as_ref().map(format_ts).as_deref())
             .raw("attachments", t.attachment_count().to_string())
             .raw("comments", t.comment_count().to_string())
             .str("dir", &t.rel());

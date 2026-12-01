@@ -30,6 +30,11 @@ pub struct Meta {
     pub assignee: Option<String>,
     pub created: DateTime<Utc>,
     pub updated: DateTime<Utc>,
+    /// When the task last entered a terminal status; stamped by `set::apply`
+    /// and `add`. Only meaningful while the status is terminal: a stored value
+    /// on an open task is ignored and dropped by the next `set`. See the
+    /// `closed_at` contract (rules 3, 4, 7).
+    pub closed: Option<DateTime<Utc>>,
     pub attachments: Vec<Attachment>,
     pub links: Vec<String>,
     pub related: Vec<String>,
@@ -77,6 +82,7 @@ impl Meta {
             assignee: None,
             created: ts,
             updated: ts,
+            closed: None,
             attachments: Vec::new(),
             links: Vec::new(),
             related: Vec::new(),

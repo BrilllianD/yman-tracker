@@ -1,5 +1,6 @@
 mod autosync;
 mod cli;
+mod closed;
 mod commands;
 mod config;
 mod discussion;

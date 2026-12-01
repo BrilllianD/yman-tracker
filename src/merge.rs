@@ -39,6 +39,9 @@ pub fn three_way(base: &Meta, ours: &Meta, theirs: &Meta) -> Option<Meta> {
         assignee: pick(&base.assignee, &ours.assignee, &theirs.assignee)?,
         created: ours.created.min(theirs.created),
         updated: ours.updated.max(theirs.updated),
+        // Never conflicts: the later value wins, a set value beats an unset one.
+        closed: pick(&base.closed, &ours.closed, &theirs.closed)
+            .unwrap_or(ours.closed.max(theirs.closed)),
         attachments: merge_list(
             &base.attachments,
             &ours.attachments,
@@ -154,6 +157,7 @@ mod tests {
             assignee: None,
             created: ts("2026-01-01T00:00:00Z"),
             updated: ts("2026-01-01T00:00:00Z"),
+            closed: None,
             attachments: Vec::new(),
             links: Vec::new(),
             related: Vec::new(),
@@ -339,6 +343,38 @@ mod tests {
         let m = three_way(&base, &ours, &theirs).expect("timestamps never conflict");
         assert_eq!(m.created, ts("2026-01-04T00:00:00Z"));
         assert_eq!(m.updated, ts("2026-01-09T00:00:00Z"));
+    }
+
+    #[test]
+    fn closed_never_conflicts_and_the_later_set_value_wins() {
+        let base = meta();
+        let t1 = Some(ts("2026-01-03T00:00:00Z"));
+        let t2 = Some(ts("2026-01-04T00:00:00Z"));
+        let closed_at = |v| {
+            let mut m = base.clone();
+            m.closed = v;
+            m
+        };
+        // One side closes, the other did not move.
+        let (one, none) = (closed_at(t1), closed_at(None));
+        assert_eq!(three_way(&base, &one, &none).unwrap().closed, t1);
+        assert_eq!(three_way(&base, &none, &one).unwrap().closed, t1);
+        // One side reopens, the other did not move.
+        let mut closed_base = base.clone();
+        closed_base.closed = t1;
+        assert_eq!(
+            three_way(&closed_base, &none, &closed_base).unwrap().closed,
+            None
+        );
+        // Both close at different times.
+        let (a, b) = (closed_at(t1), closed_at(t2));
+        assert_eq!(three_way(&base, &a, &b).unwrap().closed, t2);
+        assert_eq!(three_way(&base, &b, &a).unwrap().closed, t2);
+        // One re-sets, the other clears.
+        let mut resets = closed_base.clone();
+        resets.closed = t2;
+        assert_eq!(three_way(&closed_base, &resets, &none).unwrap().closed, t2);
+        assert_eq!(three_way(&closed_base, &none, &resets).unwrap().closed, t2);
     }
 
     #[test]

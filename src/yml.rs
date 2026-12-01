@@ -60,6 +60,9 @@ pub fn render(meta: &Meta) -> String {
     }
     seq(&mut out, "links", &meta.links);
     seq(&mut out, "related", &meta.related);
+    if let Some(closed) = &meta.closed {
+        scalar(&mut out, "closed", &format_ts(closed));
+    }
     // Keys this version does not know, replayed byte for byte. They come last
     // because the known shape above is what upgrading must not disturb.
     for u in &meta.unknown {
@@ -287,6 +290,7 @@ pub fn parse(text: &str) -> Result<Meta> {
     let mut assignee: Option<String> = None;
     let mut created: Option<DateTime<Utc>> = None;
     let mut updated: Option<DateTime<Utc>> = None;
+    let mut closed: Option<DateTime<Utc>> = None;
     let mut attachments: Vec<Attachment> = Vec::new();
     let mut links: Vec<String> = Vec::new();
     let mut related: Vec<String> = Vec::new();
@@ -324,6 +328,11 @@ pub fn parse(text: &str) -> Result<Meta> {
             "updated" => {
                 updated = Some(timestamp(&scalar_value(rest, &lines, &mut i)?, "updated")?)
             }
+            "closed" => {
+                closed = opt_scalar_value(rest, &lines, &mut i)?
+                    .map(|v| timestamp(&v, "closed"))
+                    .transpose()?
+            }
             "tags" => tags = seq_value(rest, &lines, &mut i)?,
             "links" => links = seq_value(rest, &lines, &mut i)?,
             "related" => related = seq_value(rest, &lines, &mut i)?,
@@ -354,6 +363,7 @@ pub fn parse(text: &str) -> Result<Meta> {
         assignee,
         created,
         updated,
+        closed,
         attachments,
         links,
         related,
@@ -933,6 +943,7 @@ mod tests {
             assignee: Some("Ivan".into()),
             created: ts,
             updated: ts,
+            closed: None,
             attachments: vec![Attachment {
                 path: "f/screenshot.png".into(),
                 name: "screenshot.png".into(),
@@ -943,6 +954,49 @@ mod tests {
             related: vec!["5".into()],
             unknown: Vec::new(),
         }
+    }
+
+    #[test]
+    fn closed_round_trips_and_is_omitted_when_unset() {
+        let plain = render(&meta());
+        assert!(!plain.contains("closed"));
+        let mut m = meta();
+        m.closed = Some(m.updated);
+        let text = render(&m);
+        assert!(text.ends_with("\nclosed: 2026-09-16T10:00:00Z\n"), "{text}");
+        assert_eq!(parse(&text).unwrap(), m);
+        assert_eq!(render(&parse(&plain).unwrap()), plain);
+    }
+
+    #[test]
+    fn closed_reads_empty_null_and_missing_as_unset_and_rejects_garbage() {
+        let base = render(&meta());
+        for v in ["closed:\n", "closed: null\n", "closed: ~\n"] {
+            assert_eq!(parse(&format!("{base}{v}")).unwrap().closed, None, "{v}");
+        }
+        let err = parse(&format!("{base}closed: yesterday\n"))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.starts_with("`closed` is not an RFC 3339 timestamp: yesterday: "),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn closed_is_a_known_key_wherever_it_sits_and_precedes_unknown_keys() {
+        let mut text = String::from("closed: 2026-09-16T10:00:00Z\n");
+        text.push_str(&render(&meta()));
+        text.push_str("zeta: 1\n");
+        let m = parse(&text).unwrap();
+        assert!(m.closed.is_some());
+        assert_eq!(m.unknown.len(), 1);
+        let out = render(&m);
+        assert!(
+            out.ends_with("closed: 2026-09-16T10:00:00Z\nzeta: 1\n"),
+            "{out}"
+        );
+        assert_eq!(render(&parse(&out).unwrap()), out);
     }
 
     #[test]

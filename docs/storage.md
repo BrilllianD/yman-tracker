@@ -345,6 +345,7 @@ links:
 - https://example.com/issues/12
 related:
 - '5'
+closed: 2026-09-16T10:12:30Z
 ```
 
 - Every field but `status`, `created` and `updated` defaults to empty.
@@ -360,6 +361,23 @@ related:
   top-level key: an older binary keeps an unknown top-level key (below) but
   drops an unknown key inside an `attachments` item, and reads a `related`
   entry as a plain id.
+- `closed` is when the task last entered a terminal status; the source of
+  `closed_at` in `ls --json` and `show --json`. It is written only when set, so
+  an open task's `m.yml`, and that of a task closed before this key existed,
+  is unchanged. Every move into a terminal status through `set`, `done`,
+  `cancel` or `move` stamps it with that command's time, even from another
+  terminal status; a move to a non-terminal status clears it; a `set` that
+  leaves the status alone keeps it; `add --status=<terminal>` stamps the
+  creation time. It is read as an RFC 3339 timestamp (empty and `null` mean
+  unset; anything else makes the folder broken, as for `created`). A value on
+  a task whose status is not terminal is ignored and the next `set` drops it.
+  For a terminal task without the key, `closed_at` is the latest author time of
+  a commit on `refs/yman/local` whose subject is `task(<id>): set` with a token
+  `status=<old>-><new>`, `<new>` terminal, discarded when earlier than
+  `created` and capped at `updated`; failing that, `updated`. One `git log`
+  covers every such task in a command, so `ls --json` and `show` pay for it
+  only when they print one. Keys sit in the order `status, tags, assignee,
+  created, updated, attachments, links, related, closed`, then unknown keys.
 - Timestamps are RFC 3339, UTC, **second precision** (`task::now()` zeroes the
   nanoseconds), serialized with a `Z` suffix.
 - `attachments[].path` is always `f/<name>`. The reader enforces it: `path`
@@ -376,6 +394,9 @@ related:
 - Unknown top-level keys survive a rewrite. The reader keeps the lines a key
   owns verbatim and the writer replays them after `related`, so a field a newer
   yman writes — or one added by hand — is not destroyed by an older binary.
+  That includes `closed`: an older yman keeps it in place and never updates it,
+  so after its reopen a stale value stays (ignored while the task is open), and
+  after its reopen and re-close the earlier close time is still reported.
   They are preserved, not interpreted: nothing reads them and none of them
   appear in `--json` output. Comments, and unknown keys *inside* an
   `attachments` item, are still dropped. Trailing empty lines after an
@@ -458,6 +479,7 @@ The driver merges field by field:
 |---|---|
 | `updated` | the later of the two; never conflicts |
 | `created` | the earlier of the two; never conflicts |
+| `closed` | the side that moved wins; both moved differently, the later value, a set value beating an unset one; never conflicts |
 | `status`, `assignee` | the side that moved wins; both moved differently is a conflict |
 | `tags`, `links`, `related`, `attachments`, unknown blocks | merged entry by entry (below) |
 

@@ -1,6 +1,7 @@
 mod common;
 
 use common::{Fx, skip, stderr, stdout};
+use std::path::Path;
 
 #[test]
 fn init_creates_worktree_and_config() {
@@ -7226,12 +7227,16 @@ fn task_json_key_order_is_pinned() {
         "{ls}"
     );
     assert!(
-        ls.contains(r#""attachments":0,"comments":0,"dir":"5.1."#),
+        ls.contains(r#"Z","closed_at":null,"attachments":0,"comments":0,"dir":"5.1."#),
         "{ls}"
     );
     let show = out(&["show", "1", "--json"]);
     assert!(
         show.contains(r#""assignee":null,"links":[],"related":[],"related_by":[],"created":""#),
+        "{show}"
+    );
+    assert!(
+        show.contains(r#"Z","closed_at":null,"dir":"5.1."#),
         "{show}"
     );
     assert!(
@@ -12436,4 +12441,355 @@ fn show_several_ids() {
     assert_eq!(out.status.code(), Some(4));
     assert_eq!(stdout(&out), one);
     assert_eq!(stderr(&out).trim(), "error: task 99 not found");
+}
+
+// ---- closed_at (task 114) ----
+
+/// The raw JSON value of `closed_at` on the object of task `id`.
+fn closed_at_of(json: &str, id: &str) -> String {
+    let start = json
+        .find(&format!("{{\"id\":\"{id}\","))
+        .unwrap_or_else(|| panic!("no task {id} in {json}"));
+    let rest = &json[start..];
+    let key = rest.find("\"closed_at\":").expect("closed_at key") + "\"closed_at\":".len();
+    let tail = &rest[key..];
+    tail[..tail.find([',', '}']).unwrap()].to_string()
+}
+
+fn m_yml_value(fx: &Fx, clone: &Path, id: &str, key: &str) -> Option<String> {
+    fx.read(&fx.task_dir(clone, id).join("m.yml"))
+        .lines()
+        .find_map(|l| l.strip_prefix(&format!("{key}: ")))
+        .map(str::to_string)
+}
+
+fn json_ts(ts: &str) -> String {
+    format!("\"{ts}\"")
+}
+
+/// Make task `id` look closed by a yman older than this release: no `closed`
+/// key, `created` far back and `updated` far ahead, committed by hand.
+fn make_legacy(fx: &Fx, clone: &Path, id: &str) {
+    let ydir = clone.join(".yman");
+    let path = fx.task_dir(clone, id).join("m.yml");
+    let text: Vec<String> = fx
+        .read(&path)
+        .lines()
+        .filter(|l| !l.starts_with("closed:"))
+        .map(|l| {
+            if l.starts_with("created:") {
+                "created: 2020-01-01T00:00:00Z".to_string()
+            } else if l.starts_with("updated:") {
+                "updated: 2030-01-01T00:00:00Z".to_string()
+            } else {
+                l.to_string()
+            }
+        })
+        .collect();
+    fx.write(&path, &(text.join("\n") + "\n"));
+    fx.git(&ydir, &["add", "-A"]);
+    fx.git(
+        &ydir,
+        &["commit", "-q", "--no-verify", "-m", "legacy rewrite"],
+    );
+}
+
+fn close_commit_time(fx: &Fx, clone: &Path, id: &str) -> String {
+    let at = fx.git(
+        &clone.join(".yman"),
+        &[
+            "log",
+            "-1",
+            "--format=%at",
+            "--fixed-strings",
+            &format!("--grep=task({id}): set status="),
+        ],
+    );
+    let ts = chrono::DateTime::from_timestamp(at.trim().parse().unwrap(), 0).unwrap();
+    ts.format("%Y-%m-%dT%H:%M:%SZ").to_string()
+}
+
+#[test]
+fn closed_at_is_stamped_by_done_and_shown_in_text() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Open one"]).assert().success();
+    fx.yman(&fx.a).args(["add", "Closing"]).assert().success();
+    fx.yman(&fx.a).args(["done", "2"]).assert().success();
+
+    let updated = m_yml_value(&fx, &fx.a, "2", "updated").unwrap();
+    assert_eq!(
+        m_yml_value(&fx, &fx.a, "2", "closed"),
+        Some(updated.clone())
+    );
+    assert_eq!(m_yml_value(&fx, &fx.a, "1", "closed"), None);
+
+    let ls = stdout(
+        &fx.yman(&fx.a)
+            .args(["ls", "-a", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(closed_at_of(&ls, "2"), json_ts(&updated), "{ls}");
+    assert_eq!(closed_at_of(&ls, "1"), "null", "{ls}");
+    let show = stdout(
+        &fx.yman(&fx.a)
+            .args(["show", "2", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(closed_at_of(&show, "2"), json_ts(&updated), "{show}");
+
+    let text = stdout(&fx.yman(&fx.a).args(["show", "2"]).output().unwrap());
+    assert!(
+        text.contains(&format!("   updated: {updated}   closed: {updated}\n")),
+        "{text}"
+    );
+    let open = stdout(&fx.yman(&fx.a).args(["show", "1"]).output().unwrap());
+    assert!(!open.contains("closed:"), "{open}");
+}
+
+#[test]
+fn closed_at_is_restamped_by_a_move_between_terminal_statuses() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.v2_config(&fx.a);
+    fx.yman(&fx.a).args(["add", "Task"]).assert().success();
+    fx.yman(&fx.a).args(["done", "1"]).assert().success();
+    let first = m_yml_value(&fx, &fx.a, "1", "closed").unwrap();
+
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fx.yman(&fx.a).args(["cancel", "1"]).assert().success();
+    let updated = m_yml_value(&fx, &fx.a, "1", "updated").unwrap();
+    let second = m_yml_value(&fx, &fx.a, "1", "closed").unwrap();
+    assert_ne!(first, second);
+    assert_eq!(second, updated);
+    let show = stdout(
+        &fx.yman(&fx.a)
+            .args(["show", "1", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(closed_at_of(&show, "1"), json_ts(&updated), "{show}");
+
+    // A set that leaves the status alone keeps the value.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fx.yman(&fx.a)
+        .args(["set", "1", "--priority", "2"])
+        .assert()
+        .success();
+    assert_eq!(m_yml_value(&fx, &fx.a, "1", "closed"), Some(second));
+}
+
+#[test]
+fn closed_at_of_a_task_added_closed_is_its_creation_time() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a)
+        .args(["add", "Born done", "--status", "done"])
+        .assert()
+        .success();
+    let created = m_yml_value(&fx, &fx.a, "1", "created").unwrap();
+    let ls = stdout(
+        &fx.yman(&fx.a)
+            .args(["ls", "-a", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(closed_at_of(&ls, "1"), json_ts(&created), "{ls}");
+    assert_eq!(m_yml_value(&fx, &fx.a, "1", "closed"), Some(created));
+}
+
+#[test]
+fn closed_at_is_cleared_by_a_reopen_and_stamped_again_by_the_next_close() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Task"]).assert().success();
+    fx.yman(&fx.a).args(["done", "1"]).assert().success();
+    fx.yman(&fx.a).args(["reopen", "1"]).assert().success();
+    assert_eq!(m_yml_value(&fx, &fx.a, "1", "closed"), None);
+    let show = stdout(
+        &fx.yman(&fx.a)
+            .args(["show", "1", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(closed_at_of(&show, "1"), "null", "{show}");
+
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fx.yman(&fx.a).args(["done", "1"]).assert().success();
+    let updated = m_yml_value(&fx, &fx.a, "1", "updated").unwrap();
+    let show = stdout(
+        &fx.yman(&fx.a)
+            .args(["show", "1", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(closed_at_of(&show, "1"), json_ts(&updated), "{show}");
+}
+
+#[test]
+fn closed_at_travels_through_sync_and_the_later_close_wins() {
+    let fx = Fx::new();
+    fx.shared(|| {
+        fx.yman(&fx.a).args(["add", "One"]).assert().success();
+        fx.yman(&fx.a).args(["add", "Two"]).assert().success();
+    });
+    fx.yman(&fx.b).arg("sync").assert().success();
+
+    // One side closes, the other syncs and reports it.
+    fx.yman(&fx.b).args(["done", "1"]).assert().success();
+    let b_closed = m_yml_value(&fx, &fx.b, "1", "closed").unwrap();
+    fx.yman(&fx.b).arg("sync").assert().success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+    let ls = stdout(
+        &fx.yman(&fx.a)
+            .args(["ls", "-a", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(closed_at_of(&ls, "1"), json_ts(&b_closed), "{ls}");
+
+    // Both close the same task at different times.
+    fx.yman(&fx.a).args(["done", "2"]).assert().success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+    fx.yman(&fx.b).arg("sync").assert().success();
+    // b reopens and closes again later than a did.
+    fx.yman(&fx.b).args(["reopen", "2"]).assert().success();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fx.yman(&fx.b).args(["done", "2"]).assert().success();
+    let later = m_yml_value(&fx, &fx.b, "2", "closed").unwrap();
+    fx.yman(&fx.b).arg("sync").assert().success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+    for clone in [&fx.a, &fx.b] {
+        fx.yman(clone).arg("sync").assert().success();
+        let ls = stdout(
+            &fx.yman(clone)
+                .args(["ls", "-a", "--json"])
+                .output()
+                .unwrap(),
+        );
+        assert_eq!(closed_at_of(&ls, "2"), json_ts(&later), "{ls}");
+    }
+}
+
+#[test]
+fn closed_at_of_a_task_closed_by_an_older_yman_comes_from_history() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Old close"]).assert().success();
+    fx.yman(&fx.a).args(["done", "1"]).assert().success();
+    make_legacy(&fx, &fx.a, "1");
+    let expected = close_commit_time(&fx, &fx.a, "1");
+
+    let ls = stdout(
+        &fx.yman(&fx.a)
+            .args(["ls", "-a", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(closed_at_of(&ls, "1"), json_ts(&expected), "{ls}");
+    let show = stdout(
+        &fx.yman(&fx.a)
+            .args(["show", "1", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(closed_at_of(&show, "1"), json_ts(&expected), "{show}");
+    // Reading writes nothing.
+    assert_eq!(m_yml_value(&fx, &fx.a, "1", "closed"), None);
+    assert_eq!(fx.git(&fx.a.join(".yman"), &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn closed_at_in_a_version_1_tracker_comes_from_the_key_or_the_history() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.v1_config(&fx.a);
+    for title in ["Stored", "History", "Hand edited"] {
+        fx.yman(&fx.a).args(["add", title]).assert().success();
+    }
+    fx.yman(&fx.a).args(["done", "1"]).assert().success();
+    fx.yman(&fx.a).args(["done", "2"]).assert().success();
+    let stored = m_yml_value(&fx, &fx.a, "1", "closed").unwrap();
+    make_legacy(&fx, &fx.a, "2");
+    let history = close_commit_time(&fx, &fx.a, "2");
+
+    // A hand edit leaves no `set` subject: `updated` answers.
+    let path = fx.task_dir(&fx.a, "3").join("m.yml");
+    let text = fx.read(&path).replacen("status: todo", "status: done", 1);
+    fx.write(&path, &text);
+    let ydir = fx.a.join(".yman");
+    fx.git(&ydir, &["add", "-A"]);
+    fx.git(&ydir, &["commit", "-q", "--no-verify", "-m", "hand edit"]);
+    let updated = m_yml_value(&fx, &fx.a, "3", "updated").unwrap();
+
+    let ls = stdout(
+        &fx.yman(&fx.a)
+            .args(["ls", "-a", "--json"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(closed_at_of(&ls, "1"), json_ts(&stored), "{ls}");
+    assert_eq!(closed_at_of(&ls, "2"), json_ts(&history), "{ls}");
+    assert_eq!(closed_at_of(&ls, "3"), json_ts(&updated), "{ls}");
+}
+
+#[test]
+fn closed_at_with_several_show_ids_walks_history_once() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    for title in ["Old A", "Old B", "Still open"] {
+        fx.yman(&fx.a).args(["add", title]).assert().success();
+    }
+    fx.yman(&fx.a).args(["done", "1"]).assert().success();
+    fx.yman(&fx.a).args(["done", "2"]).assert().success();
+    make_legacy(&fx, &fx.a, "1");
+    make_legacy(&fx, &fx.a, "2");
+    let (one, two) = (
+        close_commit_time(&fx, &fx.a, "1"),
+        close_commit_time(&fx, &fx.a, "2"),
+    );
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["show", "1", "2", "3", "--json"])
+        .output()
+        .unwrap();
+    let json = stdout(&out);
+    assert!(json.starts_with('['), "{json}");
+    assert_eq!(closed_at_of(&json, "1"), json_ts(&one), "{json}");
+    assert_eq!(closed_at_of(&json, "2"), json_ts(&two), "{json}");
+    assert_eq!(closed_at_of(&json, "3"), "null", "{json}");
+
+    let alone = fx.git_spawns(&fx.a, &["show", "3"]);
+    assert_eq!(
+        fx.git_spawns(&fx.a, &["show", "1", "2", "3", "--json"]),
+        alone + 1
+    );
+}
+
+#[test]
+fn closed_at_costs_git_only_for_tasks_closed_before_the_key() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "A"]).assert().success();
+    fx.yman(&fx.a).args(["add", "B"]).assert().success();
+    fx.yman(&fx.a).args(["done", "1"]).assert().success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+
+    // Only tasks this binary closed: the key costs nothing.
+    let text = fx.git_spawns(&fx.a, &["ls", "-a"]);
+    assert_eq!(fx.git_spawns(&fx.a, &["ls", "-a", "--json"]), text);
+
+    // One legacy closed task: the walk costs one process, in JSON only.
+    make_legacy(&fx, &fx.a, "1");
+    fx.yman(&fx.a).arg("sync").assert().success();
+    let text = fx.git_spawns(&fx.a, &["ls", "-a"]);
+    assert_eq!(fx.git_spawns(&fx.a, &["ls", "-a", "--json"]), text + 1);
+    assert_eq!(
+        fx.git_spawns(&fx.a, &["ls", "-a"]),
+        text,
+        "text ls never walks"
+    );
 }

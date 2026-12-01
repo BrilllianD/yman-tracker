@@ -147,7 +147,8 @@ works anywhere.
 
 ### `ls`
 
-Touches no git itself; only the lazy refresh of §1 may. Filters, then sorts by
+Touches no git itself; only the lazy refresh of §1 may, and `--json` may run one `git log` when it
+prints a task closed before `closed` was stored (below). Filters, then sorts by
 `(priority, status index, id)`, where the status index is the position in
 `config.statuses.list`. Ids order as plain numbers first (numerically), then
 `prefix-N` ids by prefix and numeric tail, then random ids (`t-` and 2 to 16
@@ -180,12 +181,15 @@ render blank rather than `0`.
 `-l` prints each task's body under its row, every line indented by four spaces
 and blank lines left empty, so a row is still the only line starting in column
 0. A task with no body gets no extra lines. The body is the one `ls` already
-read for `-q`, so `-l` costs no git either.
+read for `-q`, so `-l` costs no git either. `--json` is the one exception, for a
+closed task without a stored `closed` key: see `closed_at` below.
 
 `--json` emits one object per task —
-`{id, priority, status, title, tags, assignee, links, related, created, updated, attachments, comments, dir}` —
+`{id, priority, status, title, tags, assignee, links, related, created, updated, closed_at, attachments, comments, dir}` —
 and `{id, dir, error}` for broken folders, `id` parsed from the folder name.
-With `-l` each task object also carries `body`, the same trimmed text `show --json` gives; without it the key is
+`closed_at` is when the task last entered a terminal status, an RFC 3339 string, or `null` for a
+task whose status is not terminal; [storage.md](storage.md#myml) says where the value comes from.
+Text `ls` never needs it. With `-l` each task object also carries `body`, the same trimmed text `show --json` gives; without it the key is
 absent. `dir` is relative to `.yman` and names the status directory for a closed task (`done/5.1.fix-login`). `attachments` and
 `comments` are counts here, not lists, and the attachment count comes from
 `m.yml` alone: an entry whose file has been deleted outside yman still counts,
@@ -204,7 +208,9 @@ as for one id, in the given order, blocks separated by one empty line.
 id prints once. At the first missing id the tasks before it are printed, then
 `task <id> not found` and exit 4.
 
-Prints the header block, then the body, then `attachments` and `discussion`.
+Prints the header block, then the body, then `attachments` and `discussion`. The
+`created: ...   updated: ...` line of a closed task ends with `   closed: <time>`.
+Several ids resolve `closed_at` together, so a history walk (storage.md) runs at most once.
 Empty sections are omitted entirely, including `links`, `related` and
 `related by`.
 
@@ -239,7 +245,8 @@ output is identical to the default, header included.
 
 `--json` emits one object —
 `{id, priority, status, title, tags, assignee, links, related, related_by,
-created, updated, dir, body, attachments, discussion, discussion_total}`. `attachments` is
+created, updated, closed_at, dir, body, attachments, discussion, discussion_total}`. `closed_at`
+is as in [`ls`](#ls): the time of the last move into a terminal status, or `null`. `attachments` is
 `[{name, added, by, missing}]`, where `missing` is the same existence check the
 text form marks, always present as `true` or `false`; `discussion` is
 `[{ts, author, text}]`, with an
