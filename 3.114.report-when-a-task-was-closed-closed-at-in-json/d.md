@@ -14,3 +14,7 @@ Owner's answers of 2026-11-30 (yman-tracker-server, stage 3, G2 and G3), applied
 - G2: the stored key and the history fallback stay, with no migration step; an opt-in backfill
   command is a task of its own.
 
+## 2026-12-01T22:21:11Z — Bronnikov Aleksandr
+
+on it
+
