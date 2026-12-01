@@ -18,3 +18,7 @@ Owner's answers of 2026-11-30 (yman-tracker-server, stage 3, G2 and G3), applied
 
 on it
 
+## 2026-12-01T22:24:46Z — Bronnikov Aleksandr
+
+1381798: closed_at in ls/show --json, m.yml closed key, history fallback
+
