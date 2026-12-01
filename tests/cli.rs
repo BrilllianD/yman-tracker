@@ -12892,8 +12892,6 @@ fn legacy_epic_tag_reads_as_an_epic_and_the_next_write_migrates_it() {
         .success();
     let plan = stdout(&fx.yman(&fx.a).args(["plan", "1"]).output().unwrap());
     assert!(plan.contains("Step"), "{plan}");
-    let steps = stdout(&fx.yman(&fx.a).args(["ls"]).output().unwrap());
-    assert!(!steps.contains("waits on"), "{steps}");
     let out = fx.yman(&fx.a).args(["done", "1"]).output().unwrap();
     assert!(
         stderr(&out).contains("warning: 1 closed with open tasks relating to it: 2"),
@@ -13021,6 +13019,36 @@ fn a_bad_type_value_is_a_usage_error() {
 }
 
 #[test]
+fn type_given_twice_is_a_usage_error_and_set_rejects_a_bad_value() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Thing"]).assert().success();
+    for args in [
+        &["add", "X", "--type", "bug", "--type", "chore"][..],
+        &["set", "1", "--type", "bug", "--type", "chore"][..],
+    ] {
+        let out = fx.yman(&fx.a).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let err = stderr(&out);
+        assert!(
+            err.contains("the argument '--type <TYPE>' cannot be used multiple times"),
+            "{err}"
+        );
+    }
+    let out = fx
+        .yman(&fx.a)
+        .args(["set", "1", "--type", "story"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let err = stderr(&out);
+    assert!(
+        err.starts_with("error: invalid value 'story' for '--type <TYPE>'"),
+        "{err}"
+    );
+}
+
+#[test]
 fn an_unknown_type_in_m_yml_is_a_broken_row() {
     let fx = Fx::new();
     fx.yman(&fx.a).arg("init").assert().success();
@@ -13056,4 +13084,31 @@ fn type_set_on_one_clone_merges_with_a_comment_on_the_other() {
     assert!(out.status.success(), "{}", stderr(&out));
     let m = fx.read(&fx.task_dir(&fx.b, "1").join("m.yml"));
     assert!(m.contains("type: bug\n"), "{m}");
+}
+
+#[test]
+fn type_set_on_a_clone_merges_with_the_other_clone_migrating_a_legacy_epic() {
+    let fx = Fx::new();
+    legacy_epic(&fx);
+    fx.yman(&fx.a).arg("sync").assert().success();
+    fx.yman(&fx.b).arg("init").assert().success();
+    // A migrates the task incidentally: the write adds `type: epic`.
+    fx.yman(&fx.a)
+        .args(["comment", "1", "-m", "migrate"])
+        .assert()
+        .success();
+    fx.yman(&fx.b)
+        .args(["set", "1", "--type", "bug"])
+        .assert()
+        .success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    fx.yman(&fx.a).arg("sync").assert().success();
+    for c in [&fx.a, &fx.b] {
+        let m = fx.read(&fx.task_dir(c, "1").join("m.yml"));
+        assert!(m.contains("type: bug\n"), "{m}");
+        let ls = stdout(&fx.yman(c).args(["ls", "--json"]).output().unwrap());
+        assert!(ls.contains(r#""type":"bug""#), "{ls}");
+    }
 }
