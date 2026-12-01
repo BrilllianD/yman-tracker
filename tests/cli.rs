@@ -12651,10 +12651,12 @@ fn closed_at_travels_through_sync_and_the_later_close_wins() {
     assert_eq!(closed_at_of(&ls, "1"), json_ts(&b_closed), "{ls}");
 
     // Both close the same task at different times, with no sync between.
-    fx.yman(&fx.a).args(["done", "2"]).assert().success();
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    // b closes first and merges second, so it holds the earlier value as
+    // `ours`: only max-wins (not ours-wins) yields the later close.
     fx.yman(&fx.b).args(["done", "2"]).assert().success();
-    let later = m_yml_value(&fx, &fx.b, "2", "closed").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    fx.yman(&fx.a).args(["done", "2"]).assert().success();
+    let later = m_yml_value(&fx, &fx.a, "2", "closed").unwrap();
     fx.yman(&fx.a).arg("sync").assert().success();
     fx.yman(&fx.b).arg("sync").assert().success();
     fx.yman(&fx.a).arg("sync").assert().success();
