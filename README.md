@@ -299,7 +299,7 @@ that relate to it (`related_by` in `--json`), so an epic sees its steps without
 being edited. `yman plan <id>` reads a whole plan at once: the task, a
 count per status over every task relating to it, and the open ones sorted like
 `ls`, a `blocked` one followed by `waits on <ids>` — what it relates to that is
-still open, its epic (tag `epic`) aside. `yman log <id>` follows the task across every rename it has been
+still open, its epic (type `epic`) aside. `yman log <id>` follows the task across every rename it has been
 through.
 
 ### Changing things
@@ -336,7 +336,7 @@ waited on and sets status `blocked`, which has to be in `statuses.list`.
 Closing a task then says what it freed, on stderr — a blocked task left
 waiting on nothing open gets
 `note: 34 no longer waits on anything open: yman move 34 todo`. Nothing moves
-by itself; tasks tagged `epic` are containers and never count as something to
+by itself; epics (`--type epic`; the old tag `epic` still reads as one) are containers and never count as something to
 wait on. Closing an epic with open steps still goes through, but warns:
 `warning: 30 closed with open tasks relating to it: 35, 36`.
 
@@ -427,7 +427,7 @@ situation changed (short: in progress, next, blockers; never edit
 `.yman/state.md` by hand), and set `YMAN_ACTOR` so the work is attributed to the
 agent. Parallel writing calls on one clone queue instead of colliding (a waiting
 one prints a note on stderr; reads never wait). Big work is a plan: an epic task
-plus steps that `--relate` it, read from the epic with `yman plan <id>`
+plus steps that `--relate` it (`add --type epic`), read from the epic with `yman plan <id>`
 (progress and open steps in one call, enough to pick the next step without a
 `show` per step) and created in one go with
 `add --sections plan.md --relate <id>`, so the epic is never edited; a step that

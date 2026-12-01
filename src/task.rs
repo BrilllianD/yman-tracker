@@ -38,6 +38,9 @@ pub struct Meta {
     pub attachments: Vec<Attachment>,
     pub links: Vec<String>,
     pub related: Vec<String>,
+    /// The `type` key; `None` when the file has none. Read it through
+    /// [`Meta::task_type`], which also knows the legacy `epic` tag.
+    pub kind: Option<TaskType>,
     /// Top-level keys the reader does not know, in the order they were read.
     pub unknown: Vec<Unknown>,
 }
@@ -86,8 +89,70 @@ impl Meta {
             attachments: Vec::new(),
             links: Vec::new(),
             related: Vec::new(),
+            kind: None,
             unknown: Vec::new(),
         }
+    }
+
+    /// The one read rule: the key if present; else `epic` when a tag folds to
+    /// `epic` (legacy); else `feature`. With the key present the tag `epic`
+    /// is an ordinary tag.
+    pub fn task_type(&self) -> TaskType {
+        match self.kind {
+            Some(k) => k,
+            None if self.tags.iter().any(|t| crate::tags::fold(t) == "epic") => TaskType::Epic,
+            None => TaskType::Feature,
+        }
+    }
+
+    /// Set the type. A task without the key also loses its `epic` tags: the
+    /// marker moves into the field.
+    pub fn set_type(&mut self, t: TaskType) {
+        if self.kind.is_none() {
+            self.tags.retain(|tag| crate::tags::fold(tag) != "epic");
+        }
+        self.kind = Some(t);
+    }
+
+    /// Migration on write: give a task without the key the value the read
+    /// rule gives, dropping the legacy tag when that is where it came from.
+    pub fn settle_type(&mut self) {
+        if self.kind.is_none() {
+            self.set_type(self.task_type());
+        }
+    }
+}
+
+/// What kind of work a task is. Stored as `type` in `m.yml`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum TaskType {
+    Bug,
+    Feature,
+    Chore,
+    Epic,
+}
+
+impl TaskType {
+    pub const ALL: [TaskType; 4] = [
+        TaskType::Bug,
+        TaskType::Feature,
+        TaskType::Chore,
+        TaskType::Epic,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskType::Bug => "bug",
+            TaskType::Feature => "feature",
+            TaskType::Chore => "chore",
+            TaskType::Epic => "epic",
+        }
+    }
+
+    /// Trimmed and case-folded, like every other value `m.yml` is read from.
+    pub fn parse(s: &str) -> Option<TaskType> {
+        let s = s.trim().to_lowercase();
+        TaskType::ALL.into_iter().find(|t| t.as_str() == s)
     }
 }
 
@@ -619,7 +684,10 @@ impl Task {
         Ok(())
     }
 
-    pub fn write_meta(&self) -> Result<()> {
+    /// Settles the type first (see [`Meta::settle_type`]), so every task yman
+    /// writes carries `type:`.
+    pub fn write_meta(&mut self) -> Result<()> {
+        self.meta.settle_type();
         let yml = crate::yml::render(&self.meta);
         std::fs::write(self.dir().join(META_FILE), yml)?;
         Ok(())
@@ -686,6 +754,65 @@ pub fn cmp_id(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn meta_with(tags: &[&str], kind: Option<TaskType>) -> Meta {
+        let mut m = Meta::new("todo", tags.iter().map(|s| s.to_string()).collect());
+        m.kind = kind;
+        m
+    }
+
+    #[test]
+    fn task_type_key_wins_over_the_legacy_tag() {
+        let m = meta_with(&["epic"], Some(TaskType::Feature));
+        assert_eq!(m.task_type(), TaskType::Feature);
+        assert_eq!(
+            meta_with(&[], Some(TaskType::Bug)).task_type(),
+            TaskType::Bug
+        );
+    }
+
+    #[test]
+    fn task_type_reads_a_folded_epic_tag_when_the_key_is_absent() {
+        assert_eq!(meta_with(&["Epic"], None).task_type(), TaskType::Epic);
+        assert_eq!(meta_with(&["epics"], None).task_type(), TaskType::Feature);
+        assert_eq!(meta_with(&[], None).task_type(), TaskType::Feature);
+    }
+
+    #[test]
+    fn task_type_names_parse_trimmed_and_case_folded() {
+        assert_eq!(TaskType::parse(" Epic "), Some(TaskType::Epic));
+        assert_eq!(TaskType::parse("story"), None);
+        let names: Vec<&str> = TaskType::ALL.iter().map(|t| t.as_str()).collect();
+        assert_eq!(names, ["bug", "feature", "chore", "epic"]);
+    }
+
+    #[test]
+    fn set_type_drops_epic_tags_only_when_the_key_was_absent() {
+        let mut m = meta_with(&["Epic", "api"], None);
+        m.set_type(TaskType::Bug);
+        assert_eq!(m.kind, Some(TaskType::Bug));
+        assert_eq!(m.tags, ["api"]);
+        let mut m = meta_with(&["epic"], Some(TaskType::Feature));
+        m.set_type(TaskType::Bug);
+        assert_eq!(m.kind, Some(TaskType::Bug));
+        assert_eq!(m.tags, ["epic"]);
+    }
+
+    #[test]
+    fn settle_type_migrates_a_legacy_epic_and_leaves_a_plain_task_alone() {
+        let mut m = meta_with(&["epic", "api"], None);
+        m.settle_type();
+        assert_eq!(m.kind, Some(TaskType::Epic));
+        assert_eq!(m.tags, ["api"]);
+        let mut m = meta_with(&["api"], None);
+        m.settle_type();
+        assert_eq!(m.kind, Some(TaskType::Feature));
+        assert_eq!(m.tags, ["api"]);
+        let mut m = meta_with(&["epic"], Some(TaskType::Chore));
+        m.settle_type();
+        assert_eq!(m.kind, Some(TaskType::Chore));
+        assert_eq!(m.tags, ["epic"]);
+    }
 
     #[test]
     fn folder_priority_is_one_digit() {

@@ -4,7 +4,7 @@ use crate::plan::{self, BLOCKED};
 use crate::repo::Context;
 use crate::sections;
 use crate::tags;
-use crate::task::{self, FolderName, Meta, Task};
+use crate::task::{self, FolderName, Meta, Task, TaskType};
 use anyhow::{Result, anyhow, bail};
 use std::path::Path;
 
@@ -17,6 +17,7 @@ struct Spec {
     status: String,
     priority: u8,
     tags: Vec<String>,
+    kind: Option<TaskType>,
     assignee: Option<String>,
     links: Vec<String>,
     related: Vec<String>,
@@ -79,6 +80,7 @@ pub fn run(ctx: &mut Context, a: AddArgs) -> Result<()> {
         status,
         priority,
         tags,
+        kind: a.kind.map(TaskType::from),
         assignee,
         links: super::dedupe(a.links),
         related,
@@ -115,6 +117,8 @@ fn create(ctx: &mut Context, spec: &Spec, id: String, title: String, body: Strin
     if ctx.config().is_terminal(&spec.status) {
         meta.closed = Some(meta.created);
     }
+    // Not `set_type`: with `--type` given, `-t epic` stays a plain tag.
+    meta.kind = spec.kind;
     meta.assignee = spec.assignee.clone();
     meta.links = spec.links.clone();
     meta.related = spec.related.clone();

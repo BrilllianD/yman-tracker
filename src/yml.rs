@@ -25,7 +25,7 @@
 //! edit by hand and resolve merge conflicts in, so it also takes comments
 //! after quoted scalars and the full libyaml escape set.
 
-use crate::task::{Attachment, Meta, Unknown, format_ts};
+use crate::task::{Attachment, Meta, TaskType, Unknown, format_ts};
 use anyhow::{Result, bail};
 use chrono::{DateTime, Utc};
 
@@ -60,6 +60,9 @@ pub fn render(meta: &Meta) -> String {
     }
     seq(&mut out, "links", &meta.links);
     seq(&mut out, "related", &meta.related);
+    if let Some(k) = meta.kind {
+        scalar(&mut out, "type", k.as_str());
+    }
     if let Some(closed) = &meta.closed {
         scalar(&mut out, "closed", &format_ts(closed));
     }
@@ -294,6 +297,7 @@ pub fn parse(text: &str) -> Result<Meta> {
     let mut attachments: Vec<Attachment> = Vec::new();
     let mut links: Vec<String> = Vec::new();
     let mut related: Vec<String> = Vec::new();
+    let mut kind: Option<TaskType> = None;
     let mut unknown: Vec<Unknown> = Vec::new();
 
     // A BOM would otherwise glue itself to the first key.
@@ -333,6 +337,18 @@ pub fn parse(text: &str) -> Result<Meta> {
                     .map(|v| timestamp(&v, "closed"))
                     .transpose()?
             }
+            "type" => {
+                kind = opt_scalar_value(rest, &lines, &mut i)?
+                    .filter(|v| !v.trim().is_empty())
+                    .map(|v| {
+                        TaskType::parse(&v).ok_or_else(|| {
+                            let allowed: Vec<&str> =
+                                TaskType::ALL.iter().map(|t| t.as_str()).collect();
+                            anyhow::anyhow!("unknown type \"{v}\"; allowed: {}", allowed.join(", "))
+                        })
+                    })
+                    .transpose()?
+            }
             "tags" => tags = seq_value(rest, &lines, &mut i)?,
             "links" => links = seq_value(rest, &lines, &mut i)?,
             "related" => related = seq_value(rest, &lines, &mut i)?,
@@ -367,6 +383,7 @@ pub fn parse(text: &str) -> Result<Meta> {
         attachments,
         links,
         related,
+        kind,
         unknown,
     })
 }
@@ -952,8 +969,49 @@ mod tests {
             }],
             links: vec!["https://example.com/issues/12".into()],
             related: vec!["5".into()],
+            kind: None,
             unknown: Vec::new(),
         }
+    }
+
+    #[test]
+    fn type_renders_between_related_and_closed_and_round_trips() {
+        let mut m = meta();
+        m.kind = Some(crate::task::TaskType::Epic);
+        m.closed = Some(m.updated);
+        m.unknown.push(Unknown {
+            key: "zeta".into(),
+            text: "zeta: 1\n".into(),
+        });
+        let text = render(&m);
+        assert!(
+            text.ends_with("related:\n- '5'\ntype: epic\nclosed: 2026-09-16T10:00:00Z\nzeta: 1\n"),
+            "{text}"
+        );
+        assert_eq!(parse(&text).unwrap(), m);
+        assert!(!render(&meta()).contains("type"));
+    }
+
+    #[test]
+    fn type_reads_folded_and_treats_bare_and_null_as_absent() {
+        let base = render(&meta());
+        let kind = |v: &str| parse(&format!("{base}{v}")).unwrap().kind;
+        assert_eq!(kind("type: Epic\n"), Some(crate::task::TaskType::Epic));
+        assert_eq!(kind("type: ' bug '\n"), Some(crate::task::TaskType::Bug));
+        assert_eq!(kind("type:\n"), None);
+        assert_eq!(kind("type: null\n"), None);
+    }
+
+    #[test]
+    fn type_rejects_an_unknown_value() {
+        let base = render(&meta());
+        let err = parse(&format!("{base}type: story\n"))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            err,
+            "unknown type \"story\"; allowed: bug, feature, chore, epic"
+        );
     }
 
     #[test]

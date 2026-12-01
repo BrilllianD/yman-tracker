@@ -60,7 +60,7 @@ sync with: carry on without it.
    already has in progress. `ls` rows carry no assignee: take it from the
    `show` in step 4, or list the unassigned ones with `yman ls --assignee -`.
    Skip a `blocked` task and one whose body or relations say it waits on
-   another open task. An epic (tag `epic`) is closed last: offer its open
+   another open task. An epic (type `epic`) is closed last: offer its open
    steps, `yman plan <id> -n 3`, instead — its rows are enough; no `show` per step.
 4. Read only the top one to three candidates with `yman show <id> -n 0`, for
    their "Where", "Done when" and relations. Do not `show` every task.
@@ -163,7 +163,7 @@ A plan is an ordinary task, the **epic**, plus **steps** that relate to it.
 so adding a step never edits the epic.
 
 ```sh
-yman add "Ship sync v2" -t epic -p 2 -m "Goal: ... Done when: yman plan <id> lists no steps"
+yman add "Ship sync v2" --type epic -p 2 -m "Goal: ... Done when: yman plan <id> lists no steps"
 yman add "Fetch before merge" -p 2 --relate 30 -m "Where: ... Done when: ..."   # 30 is the epic
 yman add --sections - --relate 30 -p 2 <<'EOF'   # many steps, one task per `# Title`
 # Fetch before merge
@@ -193,7 +193,7 @@ bodies too.
   the task-list rule already honours.
 - Closing a step reports on stderr what it freed:
   `note: 34 no longer waits on anything open: yman move 34 todo`. Run that
-  move (with `-m "unblocked"`); nothing moves by itself. An epic tag means
+  move (with `-m "unblocked"`); nothing moves by itself. An epic (the old tag `epic` still reads as one) means
   "container", so the epic is never counted as something to wait on.
 - Close the epic last, when `yman plan <epic>` lists no steps, with a
   `done -m` that sums up the result. Closing it earlier still succeeds but

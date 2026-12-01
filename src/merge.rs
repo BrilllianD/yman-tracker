@@ -59,6 +59,17 @@ pub fn three_way(base: &Meta, ours: &Meta, theirs: &Meta) -> Option<Meta> {
         )?,
         links: merge_list(&base.links, &ours.links, &theirs.links, String::clone)?,
         related: merge_list(&base.related, &ours.related, &theirs.related, String::clone)?,
+        // Read values, not the raw key: an incidental migration on one side
+        // (`None` to `Some(Feature)`) must not conflict with a real move.
+        kind: if base.kind.is_none() && ours.kind.is_none() && theirs.kind.is_none() {
+            None
+        } else {
+            Some(pick(
+                &base.task_type(),
+                &ours.task_type(),
+                &theirs.task_type(),
+            )?)
+        },
         unknown: merge_list(
             &base.unknown,
             &ours.unknown,
@@ -143,7 +154,7 @@ fn pick<T: PartialEq + Clone>(base: &T, ours: &T, theirs: &T) -> Option<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::task::{Attachment, Unknown};
+    use crate::task::{Attachment, TaskType, Unknown};
     use chrono::{DateTime, Utc};
 
     fn ts(s: &str) -> DateTime<Utc> {
@@ -161,8 +172,51 @@ mod tests {
             attachments: Vec::new(),
             links: Vec::new(),
             related: Vec::new(),
+            kind: None,
             unknown: Vec::new(),
         }
+    }
+
+    fn typed(kind: Option<TaskType>) -> Meta {
+        Meta { kind, ..meta() }
+    }
+
+    #[test]
+    fn type_migration_on_one_side_never_conflicts_with_a_real_move() {
+        let base = typed(None);
+        let migrated = typed(Some(TaskType::Feature));
+        let moved = typed(Some(TaskType::Epic));
+        let a = three_way(&base, &migrated, &moved).unwrap();
+        let b = three_way(&base, &moved, &migrated).unwrap();
+        assert_eq!(a.kind, Some(TaskType::Epic));
+        assert_eq!(b.kind, Some(TaskType::Epic));
+    }
+
+    #[test]
+    fn type_two_different_moves_conflict() {
+        let base = typed(Some(TaskType::Feature));
+        let bug = typed(Some(TaskType::Bug));
+        let chore = typed(Some(TaskType::Chore));
+        assert!(three_way(&base, &bug, &chore).is_none());
+    }
+
+    #[test]
+    fn type_absent_on_all_sides_stays_absent() {
+        let m = typed(None);
+        assert_eq!(three_way(&m, &m, &m).unwrap().kind, None);
+    }
+
+    #[test]
+    fn type_legacy_base_migrated_on_one_side_and_untagged_by_old_yman_on_the_other() {
+        let mut base = typed(None);
+        base.tags = vec!["epic".into()];
+        let mut ours = typed(Some(TaskType::Epic));
+        ours.tags = vec![];
+        let mut theirs = typed(None);
+        theirs.tags = vec![];
+        let m = three_way(&base, &ours, &theirs).unwrap();
+        assert_eq!(m.kind, Some(TaskType::Feature));
+        assert!(m.tags.is_empty());
     }
 
     fn att(name: &str) -> Attachment {

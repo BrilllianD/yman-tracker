@@ -2,6 +2,7 @@
 
 use crate::config::Scheme;
 use crate::repo::MergeConfig;
+use crate::task::TaskType;
 use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum, ValueHint};
 
 #[derive(Parser, Debug)]
@@ -107,6 +108,27 @@ impl From<SchemeArg> for Scheme {
     }
 }
 
+/// `--type`'s values, in the order help and `[possible values: ...]` show.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "lower")]
+pub enum TypeArg {
+    Bug,
+    Feature,
+    Chore,
+    Epic,
+}
+
+impl From<TypeArg> for TaskType {
+    fn from(t: TypeArg) -> TaskType {
+        match t {
+            TypeArg::Bug => TaskType::Bug,
+            TypeArg::Feature => TaskType::Feature,
+            TypeArg::Chore => TaskType::Chore,
+            TypeArg::Epic => TaskType::Epic,
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
 #[value(rename_all = "lower")]
 pub enum RefreshPolicy {
@@ -178,6 +200,9 @@ pub struct AddArgs {
     /// Tag (repeatable)
     #[arg(short = 't', long = "tag", value_name = "TAG", action = ArgAction::Append)]
     pub tags: Vec<String>,
+    /// Task type (default: feature)
+    #[arg(long = "type", value_name = "TYPE")]
+    pub kind: Option<TypeArg>,
     /// Body text
     #[arg(short = 'm', long, value_name = "TEXT")]
     pub message: Option<String>,
@@ -212,6 +237,9 @@ pub struct LsArgs {
     /// Only tasks carrying all of these tags (repeatable)
     #[arg(short = 't', long = "tag", value_name = "TAG", action = ArgAction::Append)]
     pub tags: Vec<String>,
+    /// Only tasks of any of these types (repeatable)
+    #[arg(long = "type", value_name = "TYPE", action = ArgAction::Append)]
+    pub types: Vec<TypeArg>,
     /// Include closed tasks (those in a terminal status)
     #[arg(short = 'a', long)]
     pub all: bool,
@@ -304,7 +332,7 @@ pub struct MoveArgs {
         .required(true)
         .multiple(true)
         .args([
-            "status", "priority", "title", "assignee", "no_assignee",
+            "status", "priority", "title", "kind", "assignee", "no_assignee",
             "tag", "untag", "link", "unlink", "relate", "unrelate", "waits_on",
             "message", "body", "body_file",
         ])
@@ -321,6 +349,9 @@ pub struct SetArgs {
     /// New title (renames the folder)
     #[arg(long, value_name = "TITLE")]
     pub title: Option<String>,
+    /// New task type
+    #[arg(long = "type", value_name = "TYPE")]
+    pub kind: Option<TypeArg>,
     /// Assignee
     #[arg(short = 'a', long, value_name = "WHO", conflicts_with = "no_assignee")]
     pub assignee: Option<String>,

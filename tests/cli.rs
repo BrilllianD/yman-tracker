@@ -201,7 +201,7 @@ fn add_ls_show() {
     let text = stdout(&out);
     assert!(text.starts_with("1  Fix login\n"), "{text}");
     assert!(
-        text.contains("priority: 2   status: todo   assignee: -   tags: auth, bug"),
+        text.contains("priority: 2   status: todo   type: feature   assignee: -   tags: auth, bug"),
         "{text}"
     );
     assert!(text.contains("folder:   2.1.fix-login"), "{text}");
@@ -2301,7 +2301,7 @@ const CONFIG_AT_HEAD: &str =
 fn conflict_in_config_toml_with_a_task(fx: &Fx) {
     fx.yman(&fx.a).arg("init").assert().success();
     fx.yman(&fx.a)
-        .args(["add", "Shared task", "-t", "epic"])
+        .args(["add", "Shared task", "-t", "epic", "-t", "shared"])
         .assert()
         .success();
     fx.yman(&fx.a)
@@ -2363,7 +2363,7 @@ fn readers_work_during_a_config_toml_conflict() {
         (&["state"], "now: S7"),
         (&["plan", "1"], "Shared task"),
         (&["log"], "task(1): add"),
-        (&["tags"], "epic"),
+        (&["tags"], "shared"),
         (&["path", "1"], "shared-task"),
     ];
     for (args, want) in readers {
@@ -7223,7 +7223,7 @@ fn task_json_key_order_is_pinned() {
 
     let ls = out(&["ls", "--json"]);
     assert!(
-        ls.contains(r#""tags":[],"assignee":null,"links":[],"related":[],"created":""#),
+        ls.contains(r#""title":"Plain","type":"feature","tags":[],"assignee":null,"links":[],"related":[],"created":""#),
         "{ls}"
     );
     assert!(
@@ -7244,7 +7244,9 @@ fn task_json_key_order_is_pinned() {
         "{show}"
     );
     assert!(
-        show.starts_with(r#"{"id":"1","priority":5,"status":"todo","title":"Plain","#),
+        show.starts_with(
+            r#"{"id":"1","priority":5,"status":"todo","title":"Plain","type":"feature","tags":[]"#
+        ),
         "{show}"
     );
     let plan = out(&["plan", "1", "--json"]);
@@ -7255,7 +7257,9 @@ fn task_json_key_order_is_pinned() {
         .success();
     let plan = out(&["plan", "1", "--json"]);
     assert!(
-        plan.contains(r#""tags":[],"assignee":null,"waits_on":[],"dir":"5.2."#),
+        plan.contains(
+            r#""title":"Step","type":"feature","tags":[],"assignee":null,"waits_on":[],"dir":"5.2."#
+        ),
         "{plan}"
     );
 }
@@ -8946,11 +8950,15 @@ fn plan_prints_progress_and_open_steps() {
         "{json}"
     );
     assert!(
-        json.contains(r#""title":"Step two","tags":[],"assignee":null,"waits_on":[],"dir":"#),
+        json.contains(
+            r#""title":"Step two","type":"feature","tags":[],"assignee":null,"waits_on":[],"dir":"#
+        ),
         "{json}"
     );
     assert!(
-        json.contains(r#""title":"Step three","tags":[],"assignee":null,"waits_on":["3"],"#),
+        json.contains(
+            r#""title":"Step three","type":"feature","tags":[],"assignee":null,"waits_on":["3"],"#
+        ),
         "{json}"
     );
     assert!(!json.contains("Step four"), "{json}");
@@ -12793,4 +12801,259 @@ fn closed_at_costs_git_only_for_tasks_closed_before_the_key() {
         text_before,
         "text ls never walks"
     );
+}
+
+// ------------------------------------------------------------ task type (113)
+
+fn type_ids(text: &str) -> Vec<String> {
+    text.split(r#""id":""#)
+        .skip(1)
+        .map(|s| s.split('"').next().unwrap().to_string())
+        .collect()
+}
+
+/// Task 1 with the tag `epic` and no `type` key, as an older yman wrote it,
+/// committed to the task history.
+fn legacy_epic(fx: &Fx) -> std::path::PathBuf {
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Old epic"]).assert().success();
+    let m = fx.task_dir(&fx.a, "1").join("m.yml");
+    let legacy = fx
+        .read(&m)
+        .replace("type: feature\n", "")
+        .replace("tags: []", "tags:\n- epic");
+    assert!(legacy.contains("- epic"), "{legacy}");
+    fx.write(&m, &legacy);
+    fx.yman(&fx.a).args(["git", "add", "-A"]).assert().success();
+    fx.yman(&fx.a)
+        .args(["git", "commit", "-q", "-m", "legacy epic"])
+        .assert()
+        .success();
+    m
+}
+
+#[test]
+fn add_type_is_stored_right_after_related_and_listed_in_json() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a)
+        .args(["add", "Crash", "--type", "bug"])
+        .assert()
+        .success();
+    fx.yman(&fx.a).args(["add", "Plain"]).assert().success();
+    let m1 = fx.read(&fx.task_dir(&fx.a, "1").join("m.yml"));
+    assert!(m1.contains("related: []\ntype: bug\n"), "{m1}");
+    let m2 = fx.read(&fx.task_dir(&fx.a, "2").join("m.yml"));
+    assert!(m2.contains("related: []\ntype: feature\n"), "{m2}");
+    let ls = stdout(&fx.yman(&fx.a).args(["ls", "--json"]).output().unwrap());
+    assert!(
+        ls.contains(r#""title":"Crash","type":"bug","tags":[]"#),
+        "{ls}"
+    );
+    assert!(
+        ls.contains(r#""title":"Plain","type":"feature","tags":[]"#),
+        "{ls}"
+    );
+}
+
+#[test]
+fn add_epic_tag_is_stored_as_the_epic_type_and_type_keeps_the_tag_plain() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a)
+        .args(["add", "Big", "-t", "epic", "-t", "keep"])
+        .assert()
+        .success();
+    let m = fx.read(&fx.task_dir(&fx.a, "1").join("m.yml"));
+    assert!(m.contains("type: epic\n"), "{m}");
+    assert!(m.contains("tags:\n- keep\n"), "{m}");
+    assert!(!m.contains("- epic"), "{m}");
+    fx.yman(&fx.a)
+        .args(["add", "Odd", "--type", "bug", "-t", "epic"])
+        .assert()
+        .success();
+    let m = fx.read(&fx.task_dir(&fx.a, "2").join("m.yml"));
+    assert!(m.contains("type: bug\n"), "{m}");
+    assert!(m.contains("tags:\n- epic\n"), "{m}");
+}
+
+#[test]
+fn legacy_epic_tag_reads_as_an_epic_and_the_next_write_migrates_it() {
+    let fx = Fx::new();
+    let m = legacy_epic(&fx);
+    let ls = stdout(&fx.yman(&fx.a).args(["ls", "--json"]).output().unwrap());
+    assert!(ls.contains(r#""type":"epic","tags":["epic"]"#), "{ls}");
+    // Reads never write.
+    assert!(!fx.read(&m).contains("type:"), "{}", fx.read(&m));
+
+    fx.yman(&fx.a)
+        .args(["add", "Step", "--relate", "1"])
+        .assert()
+        .success();
+    let plan = stdout(&fx.yman(&fx.a).args(["plan", "1"]).output().unwrap());
+    assert!(plan.contains("Step"), "{plan}");
+    let steps = stdout(&fx.yman(&fx.a).args(["ls"]).output().unwrap());
+    assert!(!steps.contains("waits on"), "{steps}");
+    let out = fx.yman(&fx.a).args(["done", "1"]).output().unwrap();
+    assert!(
+        stderr(&out).contains("warning: 1 closed with open tasks relating to it: 2"),
+        "{}",
+        stderr(&out)
+    );
+
+    let fx = Fx::new();
+    let m = legacy_epic(&fx);
+    fx.yman(&fx.a)
+        .args(["comment", "1", "-m", "hello"])
+        .assert()
+        .success();
+    let text = fx.read(&m);
+    assert!(text.contains("type: epic\n"), "{text}");
+    assert!(!text.contains("- epic"), "{text}");
+}
+
+#[test]
+fn removing_a_legacy_epic_does_not_free_its_steps() {
+    let fx = Fx::new();
+    legacy_epic(&fx);
+    fx.v2_config(&fx.a);
+    fx.yman(&fx.a)
+        .args(["add", "Step", "--waits-on", "1"])
+        .assert()
+        .success();
+    let out = fx.yman(&fx.a).args(["rm", "-f", "1"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        !stderr(&out).contains("no longer waits"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn set_type_reports_the_move_and_a_repeat_is_no_change() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Thing"]).assert().success();
+    let out = fx
+        .yman(&fx.a)
+        .args(["set", "1", "--type", "epic"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out).trim_end(), "1: type feature -> epic");
+    let subject = fx.git(&fx.a.join(".yman"), &["log", "-1", "--format=%s"]);
+    assert!(subject.contains("type=feature->epic"), "{subject}");
+    let out = fx
+        .yman(&fx.a)
+        .args(["set", "1", "--type", "epic"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&out).trim_end(), "no changes");
+}
+
+#[test]
+fn set_type_on_a_legacy_epic_moves_the_tag_into_the_field() {
+    let fx = Fx::new();
+    let m = legacy_epic(&fx);
+    let out = fx
+        .yman(&fx.a)
+        .args(["set", "1", "--type", "bug", "--tag", "epic"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        stdout(&out).trim_end().lines().next(),
+        Some("1: type epic -> bug")
+    );
+    let text = fx.read(&m);
+    assert!(text.contains("type: bug\n"), "{text}");
+    assert!(text.contains("tags:\n- epic\n"), "{text}");
+}
+
+#[test]
+fn ls_type_filters_by_read_type_and_ands_with_other_filters() {
+    let fx = Fx::new();
+    legacy_epic(&fx);
+    for (title, ty) in [("Bug one", "bug"), ("Chore one", "chore")] {
+        fx.yman(&fx.a)
+            .args(["add", title, "--type", ty])
+            .assert()
+            .success();
+    }
+    fx.yman(&fx.a).args(["add", "Plain"]).assert().success();
+    let ls = |args: &[&str]| {
+        type_ids(&stdout(
+            &fx.yman(&fx.a)
+                .arg("ls")
+                .args(args)
+                .arg("--json")
+                .output()
+                .unwrap(),
+        ))
+    };
+    assert_eq!(ls(&["--type", "bug", "--type", "chore"]), ["2", "3"]);
+    assert_eq!(ls(&["--type", "epic"]), ["1"]);
+    assert_eq!(ls(&["--type", "feature"]), ["4"]);
+    assert_eq!(ls(&["--type", "bug", "--assignee", "-"]), ["2"]);
+    assert_eq!(ls(&["--type", "bug", "-t", "nope"]), Vec::<String>::new());
+}
+
+#[test]
+fn a_bad_type_value_is_a_usage_error() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    for args in [
+        &["add", "X", "--type", "story"][..],
+        &["ls", "--type", "story"][..],
+    ] {
+        let out = fx.yman(&fx.a).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let err = stderr(&out);
+        assert!(
+            err.starts_with("error: invalid value 'story' for '--type <TYPE>'"),
+            "{err}"
+        );
+        assert!(
+            err.contains("\n  [possible values: bug, feature, chore, epic]"),
+            "{err}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_type_in_m_yml_is_a_broken_row() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Thing"]).assert().success();
+    let m = fx.task_dir(&fx.a, "1").join("m.yml");
+    let text = fx.read(&m).replace("type: feature", "type: story");
+    fx.write(&m, &text);
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    let all = format!("{}{}", stdout(&out), stderr(&out));
+    assert!(
+        all.contains(r#"unknown type "story"; allowed: bug, feature, chore, epic"#),
+        "{all}"
+    );
+}
+
+#[test]
+fn type_set_on_one_clone_merges_with_a_comment_on_the_other() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Thing"]).assert().success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+    fx.yman(&fx.b).arg("init").assert().success();
+    fx.yman(&fx.a)
+        .args(["set", "1", "--type", "bug"])
+        .assert()
+        .success();
+    fx.yman(&fx.b)
+        .args(["comment", "1", "-m", "only a comment"])
+        .assert()
+        .success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let m = fx.read(&fx.task_dir(&fx.b, "1").join("m.yml"));
+    assert!(m.contains("type: bug\n"), "{m}");
 }

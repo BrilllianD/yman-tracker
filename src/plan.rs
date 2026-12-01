@@ -1,13 +1,13 @@
 //! Plans: a task and the tasks whose `related` carries its id.
 //!
 //! `related` is one-way and untyped, so it carries two readings: a step
-//! relates to its epic, and a waiting task relates to its blocker. The tag
-//! `epic` tells them apart; nothing in storage does.
+//! relates to its epic, and a waiting task relates to its blocker. The type
+//! `epic` (the `type` key, or the legacy tag `epic` on a task without
+//! one) tells them apart; nothing else in storage does.
 
 use crate::config::Config;
 use crate::repo::Context;
-use crate::tags;
-use crate::task::{self, Entry, Task};
+use crate::task::{self, Entry, Task, TaskType};
 use anyhow::{Result, bail};
 use std::path::Path;
 
@@ -55,7 +55,7 @@ fn tasks_after_commit(ydir: &Path) -> Option<Vec<Task>> {
 
 /// A container rather than a blocker: relating to it does not mean waiting.
 pub fn is_epic(t: &Task) -> bool {
-    t.meta.tags.iter().any(|tag| tags::fold(tag) == "epic")
+    t.meta.task_type() == TaskType::Epic
 }
 
 /// Does `t` relate to `id`: its own `related` carries `id`, and it is not the
@@ -209,9 +209,15 @@ mod tests {
     }
 
     #[test]
-    fn epic_is_a_case_folded_tag() {
+    fn epic_is_the_type_or_the_legacy_tag() {
+        let mut typed = mk("1", "todo", &[], &[]);
+        typed.meta.kind = Some(TaskType::Epic);
+        assert!(is_epic(&typed));
         assert!(is_epic(&mk("1", "todo", &["Epic"], &[])));
         assert!(!is_epic(&mk("1", "todo", &["epics"], &[])));
+        let mut feature = mk("1", "todo", &["epic"], &[]);
+        feature.meta.kind = Some(TaskType::Feature);
+        assert!(!is_epic(&feature));
     }
 
     #[test]

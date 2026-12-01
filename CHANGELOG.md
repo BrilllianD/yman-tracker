@@ -11,6 +11,16 @@ under [Releasing](README.md#releasing) in the README.
 
 - `ls --json` and `show --json` report `closed_at`, the time a task last entered a
   terminal status; `m.yml` stores it as `closed`. `show` prints it after `updated`.
+- Task `type` (`bug`, `feature`, `chore`, `epic`; default `feature`), stored as `type` in
+  `m.yml`. `--type` on `add`, `set` and `ls` (repeatable on `ls`); `type` in `ls`, `show`
+  and `plan` JSON, right after `title`; `show` prints it in the header.
+
+### Changed
+
+- An epic is now `type: epic`. The tag `epic` still reads as one on a task without `type`,
+  and the next write of that task replaces it with the key. A yman `<= 0.10.0` then no
+  longer sees that task as an epic (its `plan` waits-on, close warning, `rm` notes and
+  `ls -t epic` treat it as a plain task); upgrade every clone.
 
 ## [0.10.0] - 2026-11-27
 

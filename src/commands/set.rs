@@ -3,7 +3,7 @@ use crate::discussion;
 use crate::plan::{self, BLOCKED};
 use crate::repo::Context;
 use crate::tags;
-use crate::task;
+use crate::task::{self, TaskType};
 use anyhow::{Result, bail};
 
 use super::{actor, quote_title};
@@ -49,6 +49,17 @@ fn apply(ctx: &mut Context, a: SetArgs) -> Result<Option<String>> {
             });
             t.meta.status = status;
         }
+    }
+
+    if let Some(k) = a.kind.map(TaskType::from)
+        && k != t.meta.task_type()
+    {
+        let old = t.meta.task_type().as_str();
+        changes.push(Change {
+            token: format!("type={old}->{}", k.as_str()),
+            line: format!("type {old} -> {}", k.as_str()),
+        });
+        t.meta.set_type(k);
     }
 
     if let Some(p) = a.priority
@@ -275,6 +286,7 @@ fn each(
                 body: None,
                 body_file: None,
                 title: None,
+                kind: None,
                 assignee: None,
                 no_assignee: false,
                 tag: vec![],

@@ -163,6 +163,10 @@ with `-s` includes it too. `-t` requires **all** the tags given, compared
 lowercase on both sides — the tag yman writes is lowercase anyway, and one
 written into `m.yml` by hand is still found. An invalid tag at `-t` is the same
 error `add` gives.
+`--type TYPE` (repeatable; `bug`, `feature`, `chore`, `epic`) keeps a task whose
+type is any of the values; a legacy epic (tag `epic`, no `type` key) matches
+`--type epic`, while `-t epic` finds only tasks that still carry the tag, which
+the next write of a task replaces with `type: epic`.
 `--assignee WHO` keeps one assignee (the value is trimmed, and blank or `-`
 keeps the unassigned, the rule `add -a` uses, which includes an `m.yml` value
 that is blank or `-`), `-p N` one
@@ -185,7 +189,7 @@ read for `-q`, so `-l` costs no git either. `--json` is the one exception, for a
 closed task without a stored `closed` key: see `closed_at` below.
 
 `--json` emits one object per task —
-`{id, priority, status, title, tags, assignee, links, related, created, updated, closed_at, attachments, comments, dir}` —
+`{id, priority, status, title, type, tags, assignee, links, related, created, updated, closed_at, attachments, comments, dir}` —
 and `{id, dir, error}` for broken folders, `id` parsed from the folder name.
 `closed_at` is when the task last entered a terminal status, an RFC 3339 string, or `null` for a
 task whose status is not terminal; [storage.md](storage.md#myml) says where the value comes from.
@@ -208,7 +212,7 @@ as for one id, in the given order, blocks separated by one empty line.
 id prints once. At the first missing id the tasks before it are printed, then
 `task <id> not found` and exit 4.
 
-Prints the header block, then the body, then `attachments` and `discussion`. The
+Prints the header block (`priority: <p>   status: <s>   type: <t>   assignee: <a>   tags: <tags>`), then the body, then `attachments` and `discussion`. The
 `created: ...   updated: ...` line of a closed task ends with `   closed: <time>`.
 Several ids resolve `closed_at` together, so a history walk (storage.md) runs at most once.
 Empty sections are omitted entirely, including `links`, `related` and
@@ -244,7 +248,7 @@ drops the section. When N is not smaller than the number of entries the
 output is identical to the default, header included.
 
 `--json` emits one object —
-`{id, priority, status, title, tags, assignee, links, related, related_by,
+`{id, priority, status, title, type, tags, assignee, links, related, related_by,
 created, updated, closed_at, dir, body, attachments, discussion, discussion_total}`. `closed_at`
 is as in [`ls`](#ls): the time of the last move into a terminal status, or `null`. `attachments` is
 `[{name, added, by, missing}]`, where `missing` is the same existence check the
@@ -275,14 +279,14 @@ zero count is left out. With no steps it reads `steps: 0` and no rows follow.
 Rows are the open steps, sorted as `ls` sorts (`P ID STATUS TITLE`, no header
 line); `-a` adds the closed ones and `-n N` keeps the first N after sorting.
 A step in status `blocked` gets a last column, `waits on <ids>`: the tasks in
-its own `related` that exist here, are open, and are not tagged `epic` — so
+its own `related` that exist here, are open, and are not epics (type `epic`) — so
 the epic a step belongs to never reads as something it waits on. `-l` prints
 each step's body under its row, indented as in `ls -l`.
 
 `--json` emits one object —
 `{id, priority, status, title, counts, steps}`, where `counts` maps each
 non-zero status to its number (`{}` when there are no steps) and `steps` is
-`[{id, priority, status, title, tags, assignee, waits_on, dir}]` in row order;
+`[{id, priority, status, title, type, tags, assignee, waits_on, dir}]` in row order;
 `waits_on` is `[]` for a step that is not `blocked`, and `-l` adds `body`.
 An unknown id is exit 4, as everywhere.
 
@@ -442,7 +446,11 @@ written, so a refusal creates none of them). `--relate` to an id no
 folder here carries warns exactly as `set --relate` does, before the id is
 minted. `--waits-on ID` (repeatable) is `--relate ID` plus `-s blocked`, and
 excludes `-s`; it refuses, before anything else is read, when `blocked` is not
-in `statuses.list` (see `set`). The body comes from `-m`,
+in `statuses.list` (see `set`). `--type TYPE` (once; `bug`, `feature`, `chore`,
+`epic`; default `feature`) stores the type in `m.yml`. Without it the task gets
+the type its tags give: `add -t epic` creates an epic, stored as `type: epic`
+with the tag dropped. With `--type` given, `-t epic` stays a plain tag. A bad
+value is a usage error, exit 2. The body comes from `-m`,
 or from `--body-file PATH` (`-` reads stdin); the two exclude each other and
 `-e`. With `-e`, the editor opens before the
 first commit, so a title typed there renames the folder by plain rename — the
@@ -536,7 +544,12 @@ character — before anything is written. `-a/--assignee` is trimmed the same
 way `add` trims it, and a blank or `-` value clears the assignee like
 `--no-assignee`. An assignee, `--link` or `--relate` value is refused as `add`
 refuses it, while `--no-assignee`, `--unlink` and `--unrelate` still remove a
-value already stored, whatever it holds. When
+value already stored, whatever it holds. `--type TYPE` (once) sets the
+type: a value equal to the current one is no change, otherwise the change token
+is `type=<old>-><new>` and the line `14: type feature -> epic`. Setting the type
+of a task that has no `type` key also drops its `epic` tags (the marker moves
+into the field); it applies before `--tag`, so `--type bug --tag epic` keeps
+`epic` as a plain tag. `edit` takes no `--type`. When
 nothing at all changed, `set` prints `no changes` and commits nothing. `-m`
 always counts as a change; an empty message is the `empty comment` error.
 
@@ -604,13 +617,13 @@ Exit status and stdout are unaffected. If the tasks cannot be read back,
 `warning: committed, but could not read the tasks it affects: <why>` replaces the
 report and the exit code stays 0: the change is already committed.
 
-- A closed task tagged `epic` that open tasks still relate to gets
+- A closed epic (type `epic`) that open tasks still relate to gets
   `warning: <id> closed with open tasks relating to it: <ids>` (id order).
   The close is already committed; the warning is there so a plan is not
   closed by accident with work left. Closing it frees nothing: its steps
   relate to it as a container, not a blocker.
 - Otherwise, a task in status `blocked` whose `related` carries a closed id,
-  and which now relates to nothing open except tasks tagged `epic`, gets
+  and which now relates to nothing open except epics, gets
   `note: <id> no longer waits on anything open: yman move <id> <default
   status>`, one per task in id order. Nothing is moved.
 
@@ -670,7 +683,7 @@ drop. A folder that does not load cannot be rewritten, so it is reported with
 the same `warning: skipped N unreadable task folder(s): …` the listing prints —
 a reference inside one survives the removal.
 
-Removing an open task that is not tagged `epic` frees its waiters the way
+Removing an open task that is not an epic frees its waiters the way
 closing it would: after `removed <id>`, a task in status `blocked` that lost
 the reference and now relates to nothing open except epics gets
 `note: <id> no longer waits on anything open: yman move <id> <default status>`

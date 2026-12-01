@@ -23,7 +23,7 @@
 
 `P` is priority 0 (highest) to 9, `F` attachments, `C` comments; zero is blank and trailing
 empty columns are dropped. Filters AND together, `-t` and `-q` comparing lowercase: `-s <status>`
-`-t <tag>` `--assignee <who|->` `-p <0-9>` `--related <id>` `-q <text>`; `-n <N>` caps rows after
+`-t <tag>` `--type <bug|feature|chore|epic>` `--assignee <who|->` `-p <0-9>` `--related <id>` `-q <text>`; `-n <N>` caps rows after
 sorting; closed tasks need `-a` or `-s <closed status>`.
 
 `show <id>` prints a header (`related by:` = tasks relating to it), the body,
@@ -36,14 +36,14 @@ then `attachments:` and `discussion:`; empty sections omitted, `-n <N>` keeps th
 `start`, `done`, `cancel`, `reopen`, `move <id>... <status>` and `prio <id>... <0-9>` take several ids,
 one commit each, and `-m <text>` to comment in the same commit. Without `statuses.cancel` (version 1)
 `cancel` exits 1: use `done <id> -m "cancelled: <why>"`, and never edit `config.toml` to add one.
-`set <id>` changes any field: `--status` `--priority` `--title` `-a/--assignee` `--no-assignee`
+`set <id>` changes any field: `--status` `--priority` `--title` `--type` `-a/--assignee` `--no-assignee`
 `--tag/--untag` `--link/--unlink` `--relate/--unrelate` `--body <text>` `--body-file <path|->`
 `-m <text>`. Every mutation is its own commit; nothing to save; parallel calls on one clone are safe.
 `comment <id> -m <text>` adds a note; without `-m` it reads stdin to EOF, so pass `-m`.
 
 ## Plans
 
-An epic is an ordinary task (tag `epic`); its steps are `add ... --relate <epic>`, or all at
+An epic is an ordinary task (`add --type epic`; the old tag `epic` still reads as one); its steps are `add ... --relate <epic>`, or all at
 once `add --sections <file|-> --relate <epic>`: one per `# Title`, body below. `plan <epic>`
 prints it, a count per status and the open steps sorted like `ls` (`-a` all, `-n 3` what is
 next, `-l`, `--json`); that picks the next step, no `show` needed. Order with priority. A step

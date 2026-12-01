@@ -101,6 +101,7 @@ commit.
 | task present but unloadable | `task <id> is broken: <dir>: <why>` |
 | duplicate folders for one id | `duplicate task id <id>: <relA>, <relB>` — paths relative to `.yman`, so the two may differ only in their status directory |
 | bad status | `unknown status "<s>"; allowed: <list joined by ", ">` |
+| bad type | `unknown type "<v>"; allowed: bug, feature, chore, epic` — an `m.yml` value, making the task broken; `--type` with a bad value is a usage error (exit 2): `error: invalid value '<v>' for '--type <TYPE>'` then `  [possible values: bug, feature, chore, epic]` |
 | unsupported config version | `invalid .yman/config.toml: unsupported version <n> (this yman understands 1 and 2)` |
 | a status role on a version 1 config | `invalid .yman/config.toml: statuses.<key> needs version = 2; bump version in .yman/config.toml` |
 | a status role outside the list | `invalid .yman/config.toml: statuses.<start\|done\|cancel> "<s>" is not in statuses.list` |
@@ -227,7 +228,7 @@ Never fatal, always stderr:
 | `warning: autosync failed: <why>; run: yman sync` | `yman.autosync = push` and the push after a change failed (offline, auth); the command's exit code is unchanged |
 | `warning: could not undo the failed change: <why>; run: yman status` | a mutating command failed and putting `.yman` back (unstaging, or restoring the last commit) failed too; the exit code is the original failure's |
 | `warning: task <id> does not exist here; relating anyway` | `add --relate`/`--waits-on` or `set --relate`/`--waits-on` naming an id no folder here carries |
-| `warning: <id> closed with open tasks relating to it: <ids>` | a close (as for the note below) of a task tagged `epic` while tasks relating to it are still open; the close is committed |
+| `warning: <id> closed with open tasks relating to it: <ids>` | a close (as for the note below) of an epic (type `epic`) while tasks relating to it are still open; the close is committed |
 | `warning: <rel>/d.md is not valid UTF-8; invalid bytes shown as U+FFFD` | `ls` or `show` read a `d.md` with invalid bytes; the comments in it are still counted and shown |
 | `warning: cannot read <rel>/d.md: <why>` | `ls` or `show` could not read a `d.md` that exists; it counts as no discussion |
 | `warning: skipped N unreadable task folder(s): <rels>` | `tags`, `tags rename`, `tags rm` and `rm` walking every task |
@@ -245,7 +246,7 @@ Never fatal, always stderr:
 | `note: dropped N reference(s) to <id>` | `rm` cleared the removed task out of other tasks' `related` |
 | `note: task <id> was closed to two different statuses; keep one of <relA>, <relB>` | a merge moved one task into two different closed-status directories |
 | `note: task folder is now <rel>` | a status change moved the folder into or out of a status directory |
-| `note: <id> no longer waits on anything open: yman move <id> <default status>` | a close (`done`, `cancel`, `move`/`set --status` into a terminal status), or `rm` of an open task not tagged `epic`, left a `blocked` task relating to it with nothing open to wait on; nothing is moved |
+| `note: <id> no longer waits on anything open: yman move <id> <default status>` | a close (`done`, `cancel`, `move`/`set --status` into a terminal status), or `rm` of an open task that is not an epic, left a `blocked` task relating to it with nothing open to wait on; nothing is moved |
 | `warning: committed, but could not read the tasks it affects: <why>` | `rm`, `set` or a status verb committed, then could not read the tasks back for its report; exit 0 |
 
 ## Deliberate non-errors

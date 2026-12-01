@@ -4,7 +4,7 @@ use crate::json;
 use crate::plan;
 use crate::repo::Context;
 use crate::tags;
-use crate::task::{self, Entry, Task, format_ts};
+use crate::task::{self, Entry, Task, TaskType, format_ts};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use std::io::IsTerminal;
@@ -48,6 +48,10 @@ pub fn run(ctx: &mut Context, a: LsArgs) -> Result<()> {
                     Some(None) => t.meta.assignee.is_none(),
                     Some(Some(who)) => t.meta.assignee.as_deref().map(str::trim) == Some(who),
                 };
+                let keep_type = a.types.is_empty()
+                    || a.types
+                        .iter()
+                        .any(|x| TaskType::from(*x) == t.meta.task_type());
                 let keep_priority = a.priority.is_none_or(|p| p == t.priority());
                 // Exact match, like `--relate` writes it: an unknown id is an
                 // empty listing, not a warning, so reads stay quiet. A task
@@ -63,6 +67,7 @@ pub fn run(ctx: &mut Context, a: LsArgs) -> Result<()> {
                 });
                 if keep_status
                     && keep_tags
+                    && keep_type
                     && keep_assignee
                     && keep_priority
                     && keep_related

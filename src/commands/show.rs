@@ -97,9 +97,10 @@ fn print_text(
 ) {
     println!("{}  {}", t.id(), t.title);
     println!(
-        "priority: {}   status: {}   assignee: {}   tags: {}",
+        "priority: {}   status: {}   type: {}   assignee: {}   tags: {}",
         t.priority(),
         t.meta.status,
+        t.meta.task_type().as_str(),
         t.meta.assignee.as_deref().unwrap_or("-"),
         if t.meta.tags.is_empty() {
             "-".to_string()

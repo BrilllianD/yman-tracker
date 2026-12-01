@@ -345,6 +345,7 @@ links:
 - https://example.com/issues/12
 related:
 - '5'
+type: epic
 closed: 2026-09-16T10:12:30Z
 ```
 
@@ -352,10 +353,29 @@ closed: 2026-09-16T10:12:30Z
 - `related` holds task ids and is one-way: relating 14 to 15 says nothing about
   15. An id this clone does not have is kept. `rm` drops the removed id from
   every list, and a sync renumber rewrites it (commands.md). Two readers give
-  it more meaning. A task tagged `epic` (compared case-folded) is a container:
+  it more meaning. An epic (`type: epic`, or a legacy tag `epic`, compared
+  case-folded, on a task without `type`) is a container:
   it never counts as something a step waits on, and closing it with open tasks
   relating to it warns. A task in the status `blocked` waits on the open,
   non-epic tasks it relates to (§7, "Status roles").
+- `type` is one of `bug`, `feature`, `chore`, `epic` (lowercase, in that
+  order everywhere), a plain scalar. It sits after `related` and before
+  `closed`: an older yman reads it as an unknown key and re-emits it right
+  after `related`, so a file rewritten by old and new binaries in turn stays
+  stable. The read rule is one function: the key if present (trimmed and
+  case-folded, so `Epic` reads as `epic`; bare, `null` and blank mean absent);
+  else `epic` when a tag folds to `epic` (legacy); else `feature`. With the
+  key present the tag `epic` is an ordinary tag. Any other value makes the
+  task broken, `unknown type "<v>"; allowed: bug, feature, chore, epic`, so a
+  newer type is never overwritten. Every write of `m.yml` by a command first
+  settles the type: a task without the key gets the value the read rule gives,
+  and when that came from the legacy tag the `epic` tags are dropped (the
+  marker moves into the key; never both). Reads never write, and the merge
+  driver does not migrate. No config or storage version bump: a yman
+  `<= 0.10.0` keeps `type` verbatim but does not see a migrated task as an
+  epic (its `plan` shows the epic under `waits on`, closing it prints
+  `no longer waits` notes instead of the open-steps warning, `rm` prints
+  freeing notes, `ls -t epic` no longer finds it); upgrade every clone.
 - The format has no extension point below the top level. A new attachment
   field, or a relation richer than "relates to" (typed or two-way), needs a new
   top-level key: an older binary keeps an unknown top-level key (below) but
@@ -377,7 +397,7 @@ closed: 2026-09-16T10:12:30Z
   `created` and capped at `updated`; failing that, `updated`. One `git log`
   covers every such task in a command, so `ls --json` and `show` pay for it
   only when they print one. Keys sit in the order `status, tags, assignee,
-  created, updated, attachments, links, related, closed`, then unknown keys.
+  created, updated, attachments, links, related, type, closed`, then unknown keys.
 - Timestamps are RFC 3339, UTC, **second precision** (`task::now()` zeroes the
   nanoseconds), serialized with a `Z` suffix.
 - `attachments[].path` is always `f/<name>`. The reader enforces it: `path`
@@ -480,6 +500,7 @@ The driver merges field by field:
 | `updated` | the later of the two; never conflicts |
 | `created` | the earlier of the two; never conflicts |
 | `closed` | the side that moved wins; both moved differently, the later value, a set value beating an unset one; never conflicts |
+| `type` | absent on all three sides stays absent; otherwise the read values (key or legacy tag) are compared: the side that moved wins, an incidental migration (`None` to `feature`) never conflicts with a real `set --type`, two different moves conflict |
 | `status`, `assignee` | the side that moved wins; both moved differently is a conflict |
 | `tags`, `links`, `related`, `attachments`, unknown blocks | merged entry by entry (below) |
 
