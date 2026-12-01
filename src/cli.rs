@@ -246,8 +246,9 @@ pub struct IdArgs {
 
 #[derive(Args, Debug)]
 pub struct ShowArgs {
-    /// Task id
-    pub id: String,
+    /// Task ids
+    #[arg(required = true)]
+    pub ids: Vec<String>,
     /// Print only the last N discussion entries (0 hides the discussion)
     #[arg(short = 'n', long = "comments", value_name = "N")]
     pub comments: Option<usize>,

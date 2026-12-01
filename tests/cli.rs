@@ -12404,3 +12404,36 @@ fn fx_runs_reads_a_missing_log_as_zero() {
     let fx = Fx::new();
     assert_eq!(fx.runs(&fx.tmp.path().join("never-written")), 0);
 }
+
+#[test]
+fn show_several_ids() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "One"]).assert().success();
+    fx.yman(&fx.a).args(["add", "Two"]).assert().success();
+    let show = |args: &[&str]| fx.yman(&fx.a).arg("show").args(args).output().unwrap();
+
+    let one = stdout(&show(&["1"]));
+    let two = stdout(&show(&["2"]));
+
+    // Text: each block as before, in the given order, one empty line between.
+    assert_eq!(stdout(&show(&["2", "1"])), format!("{two}\n{one}"));
+    // A repeated id prints once.
+    assert_eq!(stdout(&show(&["1", "2", "1"])), format!("{one}\n{two}"));
+    assert_eq!(stdout(&show(&["1", "1"])), one);
+
+    // JSON: object for one id, array for two or more.
+    let j1 = stdout(&show(&["1", "--json"]));
+    let j2 = stdout(&show(&["2", "--json"]));
+    assert!(j1.starts_with('{'), "{j1}");
+    assert_eq!(
+        stdout(&show(&["1", "2", "--json"])).trim_end(),
+        format!("[{},{}]", j1.trim_end(), j2.trim_end())
+    );
+
+    // A missing id: earlier tasks print, then the error, exit 4.
+    let out = show(&["1", "99", "2"]);
+    assert_eq!(out.status.code(), Some(4));
+    assert_eq!(stdout(&out), one);
+    assert_eq!(stderr(&out).trim(), "error: task 99 not found");
+}

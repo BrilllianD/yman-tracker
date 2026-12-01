@@ -198,6 +198,12 @@ silently 0.
 
 ### `show`
 
+`yman show <id>... [-n N] [--json]` takes several ids. Text prints each task
+as for one id, in the given order, blocks separated by one empty line.
+`--json` prints the object for one id and an array for two or more. A repeated
+id prints once. At the first missing id the tasks before it are printed, then
+`task <id> not found` and exit 4.
+
 Prints the header block, then the body, then `attachments` and `discussion`.
 Empty sections are omitted entirely, including `links`, `related` and
 `related by`.

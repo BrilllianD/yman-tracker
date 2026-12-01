@@ -7,29 +7,63 @@ use crate::task::{self, Task, format_ts};
 use anyhow::Result;
 
 pub fn run(ctx: &mut Context, a: ShowArgs) -> Result<()> {
-    let t = task::find(&ctx.ydir, &a.id)?;
-    let related_by = related_by(&ctx.ydir, t.id())?;
-
-    // Both output forms trim the discussion the same way: `-n` keeps the last
-    // N entries in time order, and `total` is what the file held before
-    // trimming.
-    let dpath = t.dir().join(task::DISCUSSION_FILE);
-    let text = discussion::read_for_display(&dpath, &t.rel());
-    let mut entries = discussion::sort_by_time(discussion::parse(&text));
-    let total = entries.len();
-    // Only the trimmed case changes the header, so the default output
-    // stays byte-identical. Raw chunks count as entries.
-    let trimmed = a.comments.is_some_and(|n| n < total);
-    if trimmed {
-        entries.drain(..total - a.comments.unwrap_or(0));
+    let mut seen: Vec<String> = Vec::new();
+    let mut objects: Vec<String> = Vec::new();
+    // Several ids print as an array in `--json`; a repeated id counts once.
+    let mut distinct: Vec<&str> = Vec::new();
+    for id in &a.ids {
+        if !distinct.contains(&id.as_str()) {
+            distinct.push(id);
+        }
     }
+    let many = distinct.len() > 1;
+    let mut failure = None;
+    for id in distinct {
+        let t = match task::find(&ctx.ydir, id) {
+            Ok(t) => t,
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
+        };
+        // Two spellings of one task print once.
+        if seen.iter().any(|s| s == t.id()) {
+            continue;
+        }
+        seen.push(t.id().to_string());
+        let related_by = related_by(&ctx.ydir, t.id())?;
 
-    if a.json {
-        print_json(&t, &related_by, &entries, total);
-    } else {
-        print_text(ctx, &t, &related_by, &entries, total, trimmed);
+        // Both output forms trim the discussion the same way: `-n` keeps the
+        // last N entries in time order, and `total` is what the file held
+        // before trimming.
+        let dpath = t.dir().join(task::DISCUSSION_FILE);
+        let text = discussion::read_for_display(&dpath, &t.rel());
+        let mut entries = discussion::sort_by_time(discussion::parse(&text));
+        let total = entries.len();
+        // Only the trimmed case changes the header, so the default output
+        // stays byte-identical. Raw chunks count as entries.
+        let trimmed = a.comments.is_some_and(|n| n < total);
+        if trimmed {
+            entries.drain(..total - a.comments.unwrap_or(0));
+        }
+
+        if a.json {
+            objects.push(json_object(&t, &related_by, &entries, total));
+        } else {
+            if seen.len() > 1 {
+                println!();
+            }
+            print_text(ctx, &t, &related_by, &entries, total, trimmed);
+        }
     }
-    Ok(())
+    if a.json && !objects.is_empty() {
+        if many {
+            println!("[{}]", objects.join(","));
+        } else {
+            println!("{}", objects[0]);
+        }
+    }
+    failure.map_or(Ok(()), Err)
 }
 
 /// The ids of every task whose `related` carries `id`: the other end of the
@@ -133,7 +167,12 @@ fn print_text(
 /// One object. Unlike the text form, empty sections are emitted as empty
 /// arrays rather than omitted: a script should not have to branch on a
 /// missing key.
-fn print_json(t: &Task, related_by: &[String], entries: &[discussion::Chunk], total: usize) {
+fn json_object(
+    t: &Task,
+    related_by: &[String],
+    entries: &[discussion::Chunk],
+    total: usize,
+) -> String {
     let attachments = json::array(t.meta.attachments.iter().map(|at| {
         json::Object::new()
             .str("name", &at.name)
@@ -156,19 +195,16 @@ fn print_json(t: &Task, related_by: &[String], entries: &[discussion::Chunk], to
         }
     }));
 
-    println!(
-        "{}",
-        super::task_json(t)
-            .raw("links", json::strings(&t.meta.links))
-            .raw("related", json::strings(&t.meta.related))
-            .raw("related_by", json::strings(related_by))
-            .str("created", &format_ts(&t.meta.created))
-            .str("updated", &format_ts(&t.meta.updated))
-            .str("dir", &t.rel())
-            .str("body", t.body.trim_matches('\n'))
-            .raw("attachments", attachments)
-            .raw("discussion", discussion)
-            .raw("discussion_total", total.to_string())
-            .finish()
-    );
+    super::task_json(t)
+        .raw("links", json::strings(&t.meta.links))
+        .raw("related", json::strings(&t.meta.related))
+        .raw("related_by", json::strings(related_by))
+        .str("created", &format_ts(&t.meta.created))
+        .str("updated", &format_ts(&t.meta.updated))
+        .str("dir", &t.rel())
+        .str("body", t.body.trim_matches('\n'))
+        .raw("attachments", attachments)
+        .raw("discussion", discussion)
+        .raw("discussion_total", total.to_string())
+        .finish()
 }
