@@ -329,7 +329,7 @@ is kept as is — `#`, `---` and code fences inside it are preserved.
 ### `m.yml`
 
 ```yaml
-status: doing
+status: done
 tags:
 - auth
 - bug

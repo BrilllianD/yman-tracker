@@ -135,4 +135,13 @@ mod tests {
             Some("3".into())
         );
     }
+
+    #[test]
+    fn a_quoted_title_token_after_the_status_token_is_skipped() {
+        assert_eq!(
+            id("task(3): set status=todo->done title=\"a->done\""),
+            Some("3".into())
+        );
+        assert_eq!(id("task(3): set status=todo->open title=\"a->done\""), None);
+    }
 }

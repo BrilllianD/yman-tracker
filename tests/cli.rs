@@ -12650,19 +12650,17 @@ fn closed_at_travels_through_sync_and_the_later_close_wins() {
     );
     assert_eq!(closed_at_of(&ls, "1"), json_ts(&b_closed), "{ls}");
 
-    // Both close the same task at different times.
+    // Both close the same task at different times, with no sync between.
     fx.yman(&fx.a).args(["done", "2"]).assert().success();
-    fx.yman(&fx.a).arg("sync").assert().success();
-    fx.yman(&fx.b).arg("sync").assert().success();
-    // b reopens and closes again later than a did.
-    fx.yman(&fx.b).args(["reopen", "2"]).assert().success();
     std::thread::sleep(std::time::Duration::from_millis(1100));
     fx.yman(&fx.b).args(["done", "2"]).assert().success();
     let later = m_yml_value(&fx, &fx.b, "2", "closed").unwrap();
+    fx.yman(&fx.a).arg("sync").assert().success();
     fx.yman(&fx.b).arg("sync").assert().success();
     fx.yman(&fx.a).arg("sync").assert().success();
     for clone in [&fx.a, &fx.b] {
         fx.yman(clone).arg("sync").assert().success();
+        assert_eq!(fx.git(&clone.join(".yman"), &["status", "--porcelain"]), "");
         let ls = stdout(
             &fx.yman(clone)
                 .args(["ls", "-a", "--json"])
@@ -12781,6 +12779,7 @@ fn closed_at_costs_git_only_for_tasks_closed_before_the_key() {
     // Only tasks this binary closed: the key costs nothing.
     let text = fx.git_spawns(&fx.a, &["ls", "-a"]);
     assert_eq!(fx.git_spawns(&fx.a, &["ls", "-a", "--json"]), text);
+    let text_before = text;
 
     // One legacy closed task: the walk costs one process, in JSON only.
     make_legacy(&fx, &fx.a, "1");
@@ -12789,7 +12788,7 @@ fn closed_at_costs_git_only_for_tasks_closed_before_the_key() {
     assert_eq!(fx.git_spawns(&fx.a, &["ls", "-a", "--json"]), text + 1);
     assert_eq!(
         fx.git_spawns(&fx.a, &["ls", "-a"]),
-        text,
+        text_before,
         "text ls never walks"
     );
 }
