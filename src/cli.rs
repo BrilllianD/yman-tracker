@@ -63,6 +63,8 @@ pub enum Cmd {
     Comment(CommentArgs),
     /// Record a decision on a task
     Decide(DecideArgs),
+    /// List recorded decisions, one task or all
+    Decisions(DecisionsArgs),
     /// Print the absolute path of a task folder
     Path(IdArgs),
     /// List the tags in use
@@ -492,6 +494,19 @@ pub struct DecideArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct DecisionsArgs {
+    /// Only this task's decisions
+    #[arg(long, value_name = "ID")]
+    pub task: Option<String>,
+    /// Keep only the last N decisions, after sorting
+    #[arg(long, value_name = "N")]
+    pub tail: Option<usize>,
+    /// Print JSON instead of the text blocks
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct LogArgs {
     /// Limit the log to one task, following its renames
     pub id: Option<String>,
@@ -674,6 +689,7 @@ impl Cmd {
             | Cmd::Plan(_)
             | Cmd::Path(_)
             | Cmd::Log(_)
+            | Cmd::Decisions(_)
             | Cmd::Status(_)
             | Cmd::Refresh(_)
             | Cmd::Hooks(_)
@@ -715,7 +731,7 @@ impl Cmd {
     /// load. `sync` exists to finish or abandon that merge, so it runs
     /// without a config. The read-only commands, which are what an agent
     /// reaches for to see what happened, use the config committed at `HEAD`:
-    /// `status`, `ls`, `show`, `plan`, `log`, `path`, and `state` and `tags`
+    /// `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, and `state` and `tags`
     /// without an action. `refresh` writes, so it fails like the rest.
     pub fn merge_config(&self) -> MergeConfig {
         match self {
@@ -725,6 +741,7 @@ impl Cmd {
             | Cmd::Show(_)
             | Cmd::Plan(_)
             | Cmd::Log(_)
+            | Cmd::Decisions(_)
             | Cmd::Path(_) => MergeConfig::Committed,
             Cmd::State(a) if a.action.is_none() => MergeConfig::Committed,
             Cmd::Tags(a) if a.action.is_none() => MergeConfig::Committed,

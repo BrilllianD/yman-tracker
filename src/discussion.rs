@@ -23,19 +23,25 @@ pub enum Chunk {
 /// `d.md` as text for display. Missing: empty, silent. Not UTF-8: decoded with
 /// `String::from_utf8_lossy` after a warning. Any other read error: a warning and empty.
 pub fn read_for_display(path: &Path, rel: &str) -> String {
+    read_text(path, rel, DISCUSSION_FILE)
+}
+
+/// A log file as text for display, with `file` named in the warnings; same rules as
+/// `read_for_display`.
+pub(crate) fn read_text(path: &Path, rel: &str, file: &str) -> String {
     match std::fs::read(path) {
         Ok(bytes) => match String::from_utf8(bytes) {
             Ok(text) => text,
             Err(e) => {
                 eprintln!(
-                    "warning: {rel}/{DISCUSSION_FILE} is not valid UTF-8; invalid bytes shown as U+FFFD"
+                    "warning: {rel}/{file} is not valid UTF-8; invalid bytes shown as U+FFFD"
                 );
                 String::from_utf8_lossy(e.as_bytes()).into_owned()
             }
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => {
-            eprintln!("warning: cannot read {rel}/{DISCUSSION_FILE}: {e}");
+            eprintln!("warning: cannot read {rel}/{file}: {e}");
             String::new()
         }
     }

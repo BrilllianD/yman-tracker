@@ -46,6 +46,7 @@ pub fn run(ctx: &mut Context, a: ShowArgs) -> Result<()> {
         let text = discussion::read_for_display(&dpath, &t.rel());
         let mut entries = discussion::sort_by_time(discussion::parse(&text));
         let total = entries.len();
+        let decisions = crate::decisions::read_for_display(&t.dir(), &t.rel()).len();
         // Only the trimmed case changes the header, so the default output
         // stays byte-identical. Raw chunks count as entries.
         let trimmed = a.comments.is_some_and(|n| n < total);
@@ -54,12 +55,12 @@ pub fn run(ctx: &mut Context, a: ShowArgs) -> Result<()> {
         }
 
         if a.json {
-            objects.push(json_object(t, &related_by, &entries, total, c));
+            objects.push(json_object(t, &related_by, &entries, total, decisions, c));
         } else {
             if n > 0 {
                 println!();
             }
-            print_text(ctx, t, &related_by, &entries, total, trimmed, c);
+            print_text(ctx, t, &related_by, &entries, total, decisions, trimmed, c);
         }
     }
     if a.json && !objects.is_empty() {
@@ -86,12 +87,14 @@ fn related_by(ydir: &std::path::Path, id: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn print_text(
     ctx: &Context,
     t: &Task,
     related_by: &[String],
     entries: &[discussion::Chunk],
     total: usize,
+    decisions: usize,
     trimmed: bool,
     closed: Option<DateTime<Utc>>,
 ) {
@@ -129,6 +132,9 @@ fn print_text(
     }
     if !related_by.is_empty() {
         println!("related by: {}", related_by.join(", "));
+    }
+    if decisions > 0 {
+        println!("decisions: {decisions}");
     }
     println!("folder:   {}", ctx.display_path(&t.dir()));
 
@@ -188,6 +194,7 @@ fn json_object(
     related_by: &[String],
     entries: &[discussion::Chunk],
     total: usize,
+    decisions: usize,
     closed: Option<DateTime<Utc>>,
 ) -> String {
     let attachments = json::array(t.meta.attachments.iter().map(|at| {
@@ -224,5 +231,6 @@ fn json_object(
         .raw("attachments", attachments)
         .raw("discussion", discussion)
         .raw("discussion_total", total.to_string())
+        .raw("decisions", decisions.to_string())
         .finish()
 }

@@ -2312,6 +2312,19 @@ fn conflict_in_config_toml_with_a_task(fx: &Fx) {
         .args(["state", "set", "-m", "now: S7"])
         .assert()
         .success();
+    fx.yman(&fx.a)
+        .args([
+            "decide",
+            "1",
+            "-m",
+            "Shared decision",
+            "--why",
+            "w",
+            "--evidence",
+            "guess: g",
+        ])
+        .assert()
+        .success();
     fx.yman(&fx.a).arg("sync").assert().success();
     fx.yman(&fx.b).arg("init").assert().success();
     let config = fx.read(&fx.a.join(".yman/config.toml"));
@@ -2359,7 +2372,7 @@ fn readers_work_during_a_config_toml_conflict() {
     let fx = Fx::new();
     conflict_in_config_toml_with_a_task(&fx);
 
-    let readers: [(&[&str], &str); 9] = [
+    let readers: [(&[&str], &str); 11] = [
         (&["ls"], "Shared task"),
         (&["ls", "--json"], "\"title\":\"Shared task\""),
         (&["show", "1"], "Shared task"),
@@ -2369,6 +2382,8 @@ fn readers_work_during_a_config_toml_conflict() {
         (&["log"], "task(1): add"),
         (&["tags"], "shared"),
         (&["path", "1"], "shared-task"),
+        (&["decisions"], "Shared decision"),
+        (&["decisions", "--json"], "\"decision\":\"Shared decision\""),
     ];
     for (args, want) in readers {
         let out = fx.yman(&fx.b).args(args).output().unwrap();
@@ -2378,7 +2393,7 @@ fn readers_work_during_a_config_toml_conflict() {
         assert!(text.contains(want), "{args:?}: {text}");
         assert!(!text.contains("note:"), "{args:?}: {text}");
         if args.contains(&"--json") {
-            let (open, close) = if args[0] == "ls" {
+            let (open, close) = if args[0] == "ls" || args[0] == "decisions" {
                 ('[', "]\n")
             } else {
                 ('{', "}\n")
@@ -7244,7 +7259,9 @@ fn task_json_key_order_is_pinned() {
         "{show}"
     );
     assert!(
-        show.contains(r#","body":"","attachments":[],"discussion":[],"discussion_total":0}"#),
+        show.contains(
+            r#","body":"","attachments":[],"discussion":[],"discussion_total":0,"decisions":0}"#
+        ),
         "{show}"
     );
     assert!(
@@ -13397,4 +13414,238 @@ fn concurrent_decisions_union() {
             "{attrs}"
         );
     }
+}
+
+fn decision_entry(ts: &str, author: &str, phase: &str, decision: &str, result: &str) -> String {
+    format!(
+        "## {ts} — {author}\n\nphase: {phase}\ndecision: {decision}\nwhy: because\nevidence: measured: 3x\nresult: {result}\n\n"
+    )
+}
+
+#[test]
+fn decisions_lists_every_task_by_time() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    fx.yman(&fx.a).args(["add", "Second"]).assert().success();
+    fx.yman(&fx.a).args(["done", "2"]).assert().success();
+    let y = fx.a.join(".yman");
+    fx.write(
+        &y.join("5.1.fix-login/decisions.md"),
+        &(decision_entry("2026-01-01T10:00:02Z", "ann", "design", "t1 late", "keep")
+            + &decision_entry("2026-01-01T10:00:00Z", "ann", "design", "t1 early", "open")),
+    );
+    fx.write(
+        &y.join("done/5.2.second/decisions.md"),
+        &(decision_entry("2026-01-01T10:00:01Z", "bob", "-", "t2 mid", "done")
+            + &decision_entry("2026-01-01T10:00:02Z", "bob", "build", "t2 late", "revert")),
+    );
+    fx.git(&y, &["add", "-A"]);
+    fx.git(&y, &["commit", "-m", "fixture"]);
+
+    let b1 = "2026-01-01T10:00:00Z  1  ann  open  design\n  decision: t1 early\n  why: because\n  evidence: measured: 3x\n";
+    let b2 = "2026-01-01T10:00:01Z  2  bob  done  -\n  decision: t2 mid\n  why: because\n  evidence: measured: 3x\n";
+    let b3 = "2026-01-01T10:00:02Z  1  ann  keep  design\n  decision: t1 late\n  why: because\n  evidence: measured: 3x\n";
+    let b4 = "2026-01-01T10:00:02Z  2  bob  revert  build\n  decision: t2 late\n  why: because\n  evidence: measured: 3x\n";
+
+    let out = fx.yman(&fx.a).arg("decisions").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), format!("{b1}\n{b2}\n{b3}\n{b4}"));
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["decisions", "--tail", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&out), format!("{b3}\n{b4}"));
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["decisions", "--task", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&out), format!("{b2}\n{b4}"));
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["decisions", "--json"])
+        .output()
+        .unwrap();
+    let json = stdout(&out);
+    assert!(
+        json.starts_with(r#"[{"id":"1","ts":"2026-01-01T10:00:00Z","author":"#),
+        "{json}"
+    );
+    assert!(
+        json.contains(r#""id":"2","ts":"2026-01-01T10:00:01Z","author":"bob","phase":null,"#),
+        "{json}"
+    );
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["decisions", "--task", "9"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("task 9 not found"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn decisions_empty_and_tail_zero() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let out = fx.yman(&fx.a).arg("decisions").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    let out = fx
+        .yman(&fx.a)
+        .args(["decisions", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&out), "[]\n");
+
+    fx.yman(&fx.a)
+        .args([
+            "decide",
+            "1",
+            "-m",
+            "m",
+            "--why",
+            "w",
+            "--evidence",
+            "guess: g",
+        ])
+        .assert()
+        .success();
+    let out = fx
+        .yman(&fx.a)
+        .args(["decisions", "--tail", "0"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    let out = fx
+        .yman(&fx.a)
+        .args(["decisions", "--json", "--tail", "0"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&out), "[]\n");
+}
+
+#[test]
+fn decisions_warns_and_skips_bad_input() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    fx.yman(&fx.a).args(["add", "Second"]).assert().success();
+    let y = fx.a.join(".yman");
+    fx.write(
+        &y.join("5.1.fix-login/decisions.md"),
+        &(decision_entry("2026-01-01T10:00:00Z", "ann", "-", "good", "keep")
+            + "## not-a-time — x\n\nphase: -\n"),
+    );
+    fx.git(&y, &["add", "-A"]);
+    fx.git(&y, &["commit", "-m", "fixture"]);
+
+    let want = "warning: skipped 1 unreadable chunk(s) in 5.1.fix-login/decisions.md\n";
+    let out = fx.yman(&fx.a).arg("decisions").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out).matches("decision: good").count(), 1);
+    assert_eq!(stdout(&out).matches("evidence:").count(), 1);
+    assert_eq!(stderr(&out), want);
+
+    let out = fx.yman(&fx.a).args(["show", "1"]).output().unwrap();
+    assert_eq!(stderr(&out), want);
+    assert!(
+        stdout(&out).contains("decisions: 1\nfolder:"),
+        "{}",
+        stdout(&out)
+    );
+
+    let mut bytes = decision_entry("2026-01-01T10:00:01Z", "bob", "-", "second", "open")
+        .replace("why: because", "why: be@cause")
+        .into_bytes();
+    let at = bytes.iter().position(|b| *b == b'@').unwrap();
+    bytes[at] = 0xff;
+    std::fs::write(y.join("5.2.second/decisions.md"), bytes).unwrap();
+    let out = fx.yman(&fx.a).arg("decisions").output().unwrap();
+    assert!(
+        stderr(&out).contains(
+            "warning: 5.2.second/decisions.md is not valid UTF-8; invalid bytes shown as U+FFFD"
+        ),
+        "{}",
+        stderr(&out)
+    );
+    assert!(
+        stdout(&out).contains("decision: second"),
+        "{}",
+        stdout(&out)
+    );
+
+    std::fs::remove_file(y.join("5.2.second/m.yml")).unwrap();
+    let out = fx.yman(&fx.a).arg("decisions").output().unwrap();
+    assert!(
+        stdout(&out).contains("decision: second"),
+        "{}",
+        stdout(&out)
+    );
+}
+
+#[test]
+fn show_counts_decisions() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    fx.yman(&fx.a).args(["add", "Other"]).assert().success();
+    let before = fx.yman(&fx.a).args(["show", "2"]).output().unwrap();
+    let before_json = fx
+        .yman(&fx.a)
+        .args(["show", "2", "--json"])
+        .output()
+        .unwrap();
+    for _ in 0..2 {
+        fx.yman(&fx.a)
+            .args([
+                "decide",
+                "1",
+                "-m",
+                "m",
+                "--why",
+                "w",
+                "--evidence",
+                "guess: g",
+            ])
+            .assert()
+            .success();
+    }
+    let out = fx.yman(&fx.a).args(["show", "1"]).output().unwrap();
+    assert!(
+        stdout(&out).contains("decisions: 2\nfolder:"),
+        "{}",
+        stdout(&out)
+    );
+    let out = fx
+        .yman(&fx.a)
+        .args(["show", "1", "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        stdout(&out).contains(r#""discussion_total":0,"decisions":2}"#),
+        "{}",
+        stdout(&out)
+    );
+    let after = fx.yman(&fx.a).args(["show", "2"]).output().unwrap();
+    assert_eq!(stdout(&after), stdout(&before));
+    assert!(!stdout(&after).contains("decisions:"));
+    let after_json = fx
+        .yman(&fx.a)
+        .args(["show", "2", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(stdout(&after_json), stdout(&before_json));
 }

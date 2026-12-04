@@ -5,13 +5,11 @@ use chrono::{DateTime, Utc};
 use std::path::Path;
 
 use crate::discussion::{self, Chunk};
-use crate::task::one_line;
+use crate::task::{DECISIONS_FILE, one_line};
 
 const CLASSES: [&str; 3] = ["measured", "inferred", "guess"];
 const RESULTS: [&str; 4] = ["keep", "revert", "open", "done"];
 
-// read by yman decisions (Slice 2 of the decisions log)
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Decision {
     pub(crate) ts: String,
@@ -55,8 +53,6 @@ pub(crate) fn split_evidence(v: &str) -> Option<(&str, &str)> {
 }
 
 /// Decisions in file order, plus the number of unreadable chunks.
-// read by yman decisions (Slice 2 of the decisions log)
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn parse(text: &str) -> (Vec<Decision>, usize) {
     let mut out = Vec::new();
     let mut bad = 0;
@@ -116,9 +112,18 @@ fn parse_body(ts: &str, author: &str, body: &str) -> Option<Decision> {
     })
 }
 
+/// Readable decisions of one task folder, in file order. Missing file: empty, silent.
+/// Warns on stderr: not UTF-8, cannot read, and skipped unreadable chunks (when > 0).
+pub(crate) fn read_for_display(dir: &Path, rel: &str) -> Vec<Decision> {
+    let text = discussion::read_text(&dir.join(DECISIONS_FILE), rel, DECISIONS_FILE);
+    let (decisions, bad) = parse(&text);
+    if bad > 0 {
+        eprintln!("warning: skipped {bad} unreadable chunk(s) in {rel}/{DECISIONS_FILE}");
+    }
+    decisions
+}
+
 /// Stable sort by parsed RFC 3339 timestamp.
-// read by yman decisions (Slice 2 of the decisions log)
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn sort_by_time<T>(items: &mut [T], ts: impl Fn(&T) -> &str) {
     items.sort_by_cached_key(|x| DateTime::parse_from_rfc3339(ts(x)).ok());
 }
