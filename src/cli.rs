@@ -61,6 +61,8 @@ pub enum Cmd {
     Detach(DetachArgs),
     /// Append a comment to a task's discussion
     Comment(CommentArgs),
+    /// Record a decision on a task
+    Decide(DecideArgs),
     /// Print the absolute path of a task folder
     Path(IdArgs),
     /// List the tags in use
@@ -447,6 +449,48 @@ pub struct CommentArgs {
     pub edit: bool,
 }
 
+/// `--result`'s values, in the order help and `[possible values: ...]` show.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "lower")]
+pub enum ResultArg {
+    Keep,
+    Revert,
+    Open,
+    Done,
+}
+
+impl ResultArg {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ResultArg::Keep => "keep",
+            ResultArg::Revert => "revert",
+            ResultArg::Open => "open",
+            ResultArg::Done => "done",
+        }
+    }
+}
+
+#[derive(Args, Debug)]
+pub struct DecideArgs {
+    /// Task id
+    pub id: String,
+    /// The decision, one line
+    #[arg(short = 'm', long, value_name = "TEXT")]
+    pub message: String,
+    /// Why it was chosen, one line
+    #[arg(long, value_name = "TEXT")]
+    pub why: String,
+    /// Proof class and text; class is measured, inferred or guess
+    #[arg(long, value_name = "CLASS: TEXT")]
+    pub evidence: String,
+    /// Phase of the work, free text
+    #[arg(long, value_name = "TEXT")]
+    pub phase: Option<String>,
+    /// Outcome of the decision
+    #[arg(long, value_enum, default_value_t = ResultArg::Open)]
+    pub result: ResultArg,
+}
+
 #[derive(Args, Debug)]
 pub struct LogArgs {
     /// Limit the log to one task, following its renames
@@ -619,7 +663,8 @@ impl Cmd {
             | Cmd::Rm(_)
             | Cmd::Attach(_)
             | Cmd::Detach(_)
-            | Cmd::Comment(_) => true,
+            | Cmd::Comment(_)
+            | Cmd::Decide(_) => true,
             // Readers; `sync` handles `MERGE_HEAD` itself; `init`, `hooks`
             // and `git` sit outside preflight; documentation and
             // `merge-driver` are answered before discovery.

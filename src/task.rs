@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 pub const MD_FILE: &str = "t.md";
 pub const META_FILE: &str = "m.yml";
 pub const DISCUSSION_FILE: &str = "d.md";
+pub const DECISIONS_FILE: &str = "decisions.md";
 pub const FILES_DIR: &str = "f";
 
 /// Timestamps are RFC 3339, UTC, second precision.

@@ -3,6 +3,7 @@ mod cli;
 mod closed;
 mod commands;
 mod config;
+mod decisions;
 mod discussion;
 mod errors;
 mod git;

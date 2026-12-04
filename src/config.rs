@@ -936,6 +936,7 @@ mod tests {
             "t.md",
             "m.yml",
             "d.md",
+            "decisions.md",
             "5.1.slug",
             "in progress",
             "-done",

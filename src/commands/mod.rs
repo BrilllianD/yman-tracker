@@ -4,6 +4,7 @@ pub mod add;
 pub mod attach;
 pub mod comment;
 pub mod completions;
+pub mod decide;
 pub mod edit;
 pub mod editor;
 pub mod git;
@@ -265,6 +266,7 @@ fn run_cmd(ctx: &mut Context, cmd: Cmd) -> Result<()> {
         Cmd::Attach(a) => attach::run(ctx, a),
         Cmd::Detach(a) => attach::run_detach(ctx, a),
         Cmd::Comment(a) => comment::run(ctx, a),
+        Cmd::Decide(a) => decide::run(ctx, a),
         Cmd::Path(a) => path::run(ctx, &a.id),
         Cmd::Log(a) => log::run(ctx, a),
         Cmd::Status(a) => status::run(ctx, a),

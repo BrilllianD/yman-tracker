@@ -8,7 +8,37 @@ use anyhow::{Result, bail};
 use std::path::Path;
 
 const GITIGNORE: &str = "*.swp\n*~\n.#*\n*.orig\n";
-const GITATTRIBUTES: &str = "**/d.md merge=union\n**/m.yml merge=ymanmeta\n";
+const GITATTRIBUTES: &str =
+    "**/d.md merge=union\n**/m.yml merge=ymanmeta\n**/decisions.md merge=union\n";
+
+/// The attribute line `yman decide` makes sure `.yman/.gitattributes` holds.
+pub(crate) const DECISIONS_ATTR: &str = "**/decisions.md merge=union";
+
+/// Backfill [`DECISIONS_ATTR`] into a tracker created before `decide` existed.
+/// Returns `true` when it changed the file.
+pub(crate) fn ensure_decisions_attribute(ydir: &Path) -> Result<bool> {
+    use std::io::Write;
+    let path = ydir.join(".gitattributes");
+    let mut prefix = "";
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            if text.lines().any(|l| l.trim() == DECISIONS_ATTR) {
+                return Ok(false);
+            }
+            if !text.is_empty() && !text.ends_with('\n') {
+                prefix = "\n";
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    let mut f = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(&path)?;
+    writeln!(f, "{prefix}{DECISIONS_ATTR}")?;
+    Ok(true)
+}
 
 /// The merge driver `.gitattributes` names. Registering it is per-clone — the
 /// attribute travels in the history, the `merge.<name>.*` config does not.
@@ -480,5 +510,33 @@ mod tests {
             );
         }
         assert_eq!(sh_unquote("yman merge-driver"), None);
+    }
+
+    #[test]
+    fn ensure_decisions_attribute_cases() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join(".gitattributes");
+
+        assert!(ensure_decisions_attribute(dir.path()).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            format!("{DECISIONS_ATTR}\n")
+        );
+
+        std::fs::write(&f, "**/d.md merge=union\n**/m.yml merge=ymanmeta\n").unwrap();
+        assert!(ensure_decisions_attribute(dir.path()).unwrap());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), GITATTRIBUTES);
+
+        std::fs::write(&f, "**/d.md merge=union").unwrap();
+        assert!(ensure_decisions_attribute(dir.path()).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(&f).unwrap(),
+            format!("**/d.md merge=union\n{DECISIONS_ATTR}\n")
+        );
+
+        let padded = format!("{DECISIONS_ATTR}  \n");
+        std::fs::write(&f, &padded).unwrap();
+        assert!(!ensure_decisions_attribute(dir.path()).unwrap());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), padded);
     }
 }

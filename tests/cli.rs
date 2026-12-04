@@ -22,6 +22,10 @@ fn init_creates_worktree_and_config() {
         attrs.lines().any(|l| l == "**/m.yml merge=ymanmeta"),
         "{attrs}"
     );
+    assert!(
+        attrs.lines().any(|l| l == "**/decisions.md merge=union"),
+        "{attrs}"
+    );
 
     // The attribute is history; the driver that implements it is per-clone.
     let driver = fx.git(&fx.a, &["config", "--get", "merge.ymanmeta.driver"]);
@@ -13110,5 +13114,291 @@ fn type_set_on_a_clone_merges_with_the_other_clone_migrating_a_legacy_epic() {
         assert!(m.contains("type: bug\n"), "{m}");
         let ls = stdout(&fx.yman(c).args(["ls", "--json"]).output().unwrap());
         assert!(ls.contains(r#""type":"bug""#), "{ls}");
+    }
+}
+
+const OLD_ATTRS: &str = "**/d.md merge=union\n**/m.yml merge=ymanmeta\n";
+const NEW_ATTRS: &str =
+    "**/d.md merge=union\n**/m.yml merge=ymanmeta\n**/decisions.md merge=union\n";
+
+#[test]
+fn decide_records_and_commits() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+
+    let out = fx
+        .yman(&fx.a)
+        .args([
+            "decide",
+            "1",
+            "-m",
+            "use X",
+            "--why",
+            "Y",
+            "--evidence",
+            "measured: 3x",
+            "--phase",
+            "design",
+            "--result",
+            "keep",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "decided on 1\n");
+    let f = fx.a.join(".yman/5.1.fix-login/decisions.md");
+    let text = fx.read(&f);
+    assert!(text.contains("phase: design\n"), "{text}");
+    assert!(text.contains("decision: use X\n"), "{text}");
+    assert!(text.contains("evidence: measured: 3x\n"), "{text}");
+    assert!(text.contains("result: keep\n"), "{text}");
+    let y = fx.a.join(".yman");
+    assert_eq!(fx.git(&y, &["log", "-1", "--format=%s"]), "task(1): decide");
+    assert_eq!(fx.git(&y, &["status", "--porcelain"]), "");
+
+    fx.yman(&fx.a)
+        .args([
+            "decide",
+            "1",
+            "-m",
+            "two",
+            "--why",
+            "w",
+            "--evidence",
+            "guess: g",
+        ])
+        .assert()
+        .success();
+    let text = fx.read(&f);
+    assert!(text.contains("phase: -\n"), "{text}");
+    assert!(text.contains("result: open\n"), "{text}");
+    assert_eq!(fx.git(&y, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn decide_rejects_bad_values() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+
+    let cases: Vec<(Vec<&str>, String)> = vec![
+        (
+            vec!["-m", "  ", "--why", "w", "--evidence", "guess: g"],
+            "empty --message".into(),
+        ),
+        (
+            vec!["-m", "m", "--why", "", "--evidence", "guess: g"],
+            "empty --why".into(),
+        ),
+        (
+            vec!["-m", "m", "--why", "w", "--evidence", " "],
+            "empty --evidence".into(),
+        ),
+        (
+            vec!["-m", "a\nb", "--why", "w", "--evidence", "guess: g"],
+            format!(
+                "invalid --message value {:?}; it must be one line with no control characters",
+                "a\nb"
+            ),
+        ),
+        (
+            vec![
+                "-m",
+                "m",
+                "--why",
+                "w",
+                "--evidence",
+                "guess: g",
+                "--phase",
+                "x\ty",
+            ],
+            format!(
+                "invalid --phase value {:?}; it must be one line with no control characters",
+                "x\ty"
+            ),
+        ),
+        (
+            vec!["-m", "m", "--why", "w", "--evidence", "hunch: x"],
+            format!(
+                "invalid evidence {:?}; expected \"<class>: <text>\" with class measured, inferred or guess",
+                "hunch: x"
+            ),
+        ),
+        (
+            vec!["-m", "m", "--why", "w", "--evidence", "measured:"],
+            format!(
+                "invalid evidence {:?}; expected \"<class>: <text>\" with class measured, inferred or guess",
+                "measured:"
+            ),
+        ),
+    ];
+    for (args, msg) in cases {
+        let out = fx
+            .yman(&fx.a)
+            .arg("decide")
+            .arg("1")
+            .args(&args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", stderr(&out));
+        assert!(
+            stderr(&out).contains(&format!("error: {msg}")),
+            "{args:?}: {}",
+            stderr(&out)
+        );
+    }
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["decide", "1", "-m", "m", "--evidence", "guess: g"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    let out = fx
+        .yman(&fx.a)
+        .args([
+            "decide",
+            "1",
+            "-m",
+            "m",
+            "--why",
+            "w",
+            "--evidence",
+            "guess: g",
+            "--result",
+            "maybe",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    let out = fx
+        .yman(&fx.a)
+        .args([
+            "decide",
+            "99",
+            "-m",
+            "m",
+            "--why",
+            "w",
+            "--evidence",
+            "guess: g",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+
+    assert!(!fx.a.join(".yman/5.1.fix-login/decisions.md").exists());
+    assert_eq!(fx.git(&fx.a.join(".yman"), &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn decide_on_a_closed_task() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    fx.yman(&fx.a).args(["done", "1"]).assert().success();
+    fx.yman(&fx.a)
+        .args([
+            "decide",
+            "1",
+            "-m",
+            "m",
+            "--why",
+            "w",
+            "--evidence",
+            "guess: g",
+        ])
+        .assert()
+        .success();
+    let p = stdout(&fx.yman(&fx.a).args(["path", "1"]).output().unwrap());
+    assert!(Path::new(p.trim()).join("decisions.md").is_file(), "{p}");
+}
+
+#[test]
+fn decide_backfills_gitattributes_in_old_trackers() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let y = fx.a.join(".yman");
+    fx.write(&y.join(".gitattributes"), OLD_ATTRS);
+    fx.git(&y, &["add", ".gitattributes"]);
+    fx.git(&y, &["commit", "-m", "old attrs"]);
+
+    let decide = || {
+        fx.yman(&fx.a)
+            .args([
+                "decide",
+                "1",
+                "-m",
+                "m",
+                "--why",
+                "w",
+                "--evidence",
+                "guess: g",
+            ])
+            .assert()
+            .success();
+    };
+    decide();
+    let files = fx.git(&y, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(files.lines().any(|l| l == ".gitattributes"), "{files}");
+    assert!(
+        files.lines().any(|l| l == "5.1.fix-login/decisions.md"),
+        "{files}"
+    );
+    assert_eq!(fx.read(&y.join(".gitattributes")), NEW_ATTRS);
+
+    decide();
+    let files = fx.git(&y, &["show", "--name-only", "--format=", "HEAD"]);
+    assert!(!files.lines().any(|l| l == ".gitattributes"), "{files}");
+}
+
+#[test]
+fn concurrent_decisions_union() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let ya = fx.a.join(".yman");
+    fx.write(&ya.join(".gitattributes"), OLD_ATTRS);
+    fx.git(&ya, &["add", ".gitattributes"]);
+    fx.git(&ya, &["commit", "-m", "old attrs"]);
+    fx.yman(&fx.a).arg("sync").assert().success();
+    fx.yman(&fx.b).arg("init").assert().success();
+
+    for (clone, m) in [(&fx.a, "only A"), (&fx.b, "only B")] {
+        fx.yman(clone)
+            .args([
+                "decide",
+                "1",
+                "-m",
+                m,
+                "--why",
+                "w",
+                "--evidence",
+                "guess: g",
+            ])
+            .assert()
+            .success();
+    }
+    fx.yman(&fx.a).arg("sync").assert().success();
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    fx.yman(&fx.a).arg("sync").assert().success();
+
+    for clone in [&fx.a, &fx.b] {
+        let d = fx.read(&clone.join(".yman/5.1.fix-login/decisions.md"));
+        assert!(d.contains("decision: only A"), "{d}");
+        assert!(d.contains("decision: only B"), "{d}");
+        assert!(!d.contains("<<<<<<<"), "{d}");
+        let attrs = fx.read(&clone.join(".yman/.gitattributes"));
+        assert_eq!(
+            attrs
+                .lines()
+                .filter(|l| *l == "**/decisions.md merge=union")
+                .count(),
+            1,
+            "{attrs}"
+        );
     }
 }
