@@ -7,6 +7,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-04
+
 ### Added
 
 - `ls --json` and `show --json` report `closed_at`, the time a task last entered a
@@ -645,7 +647,8 @@ First tagged release.
 - Refs are read from disk instead of by spawning `git`.
 - A task is looked up from folder names alone.
 
-[Unreleased]: https://github.com/BrilllianD/yman-tracker/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/BrilllianD/yman-tracker/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/BrilllianD/yman-tracker/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/BrilllianD/yman-tracker/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/BrilllianD/yman-tracker/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/BrilllianD/yman-tracker/compare/v0.7.0...v0.8.0
