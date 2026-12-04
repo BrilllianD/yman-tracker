@@ -607,7 +607,7 @@ same shape rule, the same one-line author and the same BOM skip. Then a blank
 line, the five field lines in this order (`phase` is `-` when none was given),
 and a blank line. Every value is one line.
 
-A chunk (from a header to the next header) is a decision when its timestamp
+A chunk (from a header to the next header, or text before the first header) is a decision when its timestamp
 parses as RFC 3339 and it has exactly one non-empty value for each of `phase`,
 `decision`, `why`, `evidence` and `result`. A field line is `key: value` with a
 non-empty key without whitespace. `evidence` splits at its first `:` into a

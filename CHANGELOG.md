@@ -17,7 +17,7 @@ under [Releasing](README.md#releasing) in the README.
 - `yman decide <id> -m <decision> --why <text> --evidence "<class>: <text>"`, with
   `--phase` and `--result`, appends a decision to the task's `decisions.md`
   (`merge=union`); the first `decide` in an older tracker adds the attribute line to
-  `.yman/.gitattributes` in its own commit.
+  `.yman/.gitattributes` in the same commit as the decision.
 - `yman decisions [--task <id>] [--tail N] [--json]` lists the decisions of one task or
   all tasks, closed included, sorted by time; `show` prints `decisions: N` when there are
   any and `show --json` has `decisions`.

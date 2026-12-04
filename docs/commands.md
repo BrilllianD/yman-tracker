@@ -640,7 +640,7 @@ Every verb, and `prio <id>... <0-9>`, takes several ids and `-m <text>` like
 same lines `set` would. The first failure stops the run with that error; the
 tasks before it are already committed, and what their closes freed is reported
 (below) before the error. `set`, `edit`, `show`, `plan`, `path`, `rm`,
-`attach`, `detach` and `comment` take exactly one id, and `log` at most one.
+`attach`, `detach`, `decide` and `comment` take exactly one id, and `log` at most one.
 
 `cancel` has no fallback on purpose: picking one of several closed statuses by
 position is the guesswork the named roles exist to remove.

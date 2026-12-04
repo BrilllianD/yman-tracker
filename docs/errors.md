@@ -159,7 +159,7 @@ commit.
 | `t.md` unparsable | `t.md must start with "# Title"` |
 | `t.md` unparsable after an edit | `t.md invalid after edit: <why>; fix the file then run: yman edit <id>` |
 | `t.md` unparsable after `add -e` | `t.md invalid after edit: <why>; task not added` — the new folder is removed |
-| invalid config | `invalid .yman/config.toml: <why>` (during a pending merge, only for commands other than `sync` and the read-only commands: `status`, `ls`, `show`, `plan`, `log`, `path`, and `state` and `tags` without an action) |
+| invalid config | `invalid .yman/config.toml: <why>` (during a pending merge, only for commands other than `sync` and the read-only commands: `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, and `state` and `tags` without an action) |
 | the history `init` checks out has no loadable `config.toml` | `<source> is not a yman history (missing or invalid config.toml): <why>` — `<source>` is `refs/tasks/main on origin` when `init` adopted origin's tasks, `refs/yman/local` when it found or repaired a local history |
 | `sync` with no `origin` | `no "origin" remote; tasks are local only. Connect one: yman init --remote <url>` |
 | unrelated histories | `task history unrelated to origin refs/tasks/main; re-init from remote:  rm -rf .yman && git update-ref -d refs/yman/local && yman init` |
@@ -218,7 +218,7 @@ Never fatal, always stderr:
 | `warning: installing into core.hooksPath=<p>` | hooks redirected away from `.git/hooks` (a whitespace-only value included, untrimmed); `<p>` is the directory as git resolves it (`~/` expanded, a relative value joined onto the toplevel) |
 | `warning: cannot read <path>: <why>` | `hooks status` or `hooks remove` met a hook it cannot read; it reports the hook as `unreadable` and leaves it alone |
 | `warning: .yman/config.toml: unknown key <key> ignored` | a key `config.toml` does not define; one line per key, dotted and sorted, from every command that loads the config except `refresh --quiet` (so not `init`, `hooks`, `git`, `guide`, `completions`, `man` or `merge-driver`) |
-| `note: sync merge in progress; using config.toml as committed at HEAD` | a read-only command (`status`, `ls`, `show`, `plan`, `log`, `path`, `state` or `tags` without an action) ran during a sync merge whose `config.toml` does not load |
+| `note: sync merge in progress; using config.toml as committed at HEAD` | a read-only command (`status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, `state` or `tags` without an action) ran during a sync merge whose `config.toml` does not load |
 | `warning: git config yman.refresh "<v>" is not lazy or manual; using manual` | `yman.refresh` holds another value (matching is exact, so `Lazy` too); it acts as `manual`; from every command that reads the policy, `status` and the `init` summary included |
 | `warning: git config yman.autosync "<v>" is not off or push; using off` | `yman.autosync` holds another value (`Push` too); it acts as `off`; from `status` and after every mutating command |
 | `warning: merge driver merge.ymanmeta.driver is not set; run: yman init` | `yman status` found no merge driver (or an empty one) in this clone's git config |
