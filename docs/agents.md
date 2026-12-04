@@ -39,7 +39,9 @@ one commit each, and `-m <text>` to comment in the same commit. Without `statuse
 `set <id>` changes any field: `--status` `--priority` `--title` `--type` `-a/--assignee` `--no-assignee`
 `--tag/--untag` `--link/--unlink` `--relate/--unrelate` `--body <text>` `--body-file <path|->`
 `-m <text>`. Every mutation is its own commit; nothing to save; parallel calls on one clone are safe.
-`comment <id> -m <text>` adds a note; without `-m` it reads stdin to EOF, so pass `-m`.
+`comment <id> -m <text>` adds a note; without `-m` it reads stdin to EOF, so pass `-m`. Record a choice
+someone could have made differently: `decide <id> -m <what> --why <text> --evidence "<class>: <text>"`
+(class `measured|inferred|guess`; `--phase <p>`, `--result keep|revert|open|done`, default `open`); no single task: on its epic. `decisions [--task <id>] [--tail N] [--json]` reads them by time.
 
 ## Plans
 
@@ -62,13 +64,11 @@ stdout carries data only. Errors (`error: ...`), warnings and notes go to stderr
     3  a sync merge is unresolved; mutating commands exit 3 till then
     4  no task has that id
 
-On 3: read stderr, the cause comes first. `yman status` names unmerged files: remove the markers.
-A no-marker file needs a side: `yman git checkout --ours|--theirs -- <file> && yman git add <file>`.
-With none, delete the folder the message names (`duplicate task id`, `task <id> is split`,
-`holds file(s)`), then `yman sync --continue` or `--abort`.
+On 3: read stderr, the cause comes first. `yman status` names unmerged files: remove the markers. A no-marker file
+needs a side: `yman git checkout --ours|--theirs -- <file> && yman git add <file>`. With none, delete the folder the
+message names (`duplicate task id`, `task <id> is split`, `holds file(s)`), then `yman sync --continue` or `--abort`.
 
 ## Cost and attribution
 
-Plain output is cheapest; keep `--json` for `jq`. Cap with `-n` (`show <id> -n 0`
-drops the discussion); one verb with `-m` beats a verb then `comment`.
-`YMAN_ACTOR=<name>` names you on comments and attachments; the git committer is unchanged.
+Plain output is cheapest; keep `--json` for `jq`. Cap with `-n` (`show <id> -n 0` drops the discussion); one verb with
+`-m` beats a verb then `comment`. `YMAN_ACTOR=<name>` names you on comments, attachments and decisions; git committer unchanged.

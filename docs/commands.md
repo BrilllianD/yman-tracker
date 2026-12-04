@@ -26,7 +26,7 @@ Normative, as-built. Companion documents: [storage.md](storage.md),
    `config.toml` still exits 3. While a merge is pending and `config.toml`
    does not load, `sync` is let through without a config, because `--abort`
    and `--continue` are how that state ends. The read-only commands (`status`,
-   `ls`, `show`, `plan`, `log`, `path`, and `state` and `tags` without an
+   `ls`, `show`, `plan`, `log`, `decisions`, `path`, and `state` and `tags` without an
    action) run on the config committed at `HEAD` and print `note: sync merge
    in progress; using config.toml as committed at HEAD` on stderr. Every other
    command fails with the load error. A key `config.toml` does not define is
@@ -60,7 +60,7 @@ Normative, as-built. Companion documents: [storage.md](storage.md),
    change the exit code: the change is already committed.
 
 Mutating commands, for the purposes of step 3: `add`, `edit`, `set`, `start`,
-`done`, `move`, `cancel`, `reopen`, `prio`, `rm`, `attach`, `detach`, `comment`,
+`done`, `move`, `cancel`, `reopen`, `prio`, `rm`, `attach`, `detach`, `comment`, `decide`,
 `tags rename`, `tags rm` and `state set`. Bare `yman tags` is a listing and is
 not mutating. `sync` is excluded because it handles `MERGE_HEAD` itself (it
 still takes the lock). The same list decides when step 5 runs, and, together
@@ -114,6 +114,7 @@ signature exits 1 with nothing staged, like any failed commit.
 | `attach` | `task({id}): attach {name}[, {name}…]` |
 | `detach` | `task({id}): detach {name}` |
 | `comment` | `task({id}): comment` |
+| `decide` | `task({id}): decide` |
 | `tags rename` | `yman: tags rename {old} -> {new} ({n} tasks)` |
 | `tags rm` | `yman: tags remove {tag} ({n} tasks)` |
 | `state set` | `yman: state` |
@@ -216,11 +217,14 @@ Prints the header block (`priority: <p>   status: <s>   type: <t>   assignee: <a
 `created: ...   updated: ...` line of a closed task ends with `   closed: <time>`.
 Several ids resolve `closed_at` together, so a history walk (storage.md) runs at most once.
 Empty sections are omitted entirely, including `links`, `related` and
-`related by`.
+`related by`. A task with readable decisions (see [`decisions`](#decisions))
+gets a `decisions: <n>` line right before `folder:`; at 0 the line is absent.
 
 A `d.md` that is not valid UTF-8 is shown with U+FFFD for the bad bytes and a
 warning on stderr; one that exists but cannot be read counts as no discussion,
-also with a warning. Only a missing `d.md` is silently empty.
+also with a warning. Only a missing `d.md` is silently empty. `decisions.md` is
+read the same way for the `decisions:` count and raises the same three
+warnings as [`decisions`](#decisions).
 
 `related by:` is the other end of the one-way `related` field: the ids of
 every task whose `related` carries this one, in id order, closed tasks
@@ -249,13 +253,14 @@ output is identical to the default, header included.
 
 `--json` emits one object —
 `{id, priority, status, title, type, tags, assignee, links, related, related_by,
-created, updated, closed_at, dir, body, attachments, discussion, discussion_total}`. `closed_at`
+created, updated, closed_at, dir, body, attachments, discussion, discussion_total, decisions}`. `closed_at`
 is as in [`ls`](#ls): the time of the last move into a terminal status, or `null`. `attachments` is
 `[{name, added, by, missing}]`, where `missing` is the same existence check the
 text form marks, always present as `true` or `false`; `discussion` is
 `[{ts, author, text}]`, with an
 unparsable chunk appearing as `{raw}`; `discussion_total` is the count before
-`-n` trimmed anything. Unlike the text form nothing is omitted: an empty
+`-n` trimmed anything; `decisions` is the count of readable decisions in
+`decisions.md`, always present, `0` when there are none. Unlike the text form nothing is omitted: an empty
 section is an empty array and an absent assignee is `null`, so a script never
 has to branch on a missing key. `dir` is relative to `.yman`, as in `ls --json`
 and as the text form's `folder:` line (`2.1.fix-login`).
@@ -378,6 +383,38 @@ the commit subject (`yman: renumber 2->3, …`):
   ancestry: the moved task was not in the merge base, so all it did under the
   id is behind the renumber, and none of the kept task's history is. An
   excluded revision makes git walk the whole range before `-n` applies.
+
+### `decisions`
+
+`yman decisions [--task <id>] [--tail <N>] [--json]` lists the decisions
+recorded by [`decide`](#decide). Without `--task` it reads every task folder,
+open and closed, a broken one (no `m.yml`) included; with `--task` only that
+task (an unknown id is `task <id> not found`, exit 4). The decisions are merged
+and sorted by timestamp, stable: equal timestamps keep folder order, then file
+order. `--tail N` keeps the last N after sorting; the default is all.
+
+Text prints one block per decision, blocks separated by one empty line, and
+nothing at all when there are none (exit 0):
+
+```
+2026-12-04T00:42:27Z  1  Ivan  open  -
+  decision: use union merge
+  why: concurrent writers never conflict
+  evidence: measured: two clones, no conflict
+```
+
+The first line is `<ts>  <id>  <author>  <result>  <phase>`, with `-` when
+no phase was given. `--json` prints one array, `[]` when empty, of
+`{id, ts, author, phase, decision, why, evidence_class, evidence, result}`;
+`phase` is `null` when it is stored as `-`, every other value is a string.
+
+A `decisions.md` that is not valid UTF-8 is read with U+FFFD for the bad bytes
+and a warning on stderr; one that exists but cannot be read counts as no
+decisions, also with a warning. A chunk that is not a decision is skipped with
+`warning: skipped <n> unreadable chunk(s) in <rel>/decisions.md`, never an
+error: `merge=union` and hand edits can leave such chunks (the parse rule is in
+[storage.md](storage.md#decisionsmd)). Like `log`, `decisions` runs during a
+pending sync merge, on the config committed at `HEAD`.
 
 ### `guide`
 
@@ -758,6 +795,34 @@ characters in it become single spaces, so the author is always one line. This
 is the display name written into `d.md` only; the git committer is whatever git
 resolves. The id prefix of the `author` scheme resolves the other way round,
 config first; see [storage.md §8](storage.md).
+
+### `decide`
+
+`yman decide <id> -m <decision> --why <text> --evidence "<class>: <text>"
+[--phase <text>] [--result keep|revert|open|done]` appends a decision to the
+task's `decisions.md` (format: [storage.md](storage.md#decisionsmd)). `-m`,
+`--why` and `--evidence` are required (missing: exit 2). `<class>` is
+`measured`, `inferred` or `guess`. `--result` defaults to `open`; `--phase`
+defaults to `-` (none). Every value is one line and is stored trimmed: there is
+no `-e`, no stdin and no `--body-file`, so the command never waits for input.
+Longer reasoning goes into a [`comment`](#comment) or the body. A decision
+that belongs to no single task goes on its epic.
+
+It works on open and closed tasks. The author is the one `comment` writes. A
+changed result is a new entry; nothing is edited in place. On success it prints
+`decided on <id>` and commits `task(<id>): decide`.
+
+A value that is empty after trimming fails with `empty --message`,
+`empty --why` or `empty --evidence`; a line break or other control character
+fails with `invalid --<flag> value <v>; it must be one line with no control
+characters`; a bad class or empty evidence text fails with `invalid evidence
+<v>; expected "<class>: <text>" with class measured, inferred or guess` (all
+exit 1).
+
+The first `decide` in a tracker whose `.yman/.gitattributes` lacks
+`**/decisions.md merge=union` adds the line (creating the file if it is
+missing, adding a missing final newline first) and commits it with the
+decision, so every clone gets it on sync. `init` does not backfill.
 
 ## 5. Refresh
 

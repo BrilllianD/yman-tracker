@@ -136,6 +136,9 @@ commit.
 | `add` onto an existing folder | `folder already exists: <dir>` |
 | empty summary text (`state set`) | `empty state` |
 | empty comment (`comment`, or `-m` on `set` and the verbs) | `empty comment` |
+| empty value (`decide`) | `empty --message`, `empty --why` or `empty --evidence` |
+| `decide` value with a line break or other control character | `invalid --<flag> value <v>; it must be one line with no control characters` — `<flag>` is `message`, `why`, `phase` or `evidence`; `<v>` is the value in Rust debug quoting |
+| `decide` evidence without a class or text | `invalid evidence <v>; expected "<class>: <text>" with class measured, inferred or guess` — `<v>` in Rust debug quoting |
 | `--body-file` cannot be read | `cannot read <path>: <why>` — `<why>` is the OS error text |
 | `cancel` with no cancel status, version 2 config | `no cancel status configured; set statuses.cancel in .yman/config.toml` |
 | `cancel` on a version 1 config | `no cancel status configured; version 1 has none: raise version to 2 and set statuses.cancel (see "Opting in to version 2" in docs/storage.md)` |
@@ -231,6 +234,9 @@ Never fatal, always stderr:
 | `warning: <id> closed with open tasks relating to it: <ids>` | a close (as for the note below) of an epic (type `epic`) while tasks relating to it are still open; the close is committed |
 | `warning: <rel>/d.md is not valid UTF-8; invalid bytes shown as U+FFFD` | `ls` or `show` read a `d.md` with invalid bytes; the comments in it are still counted and shown |
 | `warning: cannot read <rel>/d.md: <why>` | `ls` or `show` could not read a `d.md` that exists; it counts as no discussion |
+| `warning: <rel>/decisions.md is not valid UTF-8; invalid bytes shown as U+FFFD` | `decisions` or `show` read a `decisions.md` with invalid bytes; the decisions in it are still shown and counted |
+| `warning: cannot read <rel>/decisions.md: <why>` | `decisions` or `show` could not read a `decisions.md` that exists; it counts as no decisions |
+| `warning: skipped <n> unreadable chunk(s) in <rel>/decisions.md` | `decisions` or `show` found chunks of a `decisions.md` that are not decisions; they are skipped, not counted |
 | `warning: skipped N unreadable task folder(s): <rels>` | `tags`, `tags rename`, `tags rm` and `rm` walking every task |
 | `warning: <path> not moved; <dest> already exists` | `sync` rejoining a split folder found the same file on both sides; the merge stops with `task <id> is split` (exit 3) |
 | `note: no project state yet; write one with yman state set -m <text>` | bare `state` found no `.yman/state.md` |

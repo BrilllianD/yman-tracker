@@ -14,6 +14,13 @@ under [Releasing](README.md#releasing) in the README.
 - Task `type` (`bug`, `feature`, `chore`, `epic`; default `feature`), stored as `type` in
   `m.yml`. `--type` on `add`, `set` and `ls` (repeatable on `ls`); `type` in `ls`, `show`
   and `plan` JSON, right after `title`; `show` prints it in the header.
+- `yman decide <id> -m <decision> --why <text> --evidence "<class>: <text>"`, with
+  `--phase` and `--result`, appends a decision to the task's `decisions.md`
+  (`merge=union`); the first `decide` in an older tracker adds the attribute line to
+  `.yman/.gitattributes` in its own commit.
+- `yman decisions [--task <id>] [--tail N] [--json]` lists the decisions of one task or
+  all tasks, closed included, sorted by time; `show` prints `decisions: N` when there are
+  any and `show --json` has `decisions`.
 
 ### Changed
 

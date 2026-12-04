@@ -150,11 +150,13 @@ One task is one folder:
 .yman/
   config.toml              # committed; shared by everyone on the project
   .gitignore
-  .gitattributes           # **/d.md merge=union, **/m.yml merge=ymanmeta
+  .gitattributes           # **/d.md merge=union, **/m.yml merge=ymanmeta,
+                           #   **/decisions.md merge=union
   2.14.fix-login/
     t.md                   # "# Title" plus a free-form Markdown body
     m.yml                  # status, tags, assignee, timestamps, attachments…
     d.md                   # discussion, append-only  (only once commented)
+    decisions.md           # decisions, append-only (only once decided)
     f/                     # attachments               (only once attached)
       screenshot.png
   done/                    # version 2 only: closed tasks, out of the way
@@ -227,6 +229,23 @@ when one of them retitled or closed the task meanwhile, too: a comment or an
 attachment written against the old folder name follows the task into the new
 one.
 
+### `decisions.md`
+
+Append-only, one entry per decision:
+
+```markdown
+## 2026-12-04T10:10:00Z — Ivan
+
+phase: -
+decision: keep merge=union for decisions.md
+why: concurrent decisions on two clones must not conflict
+evidence: measured: two clones appended at once, merge was clean
+result: keep
+```
+
+It is `merge=union` too, so decisions recorded on two clones at once merge
+cleanly. The format is specified in [storage.md](docs/storage.md#decisionsmd).
+
 `m.yml` gets a merge driver of its own, `merge=ymanmeta`, which merges the file
 one field at a time instead of one line at a time: a status change on one clone
 and a tag change on another no longer collide just because they sit on adjacent
@@ -293,6 +312,7 @@ yman show <id> [-n N] [--json]   # everything about one task; -n keeps the last 
 yman plan <id> [-a] [-n N] [-l] [--json]   # a task and the tasks relating to it
 yman path <id>     # just the absolute path:  cd $(yman path 14)
 yman log [<id>] [-n N]
+yman decisions [--task <id>] [--tail N] [--json]   # decisions, one task or all, by time
 ```
 `yman show` lists the task's own `related` ids and, as `related by:`, the tasks
 that relate to it (`related_by` in `--json`), so an epic sees its steps without
@@ -363,6 +383,22 @@ file when stdin is not a terminal — so `git log -1 | yman comment 14` works,
 but a caller whose stdin is a pipe it never closes waits forever; typed at a
 terminal, it fails with `empty comment`. `-e` edits a private temp file that is
 removed afterwards, whether or not the comment was added.
+
+### Decisions
+
+```sh
+yman decide <id> -m <decision> --why <text> --evidence "<class>: <text>"
+            [--phase <text>] [--result keep|revert|open|done]
+```
+
+Record a decision when someone could reasonably have chosen differently;
+routine edits stay in git. Every value is one line (no stdin, no editor).
+`--why` says why it was chosen; `--evidence` is `measured: ...` for something
+actually run or counted, `inferred: ...` from reading code or docs, or
+`guess: ...`; `--phase` is free text; `--result` is `keep`, `revert`, `open`
+or `done` and defaults to `open`. A decision that belongs to no single task
+goes on its epic. A changed result is a new `decide`, never an edit. Read them
+with `yman decisions`.
 
 ### Plumbing
 

@@ -126,7 +126,7 @@ file answers. `tests/cli.rs` pins both numbers.
 | `yman.author` | prefix string | only meaningful for the `author` id scheme |
 | `merge.ymanmeta.name` | `yman m.yml field-wise merge` | shown by git when the driver runs |
 | `merge.ymanmeta.driver` | `'<yman>' merge-driver %O %A %B` — the binary's path single-quoted for `sh`, a `'` in it written `'\''` | `yman status` warns when it is unset or its program does not exist (a package upgrade moved the binary); `yman init` rewrites it; see [Merging `m.yml`](#merging-myml) |
-| `.yman/.gitattributes` | `**/d.md merge=union`, `**/m.yml merge=ymanmeta` | committed, so every clone inherits it |
+| `.yman/.gitattributes` | `**/d.md merge=union`, `**/m.yml merge=ymanmeta`, `**/decisions.md merge=union` | committed, so every clone inherits it; a tracker created before the last line existed gets it from its first `yman decide` |
 
 `remote.origin.push` is **never** set: that would hijack the user's plain
 `git push`. Publishing is always an explicit refspec,
@@ -204,13 +204,15 @@ ROOT/
   .yman/
     .git                        # file: "gitdir: <COMMON>/worktrees/-yman"
     .gitignore                  # *.swp  *~  .#*  *.orig
-    .gitattributes              # **/d.md merge=union, **/m.yml merge=ymanmeta
+    .gitattributes              # **/d.md merge=union, **/m.yml merge=ymanmeta,
+                                #   **/decisions.md merge=union
     config.toml
     state.md                    # only once `yman state set` wrote it
     2.14.fix-login/
       t.md
       m.yml
       d.md                      # only once commented
+      decisions.md              # only once a decision was recorded
       f/                        # only once something is attached
         screenshot.png
     done/                       # version 2: one directory per terminal status, made
@@ -583,6 +585,47 @@ merge leaves a folder holding only the new files, with no `t.md` or `m.yml`.
 The removal wins, the same rule `m.yml` follows ("removed on one side goes"),
 and ids are never reused, so sync drops the folder with a note rather than
 raising a conflict nobody could resolve into a loadable task — see
+[commands.md](commands.md#dropping-a-removed-tasks-new-files).
+
+### `decisions.md`
+
+Append-only. One entry is exactly:
+
+```markdown
+## 2026-12-04T10:10:00Z — Ivan
+
+phase: -
+decision: keep merge=union for decisions.md
+why: concurrent decisions on two clones must not conflict
+evidence: measured: two clones appended at once, merge was clean
+result: keep
+
+```
+
+The header is the [`d.md`](#dmd) header: `## {rfc3339} — {author}`, with the
+same shape rule, the same one-line author and the same BOM skip. Then a blank
+line, the five field lines in this order (`phase` is `-` when none was given),
+and a blank line. Every value is one line.
+
+A chunk (from a header to the next header) is a decision when its timestamp
+parses as RFC 3339 and it has exactly one non-empty value for each of `phase`,
+`decision`, `why`, `evidence` and `result`. A field line is `key: value` with a
+non-empty key without whitespace. `evidence` splits at its first `:` into a
+class (`measured`, `inferred` or `guess`) and a non-empty trimmed text;
+`result` is `keep`, `revert`, `open` or `done`. Unknown keys and blank lines
+are ignored. Anything else, including any other non-blank line, makes the chunk
+unreadable: it is skipped with a warning, never counted and never an error.
+
+`.gitattributes` marks `**/decisions.md` as `merge=union`, so decisions
+recorded concurrently on two clones merge without a conflict. The pattern is
+`**` for the same reason as for `d.md`. Union merge can interleave lines of
+two entries, which is why unreadable chunks are tolerated. On read the
+decisions are sorted by timestamp, stable, so equal timestamps keep file order;
+the file itself is never rewritten.
+
+Like `d.md`, the file follows a rename of the task folder and loses to a
+removal of the task; see
+[commands.md](commands.md#rejoining-a-moved-folder) and
 [commands.md](commands.md#dropping-a-removed-tasks-new-files).
 
 ### `state.md`

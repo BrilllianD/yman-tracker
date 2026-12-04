@@ -152,6 +152,15 @@ or the parser exits 2) replaces the whole project state summary in one commit,
 `yman: state`. Like `comment`, `--body-file -` reads stdin **until end of file**:
 use it with a heredoc or a file, never an open pipe. Blank text is `empty state`.
 
+Record a decision with `yman decide <id> -m "<decision>" --why "<why>" --evidence
+"<measured|inferred|guess>: <text>"` (`--phase`, `--result keep|revert|open|done`,
+default `open`) only when someone could reasonably have chosen differently, never
+for routine edits. A decision that belongs to no single task goes on its epic.
+Every value is one line (no stdin, nothing hangs). Use `measured` only for
+something actually run or counted, `inferred` for what you read in code or docs,
+`guess` otherwise. Revising a result is a new `decide` with the new `--result`.
+Read them with `yman decisions --task <id>` (or `--tail N` across all tasks).
+
 Prefer one verb carrying `-m` over a verb followed by a separate `comment`: half
 the calls, half the commits.
 
