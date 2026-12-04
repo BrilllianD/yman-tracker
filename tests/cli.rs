@@ -13242,11 +13242,7 @@ fn decide_rejects_bad_values() {
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(1), "{args:?}: {}", stderr(&out));
-        assert!(
-            stderr(&out).contains(&format!("error: {msg}")),
-            "{args:?}: {}",
-            stderr(&out)
-        );
+        assert_eq!(stderr(&out), format!("error: {msg}\n"), "{args:?}");
     }
 
     let out = fx
