@@ -11,6 +11,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `show` takes several ids and prints each task in turn; `--json` prints an array for two
+  or more ids.
 - `ls --json` and `show --json` report `closed_at`, the time a task last entered a
   terminal status; `m.yml` stores it as `closed`. `show` prints it after `updated`.
 - Task `type` (`bug`, `feature`, `chore`, `epic`; default `feature`), stored as `type` in
