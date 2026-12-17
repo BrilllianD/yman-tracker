@@ -80,6 +80,14 @@ yman completions fish > ~/.config/fish/completions/yman.fish
 yman man --dir ~/.local/share/man/man1
 ```
 
+To build a release tarball and an Arch Linux package from a checkout, run
+`scripts/package.sh`. It writes both to `dist/` (the package is built whenever
+`makepkg` is installed; `--no-arch` skips it, `--arch` requires it), then:
+
+```sh
+sudo pacman -U dist/yman-bin-<version>-1-x86_64.pkg.tar.zst
+```
+
 Then, in any repository with an `origin` you can push to:
 
 ```sh

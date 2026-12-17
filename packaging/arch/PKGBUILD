@@ -1,0 +1,38 @@
+# Maintainer: Bronnikov Aleksandr <brillliand@gmail.com>
+#
+# Binary package of yman, built from the local release tarball.
+#
+# Build with `scripts/package.sh` from the repository root (it builds this
+# package whenever makepkg is installed; `--arch` makes it required). The script
+# builds dist/yman-<version>-x86_64-unknown-linux-gnu.tar.gz first and runs
+# makepkg here with SRCDEST and PKGDEST pointing at dist/, and with
+# YMAN_VERSION set to the version from Cargo.toml, so this file needs no edit
+# for a new release. Without YMAN_VERSION the fallback below is used.
+
+pkgname=yman-bin
+pkgver=${YMAN_VERSION:-0.11.0}
+pkgrel=1
+pkgdesc="Git-native task tracker: tasks live in a ref outside refs/heads"
+arch=(x86_64)
+url="https://github.com/BrilllianD/yman-tracker"
+license=(MIT)
+# git is run at run time for every operation (src/git.rs).
+depends=(glibc gcc-libs git)
+provides=(yman)
+conflicts=(yman)
+options=(!debug !lto)
+# Local build: the tarball is produced by scripts/package.sh, not downloaded,
+# so there is no published checksum to pin.
+source=("yman-$pkgver-x86_64-unknown-linux-gnu.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+    cd "yman-$pkgver-x86_64-unknown-linux-gnu"
+    install -Dm755 yman "$pkgdir/usr/bin/yman"
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 -t "$pkgdir/usr/share/doc/yman" README.md CHANGELOG.md
+    install -Dm644 -t "$pkgdir/usr/share/man/man1" man/*.1
+    install -Dm644 completions/yman.bash "$pkgdir/usr/share/bash-completion/completions/yman"
+    install -Dm644 completions/_yman "$pkgdir/usr/share/zsh/site-functions/_yman"
+    install -Dm644 completions/yman.fish "$pkgdir/usr/share/fish/vendor_completions.d/yman.fish"
+}
