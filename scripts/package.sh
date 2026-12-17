@@ -57,12 +57,20 @@ dist="$repo/dist"
 stage="$dist/$name"
 tarball="$dist/$name.tar.gz"
 
+[[ "$(uname -s)" == "Linux" ]] || die "only Linux hosts are supported (got $(uname -s))"
 [[ "$(uname -m)" == "x86_64" ]] || die "only x86_64 hosts are supported (got $(uname -m))"
+# --arch needs makepkg: fail before the long build, not after it.
+if [[ "$arch" == 1 ]]; then
+    command -v makepkg >/dev/null 2>&1 || die "--arch needs makepkg, which is not installed"
+fi
 
 echo "==> Building yman $version (release)"
 cargo build --release --locked
 
-bin="$repo/target/release/yman"
+# A relative CARGO_TARGET_DIR is relative to the repo root, where cargo runs.
+target_dir="${CARGO_TARGET_DIR:-$repo/target}"
+[[ "$target_dir" == /* ]] || target_dir="$repo/$target_dir"
+bin="$target_dir/release/yman"
 [[ -x "$bin" ]] || die "release binary not found at $bin"
 
 echo "==> Staging $stage"
@@ -106,11 +114,14 @@ if ((arch)); then
     echo "==> Building Arch package"
     pkgdir_arch="$repo/packaging/arch"
     # YMAN_VERSION feeds pkgver in the PKGBUILD; see the comment at its top.
-    export YMAN_VERSION="$version" SRCDEST="$dist" PKGDEST="$dist"
+    export YMAN_VERSION="$version" SRCDEST="$dist" PKGDEST="$dist" BUILDDIR="$dist/build"
     (cd "$pkgdir_arch" && makepkg -f --cleanbuild --clean)
+    pkglist="$(cd "$pkgdir_arch" && makepkg --packagelist)" || die "makepkg --packagelist failed"
     while IFS= read -r pkg; do
-        [[ -f "$pkg" ]] && artifacts+=("$pkg")
-    done < <(cd "$pkgdir_arch" && makepkg --packagelist)
+        [[ -n "$pkg" ]] || continue
+        [[ -f "$pkg" ]] || die "makepkg did not produce $pkg"
+        artifacts+=("$pkg")
+    done <<<"$pkglist"
 fi
 
 echo "==> Artifacts"
