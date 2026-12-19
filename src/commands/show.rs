@@ -219,7 +219,7 @@ fn json_object(
         }
     }));
 
-    super::task_json(t)
+    super::task_json(&super::ls::Row::of_meta(t))
         .raw("links", json::strings(&t.meta.links))
         .raw("related", json::strings(&t.meta.related))
         .raw("related_by", json::strings(related_by))
