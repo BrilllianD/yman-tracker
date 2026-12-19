@@ -20,4 +20,4 @@ Section 11 describes how a repository moves to cloud mode.
 
 ## Depends on
 
-Slice 4 (#125) released. Start after it; the slices ship in order (`docs/yman-cloud.md`, section 9.5).
+Slice 4 (#126) released. Start after it; the slices ship in order (`docs/yman-cloud.md`, section 9.5).
