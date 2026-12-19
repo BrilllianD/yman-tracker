@@ -22,3 +22,11 @@ why: keeps stdout/stderr interleaving of multi-id show and the partial output be
 evidence: inferred: show.rs:39-63 reads related_by, d.md and decisions per task right before printing it
 result: open
 
+## 2026-12-19T22:01:59Z — Bronnikov Aleksandr
+
+phase: -
+decision: set change-line printer is print_changes(id: &str, lines: &[String]) and prints 'no changes' itself for an empty list; tags rename/rm change lines stay inline
+why: one printer owns both set outcomes so cloud set reaches parity through one call; the outline scopes tags to its list printers only
+evidence: inferred: set.rs:171 and :222-224 are the only stdout writes of set apply; outline Slice 2 task 1 names plain tags printers
+result: open
+
