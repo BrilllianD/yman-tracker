@@ -24,4 +24,4 @@ without cloud support (2.4). `src/cloud/mod.rs` with `Target`, `detect()` (alway
 
 ## Depends on
 
-Slice 1 (#122) released. Start after it; the slices ship in order (`docs/yman-cloud.md`, section 9.5).
+Slice 1 (#123) released. Start after it; the slices ship in order (`docs/yman-cloud.md`, section 9.5).
