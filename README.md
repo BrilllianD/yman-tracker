@@ -458,8 +458,9 @@ Everything a script would want to read goes to stdout.
 
 `yman guide` prints [docs/agents.md](docs/agents.md), a one-page manual for a
 reader that pays per token: which calls to make, what `ls` columns mean, the
-exit codes, and how to recover from a stuck sync. It starts with a block to
-paste into a project's `CLAUDE.md`. The short version: filter with `ls -n`, skim
+exit codes, and how to recover from a stuck sync. It starts with the one line a
+project's `CLAUDE.md` needs, pointing at `yman guide` or the `yman` skill, in
+place of a pasted block. The short version: filter with `ls -n`, skim
 bodies with `ls -l -n`, read with `show -n`, close with `done <id> -m`, run
 `yman sync` before a status change, then re-`show` the task and stop if somebody
 else has taken or closed it, and sync again after the change (the after is

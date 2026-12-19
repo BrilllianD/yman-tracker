@@ -1,30 +1,23 @@
-# CLAUDE.md
-
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+# yman-tracker
 
 `yman` is a git-native task tracker. Its whole design rests on one trick: task
 history lives in `refs/yman/local`, a ref outside `refs/heads/`, checked out as
 a linked worktree at `.yman/`. Read `docs/storage.md` before changing anything
 that touches refs, the worktree, or the on-disk layout.
 
-Knowledge base: ~/mem/projects/yman/README.md (search: qmd search "<terms>" -c mem -n 8). Read it before non-trivial work; record decisions there.
+Knowledge base: ~/mem/projects/yman/README.md
 
 ## Commands
 
+The gate is the `verify` skill (`.claude/skills/verify/SKILL.md`), which CI
+mirrors. Beyond it:
+
 ```sh
-cargo test                                  # unit tests in src/, scenarios in tests/cli.rs
-cargo clippy --all-targets -- -D warnings   # must be clean; CI runs it too
-cargo fmt                                   # run before committing
-sh scripts/spike-symref.sh                  # re-proves the git invariant below
 cargo test --test cli <name>                # one integration scenario
 YMAN_TEST_NO_SKIP=1 cargo test              # a scenario that would skip fails instead
-sh scripts/book.sh                          # docs site; fails on broken links
 ```
 
-`.github/workflows/ci.yml` runs the same five checks as the `verify` skill
-(`.claude/skills/verify/SKILL.md`): fmt, clippy, tests, the symref spike and
-`scripts/book.sh`, on every push and pull request, in that skill's order.
-Changing a gate means changing both. CI pins the Rust toolchain
+CI pins the Rust toolchain
 (`RUST_TOOLCHAIN` in `ci.yml`) to a stable release; when local stable moves
 past it, bump it in its own `ci:` commit that also fixes any new clippy lints.
 
@@ -54,10 +47,8 @@ past it, bump it in its own `ci:` commit that also fixes any new clippy lints.
   not a failure.
 - **Integration tests must never touch the network or real git config.** The
   fixture in `tests/common/mod.rs` builds a bare remote plus two clones in a
-  tempdir and pins `HOME`, `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM`. It
-  also pins `XDG_CONFIG_HOME` and `GIT_ATTR_NOSYSTEM`, and drops every
-  inherited `GIT_*` variable. Add scenarios there rather than reaching for a
-  live repo.
+  tempdir and isolates `HOME` and all git config. Add scenarios there rather
+  than reaching for a live repo.
 
 ## Dependencies
 
@@ -73,23 +64,18 @@ a reason beyond convenience.
 
 ## Git conventions
 
-- Conventional Commits: `feat:`, `fix:`, `perf:`, `refactor:`, `test:`,
-  `docs:`, `style:`, `ci:`, `chore:`. Subject in the imperative; body explains
-  *why*, not what the diff already shows.
+- Subject in the imperative; body explains *why*, not what the diff already
+  shows.
 - A user-visible change adds a line under `[Unreleased]` in `CHANGELOG.md` in
   the same commit. Cutting a release is described under "Releasing" in
   `README.md`.
 - Work on a feature branch and merge it — do not commit straight to `main`.
-- The backlog lives in this repository's own tracker: `yman ls` lists open
-  work, `yman show <id>` gives each entry's "Where" and "Done when". Run
-  `yman sync`, then claim a task before working on it with the guide's claim
-  line, `yman set <id> --status doing -a <you> -m "on it"` (`yman start <id>`
-  sets the status alone).
-- Commit each task as soon as it is finished, before starting the next one:
-  run the gate (`.claude/skills/verify`), commit the code, the tests and the
-  docs together, then `yman done <id> -m "<commit>: <summary>"` and
-  `yman sync`, and say so. One task per commit keeps the history reviewable and
-  the working tree honest — do not let finished tasks pile up uncommitted.
+- Tasks: yman (`.yman/`), no TODO or PLAN files; commands and protocol:
+  `yman guide` or the `yman` skill. Each task's "Where" and "Done when" are in
+  `yman show <id>`.
+- Commit each task as soon as it is finished: run the gate, commit code, tests
+  and docs together, then `yman done <id> -m "<commit>: <summary>"`. One task
+  per commit.
 - `.git/hooks/pre-commit` rejects a commit when `cargo fmt --check` fails.
 
 ## Out of scope

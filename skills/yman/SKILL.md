@@ -343,5 +343,6 @@ If `origin` already carries a task history, `init` adopts it — there is no
 separate clone step. The full runbook is `docs/setup.md` in the yman-tracker
 repository.
 
-`yman guide` prints a condensed version of this skill straight from the
-binary, works in any directory, and needs no repository.
+`yman guide` prints the short manual (`docs/agents.md` in the yman-tracker
+repository) compiled into the binary; it works in any directory and needs no
+repository.

@@ -7,6 +7,11 @@ under [Releasing](README.md#releasing) in the README.
 
 ## [Unreleased]
 
+### Changed
+
+- `yman guide` no longer offers a block to paste into a project's `CLAUDE.md`;
+  it recommends a one-line pointer to `yman guide` or the `yman` skill.
+
 ## [0.11.0] - 2026-12-04
 
 ### Added

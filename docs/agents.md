@@ -1,6 +1,6 @@
 # yman for scripts and agents: the short manual, for a reader that pays per token
 
-## Paste into the project's CLAUDE.md
+A project's CLAUDE.md needs one line, not this block: Tasks: yman (`.yman/`), no TODO or PLAN files; commands and protocol: `yman guide` or the `yman` skill. The core calls:
 
     yman state                                        # session start: in progress, next, blockers
     yman ls -n 10 --assignee -                        # pick: unassigned, best priority first
