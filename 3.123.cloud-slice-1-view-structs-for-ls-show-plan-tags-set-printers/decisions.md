@@ -14,3 +14,11 @@ why: Row::of reading d.md everywhere would add a d.md read per plan step and a s
 evidence: measured: discussion::read_text (src/discussion.rs:31) eprintln!s on non-UTF-8 or read error; plan.rs never calls comment_count; show.rs:46 already reads d.md
 result: open
 
+## 2026-12-19T22:01:59Z — Bronnikov Aleksandr
+
+phase: -
+decision: show builds one View per task and prints it inside the existing per-id loop, not all views first
+why: keeps stdout/stderr interleaving of multi-id show and the partial output before a failing related_by read exactly as today
+evidence: inferred: show.rs:39-63 reads related_by, d.md and decisions per task right before printing it
+result: open
+
