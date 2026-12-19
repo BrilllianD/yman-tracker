@@ -1,2 +1,3 @@
 **/d.md merge=union
 **/m.yml merge=ymanmeta
+**/decisions.md merge=union
