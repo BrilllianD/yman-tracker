@@ -30,3 +30,11 @@ why: one printer owns both set outcomes so cloud set reaches parity through one 
 evidence: inferred: set.rs:171 and :222-224 are the only stdout writes of set apply; outline Slice 2 task 1 names plain tags printers
 result: open
 
+## 2026-12-19T22:01:59Z — Bronnikov Aleksandr
+
+phase: -
+decision: Key check proves its exact expected strings against the pre-slice build by running the same test in a detached worktree at e064602
+why: expected strings taken from the new build would pin whatever Task 1 prints, not prove it unchanged
+evidence: inferred: tests/cli.rs is unchanged since a4d9f96, so HEAD's file runs at e064602 as is
+result: open
+
