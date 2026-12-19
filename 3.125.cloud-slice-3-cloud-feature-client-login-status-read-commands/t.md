@@ -32,4 +32,4 @@ commit as the feature: `serde_json` and the TLS crates are allowed behind `cloud
 
 ## Depends on
 
-Slice 2 (#123) released. Start after it; the slices ship in order (`docs/yman-cloud.md`, section 9.5).
+Slice 2 (#124) released. Start after it; the slices ship in order (`docs/yman-cloud.md`, section 9.5).
