@@ -14,3 +14,11 @@ why: rule 1 of spec 9.2 forbids src/cloud importing repo
 evidence: inferred: yman-cloud.md 9.2 rule 1
 result: open
 
+## 2026-12-19T21:49:24Z — Bronnikov Aleksandr
+
+phase: design
+decision: yman cat ships in its own slice before detection, so the exhaustive cloud command table lists Cmd::Cat from day one; R2 = 0.12.0 bundles #124 with #115, #116 config and cat
+why: the table must name every Cmd variant; only one cloud slice per release
+evidence: inferred: spec 9.2 rule 4, 9.5
+result: open
+
