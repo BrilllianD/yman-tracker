@@ -22,4 +22,4 @@ yman-tracker-server pins for its image and its CLI parity script (`docs/yman-clo
 
 ## Depends on
 
-Slice 5 (#126) released. Start after it; the slices ship in order (`docs/yman-cloud.md`, section 9.5).
+Slice 5 (#127) released. Start after it; the slices ship in order (`docs/yman-cloud.md`, section 9.5).
