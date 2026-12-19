@@ -6,3 +6,11 @@ why: global git hooks run refresh --quiet in every checkout; main.rs:64 and spec
 evidence: inferred: src/main.rs:62-72, yman-cloud.md 6.4
 result: open
 
+## 2026-12-19T21:49:24Z — Bronnikov Aleksandr
+
+phase: design
+decision: src/cloud reads the linked worktree's .git file, gitdir and commondir itself instead of calling repo::read_gitdir_file
+why: rule 1 of spec 9.2 forbids src/cloud importing repo
+evidence: inferred: yman-cloud.md 9.2 rule 1
+result: open
+
