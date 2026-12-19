@@ -24,4 +24,4 @@ re-implemented. After this slice the agent loop of section 8 works end to end.
 
 ## Depends on
 
-Slice 3 (#124) released. Start after it; the slices ship in order (`docs/yman-cloud.md`, section 9.5).
+Slice 3 (#125) released. Start after it; the slices ship in order (`docs/yman-cloud.md`, section 9.5).
