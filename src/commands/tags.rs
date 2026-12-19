@@ -34,23 +34,29 @@ fn list(ctx: &mut Context, as_json: bool) -> Result<()> {
     super::warn_skipped(&inv.broken);
 
     if as_json {
-        let items = inv.counts.iter().map(|(tag, n)| {
-            json::Object::new()
-                .str("tag", tag)
-                .raw("tasks", n.to_string())
-                .finish()
-        });
-        println!("{}", json::array(items));
+        print_json(&inv.counts);
         return Ok(());
     }
     print_table(&inv.counts);
     Ok(())
 }
 
+/// One object per tag. The array is always printed, even when empty, so a
+/// caller can iterate it without a special case.
+pub(crate) fn print_json(counts: &[(String, usize)]) {
+    let items = counts.iter().map(|(tag, n)| {
+        json::Object::new()
+            .str("tag", tag)
+            .raw("tasks", n.to_string())
+            .finish()
+    });
+    println!("{}", json::array(items));
+}
+
 /// Two columns, padded to the widest tag. The header appears only on a
 /// terminal, so `yman tags | while read ...` stays predictable — the same rule
 /// `ls` follows.
-fn print_table(counts: &[(String, usize)]) {
+pub(crate) fn print_table(counts: &[(String, usize)]) {
     if counts.is_empty() {
         return;
     }

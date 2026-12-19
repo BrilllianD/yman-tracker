@@ -168,7 +168,7 @@ fn apply(ctx: &mut Context, a: SetArgs) -> Result<Option<String>> {
     let relocating = new_rel != old_rel;
 
     if changes.is_empty() && !relocating {
-        println!("no changes");
+        print_changes(t.id(), &[]);
         return Ok(None);
     }
     if changes.is_empty() {
@@ -219,11 +219,22 @@ fn apply(ctx: &mut Context, a: SetArgs) -> Result<Option<String>> {
         quote_title(&tokens.join(" "))
     ))?;
 
-    for c in &changes {
-        println!("{}: {}", t.id(), c.line);
-    }
+    let lines: Vec<String> = changes.iter().map(|c| c.line.clone()).collect();
+    print_changes(t.id(), &lines);
     let closed = was_open && ctx.config().is_terminal(&t.meta.status);
     Ok(closed.then(|| t.id().to_string()))
+}
+
+/// The change lines `set` and its verbs print, or `no changes` when the task
+/// was left as it was. Split out so a cloud caller prints the same lines.
+pub(crate) fn print_changes(id: &str, lines: &[String]) {
+    if lines.is_empty() {
+        println!("no changes");
+        return;
+    }
+    for line in lines {
+        println!("{id}: {line}");
+    }
 }
 
 /// Add/remove on a list field, order preserved, removing an absent value is

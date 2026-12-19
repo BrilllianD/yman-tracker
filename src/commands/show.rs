@@ -8,6 +8,89 @@ use crate::task::{self, Task, format_ts};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 
+use super::ls::Row;
+
+/// One attachment as printed. `missing` is the builder's answer to whether
+/// the file still exists, so no printer stats it again.
+#[derive(Debug)]
+pub(crate) struct AttachmentView {
+    pub(crate) name: String,
+    pub(crate) added: DateTime<Utc>,
+    pub(crate) by: String,
+    pub(crate) missing: bool,
+}
+
+/// One task as `show` prints it, every value owned and every file read
+/// already made. `discussion` is sorted and cut to `-n`; `discussion_total`
+/// is what the file held before cutting.
+#[derive(Debug)]
+pub(crate) struct View {
+    pub(crate) row: Row,
+    pub(crate) folder: String,
+    pub(crate) related_by: Vec<String>,
+    pub(crate) decisions: usize,
+    pub(crate) attachments: Vec<AttachmentView>,
+    pub(crate) discussion: Vec<discussion::Chunk>,
+    pub(crate) discussion_total: usize,
+    pub(crate) trimmed: bool,
+}
+
+impl View {
+    /// Every read `show` makes, in the order it made them before: related-by,
+    /// `d.md`, decisions, then one stat per attachment. `row.comments` stays
+    /// `None`: `show` prints `discussion_total`, not the comment count.
+    pub(crate) fn of(
+        ctx: &Context,
+        t: &Task,
+        closed_at: Option<DateTime<Utc>>,
+        comments: Option<usize>,
+    ) -> Result<View> {
+        let related_by = related_by(&ctx.ydir, t.id())?;
+
+        // Both output forms trim the discussion the same way: `-n` keeps the
+        // last N entries in time order, and `total` is what the file held
+        // before trimming.
+        let dpath = t.dir().join(task::DISCUSSION_FILE);
+        let text = discussion::read_for_display(&dpath, &t.rel());
+        let mut entries = discussion::sort_by_time(discussion::parse(&text));
+        let total = entries.len();
+        let decisions = crate::decisions::read_for_display(&t.dir(), &t.rel()).len();
+        // Only the trimmed case changes the header, so the default output
+        // stays byte-identical. Raw chunks count as entries.
+        let trimmed = comments.is_some_and(|n| n < total);
+        if trimmed {
+            entries.drain(..total - comments.unwrap_or(0));
+        }
+
+        let attachments = t
+            .meta
+            .attachments
+            .iter()
+            .map(|at| AttachmentView {
+                name: at.name.clone(),
+                added: at.added,
+                by: at.by.clone(),
+                // The entry outlives the file if someone deletes it outside yman.
+                missing: !t.attachment_path(at).is_some_and(|p| p.exists()),
+            })
+            .collect();
+
+        Ok(View {
+            row: Row {
+                closed_at,
+                ..Row::of_meta(t)
+            },
+            folder: ctx.display_path(&t.dir()),
+            related_by,
+            decisions,
+            attachments,
+            discussion: entries,
+            discussion_total: total,
+            trimmed,
+        })
+    }
+}
+
 pub fn run(ctx: &mut Context, a: ShowArgs) -> Result<()> {
     let mut objects: Vec<String> = Vec::new();
     // Several ids print as an array in `--json`; a repeated id counts once.
@@ -37,30 +120,14 @@ pub fn run(ctx: &mut Context, a: ShowArgs) -> Result<()> {
     }
     let closed = closed::closed_at(ctx, &found.iter().collect::<Vec<_>>());
     for (n, (t, c)) in found.iter().zip(closed).enumerate() {
-        let related_by = related_by(&ctx.ydir, t.id())?;
-
-        // Both output forms trim the discussion the same way: `-n` keeps the
-        // last N entries in time order, and `total` is what the file held
-        // before trimming.
-        let dpath = t.dir().join(task::DISCUSSION_FILE);
-        let text = discussion::read_for_display(&dpath, &t.rel());
-        let mut entries = discussion::sort_by_time(discussion::parse(&text));
-        let total = entries.len();
-        let decisions = crate::decisions::read_for_display(&t.dir(), &t.rel()).len();
-        // Only the trimmed case changes the header, so the default output
-        // stays byte-identical. Raw chunks count as entries.
-        let trimmed = a.comments.is_some_and(|n| n < total);
-        if trimmed {
-            entries.drain(..total - a.comments.unwrap_or(0));
-        }
-
+        let v = View::of(ctx, t, c, a.comments)?;
         if a.json {
-            objects.push(json_object(t, &related_by, &entries, total, decisions, c));
+            objects.push(json_object(&v));
         } else {
             if n > 0 {
                 println!();
             }
-            print_text(ctx, t, &related_by, &entries, total, decisions, trimmed, c);
+            print_text(&v);
         }
     }
     if a.json && !objects.is_empty() {
@@ -87,71 +154,57 @@ fn related_by(ydir: &std::path::Path, id: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn print_text(
-    ctx: &Context,
-    t: &Task,
-    related_by: &[String],
-    entries: &[discussion::Chunk],
-    total: usize,
-    decisions: usize,
-    trimmed: bool,
-    closed: Option<DateTime<Utc>>,
-) {
-    println!("{}  {}", t.id(), t.title);
+pub(crate) fn print_text(v: &View) {
+    let r = &v.row;
+    println!("{}  {}", r.id, r.title);
     println!(
         "priority: {}   status: {}   type: {}   assignee: {}   tags: {}",
-        t.priority(),
-        t.meta.status,
-        t.meta.task_type().as_str(),
-        t.meta.assignee.as_deref().unwrap_or("-"),
-        if t.meta.tags.is_empty() {
+        r.priority,
+        r.status,
+        r.task_type,
+        r.assignee.as_deref().unwrap_or("-"),
+        if r.tags.is_empty() {
             "-".to_string()
         } else {
-            t.meta.tags.join(", ")
+            r.tags.join(", ")
         }
     );
-    match closed {
+    match r.closed_at {
         Some(c) => println!(
             "created: {}   updated: {}   closed: {}",
-            format_ts(&t.meta.created),
-            format_ts(&t.meta.updated),
+            format_ts(&r.created),
+            format_ts(&r.updated),
             format_ts(&c)
         ),
         None => println!(
             "created: {}   updated: {}",
-            format_ts(&t.meta.created),
-            format_ts(&t.meta.updated)
+            format_ts(&r.created),
+            format_ts(&r.updated)
         ),
     }
-    if !t.meta.links.is_empty() {
-        println!("links:    {}", t.meta.links.join(", "));
+    if !r.links.is_empty() {
+        println!("links:    {}", r.links.join(", "));
     }
-    if !t.meta.related.is_empty() {
-        println!("related:  {}", t.meta.related.join(", "));
+    if !r.related.is_empty() {
+        println!("related:  {}", r.related.join(", "));
     }
-    if !related_by.is_empty() {
-        println!("related by: {}", related_by.join(", "));
+    if !v.related_by.is_empty() {
+        println!("related by: {}", v.related_by.join(", "));
     }
-    if decisions > 0 {
-        println!("decisions: {decisions}");
+    if v.decisions > 0 {
+        println!("decisions: {}", v.decisions);
     }
-    println!("folder:   {}", ctx.display_path(&t.dir()));
+    println!("folder:   {}", v.folder);
 
-    let body = t.body.trim_matches('\n');
+    let body = r.body.trim_matches('\n');
     if !body.is_empty() {
         println!("\n{body}");
     }
 
-    if !t.meta.attachments.is_empty() {
+    if !v.attachments.is_empty() {
         println!("\nattachments:");
-        for at in &t.meta.attachments {
-            // The entry outlives the file if someone deletes it outside yman.
-            let missing = if t.attachment_path(at).is_some_and(|p| p.exists()) {
-                ""
-            } else {
-                " (missing)"
-            };
+        for at in &v.attachments {
+            let missing = if at.missing { " (missing)" } else { "" };
             println!(
                 "  {}   (added {} by {}){}",
                 at.name,
@@ -162,13 +215,17 @@ fn print_text(
         }
     }
 
-    if !entries.is_empty() {
-        if trimmed {
-            println!("\ndiscussion (last {} of {total}):", entries.len());
+    if !v.discussion.is_empty() {
+        if v.trimmed {
+            println!(
+                "\ndiscussion (last {} of {}):",
+                v.discussion.len(),
+                v.discussion_total
+            );
         } else {
             println!("\ndiscussion:");
         }
-        for e in entries {
+        for e in &v.discussion {
             match e {
                 discussion::Chunk::Comment { ts, author, text } => {
                     println!("  {ts} — {author}");
@@ -189,26 +246,16 @@ fn print_text(
 /// One object. Unlike the text form, empty sections are emitted as empty
 /// arrays rather than omitted: a script should not have to branch on a
 /// missing key.
-fn json_object(
-    t: &Task,
-    related_by: &[String],
-    entries: &[discussion::Chunk],
-    total: usize,
-    decisions: usize,
-    closed: Option<DateTime<Utc>>,
-) -> String {
-    let attachments = json::array(t.meta.attachments.iter().map(|at| {
+pub(crate) fn json_object(v: &View) -> String {
+    let attachments = json::array(v.attachments.iter().map(|at| {
         json::Object::new()
             .str("name", &at.name)
             .str("added", &format_ts(&at.added))
             .str("by", &at.by)
-            .raw(
-                "missing",
-                (!t.attachment_path(at).is_some_and(|p| p.exists())).to_string(),
-            )
+            .raw("missing", at.missing.to_string())
             .finish()
     }));
-    let discussion = json::array(entries.iter().map(|e| {
+    let discussion = json::array(v.discussion.iter().map(|e| {
         match e {
             discussion::Chunk::Comment { ts, author, text } => json::Object::new()
                 .str("ts", ts)
@@ -219,18 +266,21 @@ fn json_object(
         }
     }));
 
-    super::task_json(&super::ls::Row::of_meta(t))
-        .raw("links", json::strings(&t.meta.links))
-        .raw("related", json::strings(&t.meta.related))
-        .raw("related_by", json::strings(related_by))
-        .str("created", &format_ts(&t.meta.created))
-        .str("updated", &format_ts(&t.meta.updated))
-        .opt("closed_at", closed.as_ref().map(format_ts).as_deref())
-        .str("dir", &t.rel())
-        .str("body", t.body.trim_matches('\n'))
+    super::task_json(&v.row)
+        .raw("links", json::strings(&v.row.links))
+        .raw("related", json::strings(&v.row.related))
+        .raw("related_by", json::strings(&v.related_by))
+        .str("created", &format_ts(&v.row.created))
+        .str("updated", &format_ts(&v.row.updated))
+        .opt(
+            "closed_at",
+            v.row.closed_at.as_ref().map(format_ts).as_deref(),
+        )
+        .str("dir", &v.row.dir)
+        .str("body", v.row.body.trim_matches('\n'))
         .raw("attachments", attachments)
         .raw("discussion", discussion)
-        .raw("discussion_total", total.to_string())
-        .raw("decisions", decisions.to_string())
+        .raw("discussion_total", v.discussion_total.to_string())
+        .raw("decisions", v.decisions.to_string())
         .finish()
 }
