@@ -7,6 +7,11 @@ under [Releasing](README.md#releasing) in the README.
 
 ## [Unreleased]
 
+### Changed
+
+- The `ls`, `show`, `plan`, `tags` and `set` printers take view structs built before any
+  output; their output is unchanged.
+
 ## [0.11.0] - 2026-12-04
 
 ### Added

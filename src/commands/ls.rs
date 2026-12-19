@@ -281,10 +281,9 @@ mod tests {
 
     #[test]
     fn task_json_keeps_the_assignee_verbatim() {
-        assert!(
-            super::super::task_json(&row(Some(" x ".to_string())))
-                .finish()
-                .contains(r#""assignee":" x ""#)
+        assert_eq!(
+            super::super::task_json(&row(Some(" x ".to_string()))).finish(),
+            r#"{"id":"7","priority":2,"status":"todo","title":"t","type":"bug","tags":["a","b"],"assignee":" x "}"#
         );
     }
 
@@ -306,5 +305,18 @@ mod tests {
                 .finish()
                 .contains(r#""assignee":" x ""#)
         );
+    }
+
+    #[test]
+    fn of_meta_keeps_the_body_untrimmed() {
+        let task = Task {
+            folder: crate::task::FolderName::parse("5.7.t").unwrap(),
+            status_dir: None,
+            ydir: std::path::PathBuf::from("/tmp/.yman"),
+            title: "t".to_string(),
+            body: "\nline\n\n".to_string(),
+            meta: crate::task::Meta::new("todo".to_string(), Vec::new()),
+        };
+        assert_eq!(Row::of_meta(&task).body, "\nline\n\n");
     }
 }
