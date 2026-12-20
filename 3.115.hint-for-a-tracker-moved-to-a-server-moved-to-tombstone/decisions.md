@@ -14,3 +14,11 @@ why: git log -S shows the 'understands 1)' text until 7cb72c9, first tagged v0.9
 evidence: measured: git log -S'this yman understands 1)' and git tag --contains 7cb72c9
 result: open
 
+## 2026-12-20T11:20:43Z — Bronnikov Aleksandr
+
+phase: -
+decision: Reads during an open sync merge whose merged config.toml is the tombstone keep using the config committed at HEAD (MergeConfig::Committed) and print no hint; the hint shows on sync and sync --continue (exit 3) and on every load outside a merge
+why: preflight's Committed fallback exists so readers work mid-merge; spec yman-cloud.md section 11 says reads of a 0.10.0 clone in that open merge still work and sync --abort returns it
+evidence: inferred: src/repo.rs:420-427, yman-cloud.md:620-623
+result: open
+
