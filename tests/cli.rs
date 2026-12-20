@@ -2432,6 +2432,31 @@ fn an_unknown_config_key_is_warned() {
 }
 
 #[test]
+fn a_mirror_poke_url_is_not_warned() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    let with_mirror = format!(
+        "{}\n[mirror]\npoke_url = \"http://127.0.0.1:9/api/v1/mirror/poke/k\"\n",
+        text
+    );
+    fx.set_config(&fx.a, &with_mirror);
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+
+    // The table is known, its sub-keys are not: another one still warns.
+    fx.set_config(&fx.a, &format!("{with_mirror}poke = 1\n"));
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        "warning: .yman/config.toml: unknown key mirror.poke ignored\n"
+    );
+}
+
+#[test]
 fn a_clean_sync_merge_that_breaks_config_toml_stops_with_exit_3() {
     let fx = Fx::new();
     fx.shared_titles(&[]);

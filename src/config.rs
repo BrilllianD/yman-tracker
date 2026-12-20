@@ -26,7 +26,7 @@ pub struct Config {
 
 /// Every key `config.toml` defines: top-level keys, and for a table the
 /// keys allowed inside it.
-const KNOWN_KEYS: [(&str, &[&str]); 5] = [
+const KNOWN_KEYS: [(&str, &[&str]); 6] = [
     ("version", &[]),
     ("ids", &["scheme", "random_len"]),
     (
@@ -35,6 +35,7 @@ const KNOWN_KEYS: [(&str, &[&str]); 5] = [
     ),
     ("priorities", &["default"]),
     ("slug", &["max_bytes"]),
+    ("mirror", &["poke_url"]),
 ];
 
 /// Keys in `text` that `KNOWN_KEYS` does not list. Empty when `text` is not
@@ -969,5 +970,23 @@ mod tests {
         assert!(Config::parse(&base()).unwrap().unknown.is_empty());
         let fresh = Config::new(Scheme::Seq).render();
         assert!(Config::parse(&fresh).unwrap().unknown.is_empty());
+    }
+
+    #[test]
+    fn a_mirror_poke_url_is_a_known_key() {
+        let text = format!(
+            "{}\n[mirror]\npoke_url = \"http://127.0.0.1:9/api/v1/mirror/poke/k\"\n",
+            base()
+        );
+        assert!(Config::parse(&text).unwrap().unknown.is_empty());
+    }
+
+    #[test]
+    fn another_key_under_mirror_is_still_unknown() {
+        let text = format!(
+            "{}\n[mirror]\npoke_url = \"http://127.0.0.1:9/api/v1/mirror/poke/k\"\npoke = 1\n",
+            base()
+        );
+        assert_eq!(Config::parse(&text).unwrap().unknown, ["mirror.poke"]);
     }
 }

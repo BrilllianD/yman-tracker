@@ -663,6 +663,9 @@ default = 5           # 0..=9
 
 [slug]
 max_bytes = 200         # hard cap 240
+
+[mirror]
+poke_url = "https://ymc.example/api/v1/mirror/poke/<poke_key>"  # accepted, not yet called
 ```
 
 Validated on every load; each failure is reported as
@@ -686,7 +689,11 @@ Validated on every load; each failure is reported as
 | `slug.max_bytes` in `1..=240` |
 | `ids.random_len` in `2..=16` |
 
-`[priorities]` and `[slug]` may be omitted entirely.
+`[priorities]`, `[slug]` and `[mirror]` may be omitted entirely.
+
+`[mirror] poke_url` names the mirroring server's poke URL (`yman-tracker-server`,
+`docs/git-mirror.md` §5); this yman accepts the key without a warning and does
+not read its value yet. Any other key under `[mirror]` warns like any unknown key.
 
 A key outside this file's schema is ignored and reported as
 `warning: .yman/config.toml: unknown key <key> ignored`, so a typo such as

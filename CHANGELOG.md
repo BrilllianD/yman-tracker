@@ -7,6 +7,11 @@ under [Releasing](README.md#releasing) in the README.
 
 ## [Unreleased]
 
+### Added
+
+- `config.toml` accepts `[mirror] poke_url` (the mirroring server's poke URL) without an
+  unknown-key warning; the key is not acted on yet.
+
 ## [0.12.0] - 2026-12-20
 
 ### Changed
