@@ -30,3 +30,11 @@ why: refresh --quiet must stay silent and the fixed detect() signature has no qu
 evidence: inferred: src/main.rs:66,98; outline constraints Detection section
 result: open
 
+## 2026-12-20T11:32:36Z — Bronnikov Aleksandr
+
+phase: -
+decision: The missing-variable note is printed by main() after the error line, only when the error starts with 'not inside a git repository', the walk found no .yman.toml and exactly one of YMAN_URL/YMAN_PROJECT is set
+why: wave 1 constraint puts the note after the error; spec 2.2 rule 5 applies only with no file; the error keeps its type and exit code
+evidence: inferred: yman-cloud.md 2.2 rule 5, src/repo.rs:222-224, src/main.rs:36
+result: open
+
