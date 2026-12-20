@@ -793,6 +793,45 @@ fn cat_refuses_an_attachment_name_that_escapes_f() {
     assert!(out.stdout.is_empty());
 }
 
+/// The bytes a text path would damage: invalid UTF-8, NULs, a CRLF and no
+/// trailing newline. `cat` must hand them back unchanged, and the case-folded
+/// name has to find the entry.
+#[test]
+fn cat_returns_attached_bytes_unchanged() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    const BYTES: &[u8] = b"\xff\xfe\x00bin\r\nline\x80\xc3(\x00end";
+    let src = fx.tmp.path().join("Photo.BIN");
+    std::fs::write(&src, BYTES).unwrap();
+    fx.yman(&fx.a)
+        .args(["attach", "1", src.to_str().unwrap()])
+        .assert()
+        .success();
+
+    // An attach fault would already show here, before cat is involved.
+    let stored = std::fs::read(fx.a.join(".yman/5.1.fix-login/f/Photo.BIN")).unwrap();
+    assert_eq!(
+        stored, BYTES,
+        "stored file under f/ differs from the source"
+    );
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["cat", "1", "photo.bin"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        out.stdout.as_slice(),
+        BYTES,
+        "stdout {:?}, expected {:?}",
+        out.stdout,
+        BYTES
+    );
+    assert_eq!(out.stdout.len(), BYTES.len());
+}
+
 /// Names a Windows checkout cannot hold are refused before anything is copied.
 #[test]
 fn attach_refuses_unportable_names() {
