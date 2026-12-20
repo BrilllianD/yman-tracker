@@ -2475,6 +2475,138 @@ fn a_tombstone_stops_a_plain_command() {
 }
 
 #[test]
+fn a_tombstone_stops_a_clean_sync_with_exit_1() {
+    let fx = Fx::new();
+    fx.shared_titles(&[]);
+    push_tombstone(&fx, "https://ymc.example.test#LGT");
+
+    // B has no commits of its own, so sync fast-forwards to the tombstone
+    // and then cannot load the config it just brought in.
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let hint = "error: this tracker moved to https://ymc.example.test (project LGT); \
+                pull the repository to get .yman.toml";
+    assert_eq!(error_line(&out), hint);
+    assert_eq!(stderr(&out), format!("{hint}\n"));
+    assert!(!stdout(&out).contains("synced"), "{}", stdout(&out));
+    let pushed = fx.git(&fx.a, &["rev-parse", "refs/yman/local"]);
+    assert_eq!(fx.git(&fx.b, &["rev-parse", "refs/yman/local"]), pushed);
+    assert_eq!(
+        fx.git(&fx.remote, &["rev-parse", "refs/tasks/main"]),
+        pushed
+    );
+
+    // The next command's preflight reads the same config.
+    let out = fx.yman(&fx.b).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(error_line(&out), hint);
+    assert_eq!(stdout(&out), "");
+}
+
+#[test]
+fn a_tombstone_stops_a_sync_merge_with_exit_3() {
+    let fx = Fx::new();
+    fx.shared_titles(&[]);
+    fx.yman(&fx.b).args(["add", "B local"]).assert().success();
+    push_tombstone(&fx, "https://ymc.example.test#LGT");
+    let pushed = fx.git(&fx.a, &["rev-parse", "refs/yman/local"]);
+
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    let hint = "error: this tracker moved to https://ymc.example.test (project LGT); \
+                pull the repository to get .yman.toml";
+    assert!(
+        error_line(&out).starts_with(&format!("{hint}; the merge is still in progress")),
+        "{}",
+        stderr(&out)
+    );
+    let (ok, _, _) = fx.git_try(
+        &fx.b.join(".yman"),
+        &["rev-parse", "-q", "--verify", "MERGE_HEAD"],
+    );
+    assert!(ok, "MERGE_HEAD is gone");
+    assert_eq!(
+        fx.git(&fx.remote, &["rev-parse", "refs/tasks/main"]),
+        pushed
+    );
+
+    let out = fx
+        .yman(&fx.b)
+        .args(["sync", "--continue"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert!(
+        error_line(&out).starts_with("error: this tracker moved to"),
+        "{}",
+        stderr(&out)
+    );
+
+    let out = fx.yman(&fx.b).args(["sync", "--abort"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+fn a_tombstone_stops_init_of_a_fresh_clone() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    push_tombstone(&fx, "https://ymc.example.test#LGT");
+
+    let out = fx.yman(&fx.b).arg("init").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(
+        error_line(&out),
+        "error: this tracker moved to https://ymc.example.test (project LGT); \
+         pull the repository to get .yman.toml"
+    );
+    assert!(
+        !stderr(&out).contains("is not a yman history"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn a_fetched_tombstone_stops_the_next_ls() {
+    let fx = Fx::new();
+    fx.shared_titles(&[]);
+    push_tombstone(&fx, "https://ymc.example.test/x#y#LGT");
+
+    // The refspec `init` configured brings origin's tracker in as
+    // refs/yman/remote; the next command's lazy refresh fast-forwards to it.
+    fx.git(&fx.b, &["fetch", "origin"]);
+    let out = fx.yman(&fx.b).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(
+        error_line(&out),
+        "error: this tracker moved to https://ymc.example.test/x#y (project LGT); \
+         pull the repository to get .yman.toml"
+    );
+}
+
+#[test]
+fn a_v2_config_with_a_stray_moved_to_still_loads() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    fx.set_config(
+        &fx.a,
+        &text.replacen(
+            "version = 2\n",
+            "version = 2\nmoved_to = \"https://ymc.example.test#LGT\"\n",
+            1,
+        ),
+    );
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        "warning: .yman/config.toml: unknown key moved_to ignored\n"
+    );
+}
+
+#[test]
 fn a_mirror_poke_url_is_not_warned() {
     let fx = Fx::new();
     fx.yman(&fx.a).arg("init").assert().success();
