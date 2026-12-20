@@ -2,6 +2,7 @@
 
 pub mod add;
 pub mod attach;
+pub mod cat;
 pub mod comment;
 pub mod completions;
 pub mod decide;
@@ -266,6 +267,7 @@ fn run_cmd(ctx: &mut Context, cmd: Cmd) -> Result<()> {
         Cmd::Rm(a) => rm::run(ctx, a),
         Cmd::Attach(a) => attach::run(ctx, a),
         Cmd::Detach(a) => attach::run_detach(ctx, a),
+        Cmd::Cat(a) => cat::run(ctx, a),
         Cmd::Comment(a) => comment::run(ctx, a),
         Cmd::Decide(a) => decide::run(ctx, a),
         Cmd::Decisions(a) => decisions::run(ctx, a),

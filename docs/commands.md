@@ -26,7 +26,7 @@ Normative, as-built. Companion documents: [storage.md](storage.md),
    `config.toml` still exits 3. While a merge is pending and `config.toml`
    does not load, `sync` is let through without a config, because `--abort`
    and `--continue` are how that state ends. The read-only commands (`status`,
-   `ls`, `show`, `plan`, `log`, `decisions`, `path`, and `state` and `tags` without an
+   `ls`, `show`, `plan`, `log`, `decisions`, `path`, `cat`, and `state` and `tags` without an
    action) run on the config committed at `HEAD` and print `note: sync merge
    in progress; using config.toml as committed at HEAD` on stderr. Every other
    command fails with the load error. A key `config.toml` does not define is
@@ -359,6 +359,14 @@ stderr; `ls` is the command that lists them properly.
 Prints the absolute folder path and nothing else, so `cd $(yman path 14)` works.
 The lazy refresh still runs, silently.
 
+### `cat`
+
+Writes the file under `f/` to stdout exactly as stored: no newline is added
+and nothing is decoded, so a binary comes out byte for byte. The name matches
+exactly first, then ignoring case, as `detach` does. It is a reader like
+`show`: the lazy refresh runs, and during a pending merge it uses the config
+committed at `HEAD`.
+
 ### `log`
 
 `-n` defaults to 20. With an id, the log is limited to the pathspecs
@@ -639,7 +647,7 @@ Every verb, and `prio <id>... <0-9>`, takes several ids and `-m <text>` like
 `set`. Ids are processed in the order given, one commit each, printing the
 same lines `set` would. The first failure stops the run with that error; the
 tasks before it are already committed, and what their closes freed is reported
-(below) before the error. `set`, `edit`, `show`, `plan`, `path`, `rm`,
+(below) before the error. `set`, `edit`, `show`, `plan`, `path`, `cat`, `rm`,
 `attach`, `detach`, `decide` and `comment` take exactly one id, and `log` at most one.
 
 `cancel` has no fallback on purpose: picking one of several closed statuses by

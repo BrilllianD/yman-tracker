@@ -674,6 +674,125 @@ fn detach_matches_names_ignoring_case() {
     assert_eq!(fx.git(&fx.a, &["-C", ".yman", "status", "--porcelain"]), "");
 }
 
+/// `cat` writes the file under `f/` exactly as stored, adding no newline and
+/// doing no decoding. The name matches as in `detach`, ignoring case, and cat
+/// is a reader, so the history stays as it was.
+#[test]
+fn cat_prints_an_attachment() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let src = fx.tmp.path().join("notes.txt");
+    fx.write(&src, "line one\nline two");
+    fx.yman(&fx.a)
+        .args(["attach", "1", src.to_str().unwrap()])
+        .assert()
+        .success();
+
+    for name in ["notes.txt", "NOTES.TXT"] {
+        let out = fx.yman(&fx.a).args(["cat", "1", name]).output().unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(out.stdout, b"line one\nline two", "{name}");
+    }
+
+    assert_eq!(fx.git(&fx.a, &["-C", ".yman", "status", "--porcelain"]), "");
+    let log = fx.git(&fx.a, &["-C", ".yman", "log", "-1", "--format=%s"]);
+    assert_eq!(log, "task(1): attach notes.txt");
+}
+
+/// Both halves of a lookup that finds nothing: the task first (exit 4), then
+/// the name on a task that exists (exit 1). Neither writes to stdout.
+#[test]
+fn cat_refuses_unknown_task_and_name() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let src = fx.tmp.path().join("a.png");
+    fx.write(&src, "one");
+    fx.yman(&fx.a)
+        .args(["attach", "1", src.to_str().unwrap()])
+        .assert()
+        .success();
+
+    let out = fx.yman(&fx.a).args(["cat", "9", "a.png"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(4));
+    assert!(
+        stderr(&out).contains("task 9 not found"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(out.stdout.is_empty());
+
+    let out = fx.yman(&fx.a).args(["cat", "1", "b.png"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("no attachment \"b.png\" on task 1"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(out.stdout.is_empty());
+}
+
+/// The `m.yml` entry outlives the file when someone deletes it outside yman.
+/// `cat` says so under the stored spelling and exits 1.
+#[test]
+fn cat_reports_an_entry_without_a_file() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let src = fx.tmp.path().join("a.png");
+    fx.write(&src, "one");
+    fx.yman(&fx.a)
+        .args(["attach", "1", src.to_str().unwrap()])
+        .assert()
+        .success();
+
+    std::fs::remove_file(fx.a.join(".yman/5.1.fix-login/f/a.png")).unwrap();
+
+    let out = fx.yman(&fx.a).args(["cat", "1", "A.PNG"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("attachment \"a.png\" on task 1 has no file"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(out.stdout.is_empty());
+}
+
+/// A hand-edited name that is not a plain file name is refused before
+/// anything is read, so `cat 1 ../t.md` cannot print `t.md`.
+#[test]
+fn cat_refuses_an_attachment_name_that_escapes_f() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let src = fx.tmp.path().join("a.png");
+    fx.write(&src, "one");
+    fx.yman(&fx.a)
+        .args(["attach", "1", src.to_str().unwrap()])
+        .assert()
+        .success();
+    let dir = fx.task_dir(&fx.a, "1");
+    let meta = dir.join("m.yml");
+    let text = std::fs::read_to_string(&meta).unwrap();
+    assert!(text.contains("name: a.png"), "{text}");
+    fx.write(&meta, &text.replace("name: a.png", "name: ../t.md"));
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["cat", "1", "../t.md"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out)
+            .contains("task 1 has an attachment named \"../t.md\", which is not a plain file name"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(out.stdout.is_empty());
+}
+
 /// Names a Windows checkout cannot hold are refused before anything is copied.
 #[test]
 fn attach_refuses_unportable_names() {

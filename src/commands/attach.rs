@@ -360,17 +360,21 @@ fn is_reserved_device(name: &str) -> bool {
     }
 }
 
+/// The index of the attachment behind `name`, for `detach` and `cat`.
+///
+/// Names compare ignoring case, as in `attach`. An exact match still wins,
+/// so a task that holds both spellings from before `attach` case-folded
+/// can lose either one.
+pub(crate) fn find_attachment(atts: &[Attachment], name: &str) -> Option<usize> {
+    atts.iter().position(|x| x.name == name).or_else(|| {
+        atts.iter()
+            .position(|x| task::fold_name(&x.name) == task::fold_name(name))
+    })
+}
+
 pub fn run_detach(ctx: &mut Context, a: DetachArgs) -> Result<()> {
     let mut t = task::find(&ctx.ydir, &a.id)?;
-    // Names compare ignoring case, as in `attach`. An exact match still wins,
-    // so a task that holds both spellings from before `attach` case-folded
-    // can lose either one.
-    let atts = &t.meta.attachments;
-    let found = atts.iter().position(|x| x.name == a.name).or_else(|| {
-        atts.iter()
-            .position(|x| task::fold_name(&x.name) == task::fold_name(&a.name))
-    });
-    let Some(i) = found else {
+    let Some(i) = find_attachment(&t.meta.attachments, &a.name) else {
         bail!("no attachment \"{}\" on task {}", a.name, t.id());
     };
     // Everything below uses the stored spelling, not the typed one: that is

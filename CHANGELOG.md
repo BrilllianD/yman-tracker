@@ -14,6 +14,8 @@ under [Releasing](README.md#releasing) in the README.
 - A tracker the server converted (a `config.toml` with `version = 0` and `moved_to`) now
   stops every command, `sync` and `init` with `this tracker moved to <url> (project <KEY>);
   pull the repository to get .yman.toml` instead of `unsupported version 0`.
+- `yman cat <id> <name>` writes an attachment's bytes to stdout unchanged; the name matches
+  as in `detach`, ignoring case.
 
 ## [0.12.0] - 2026-12-20
 

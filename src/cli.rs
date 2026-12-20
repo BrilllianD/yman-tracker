@@ -59,6 +59,8 @@ pub enum Cmd {
     Attach(AttachArgs),
     /// Remove an attachment from a task
     Detach(DetachArgs),
+    /// Write an attachment's bytes to stdout
+    Cat(CatArgs),
     /// Append a comment to a task's discussion
     Comment(CommentArgs),
     /// Record a decision on a task
@@ -440,6 +442,14 @@ pub struct DetachArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct CatArgs {
+    /// Task id
+    pub id: String,
+    /// Attachment name
+    pub name: String,
+}
+
+#[derive(Args, Debug)]
 pub struct CommentArgs {
     /// Task id
     pub id: String,
@@ -688,6 +698,7 @@ impl Cmd {
             | Cmd::Show(_)
             | Cmd::Plan(_)
             | Cmd::Path(_)
+            | Cmd::Cat(_)
             | Cmd::Log(_)
             | Cmd::Decisions(_)
             | Cmd::Status(_)
@@ -731,8 +742,8 @@ impl Cmd {
     /// load. `sync` exists to finish or abandon that merge, so it runs
     /// without a config. The read-only commands, which are what an agent
     /// reaches for to see what happened, use the config committed at `HEAD`:
-    /// `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, and `state` and `tags`
-    /// without an action. `refresh` writes, so it fails like the rest.
+    /// `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, `cat`, and `state` and
+    /// `tags` without an action. `refresh` writes, so it fails like the rest.
     pub fn merge_config(&self) -> MergeConfig {
         match self {
             Cmd::Sync(_) => MergeConfig::Skip,
@@ -742,7 +753,8 @@ impl Cmd {
             | Cmd::Plan(_)
             | Cmd::Log(_)
             | Cmd::Decisions(_)
-            | Cmd::Path(_) => MergeConfig::Committed,
+            | Cmd::Path(_)
+            | Cmd::Cat(_) => MergeConfig::Committed,
             Cmd::State(a) if a.action.is_none() => MergeConfig::Committed,
             Cmd::Tags(a) if a.action.is_none() => MergeConfig::Committed,
             _ => MergeConfig::Strict,

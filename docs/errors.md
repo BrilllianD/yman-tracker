@@ -7,7 +7,7 @@ Normative, as-built. Companion documents: [storage.md](storage.md),
 
 | Stream | Carries |
 |---|---|
-| stdout | data only — task listings, `show`, `path`, `log`, `status`, summaries |
+| stdout | data only — task listings, `show`, `path`, `cat`, `log`, `status`, summaries |
 | stderr | `error: `, `warning: `, `note: `, and git's own output when passed through |
 
 This split is a contract, not a style choice: `cd $(yman path 14)` and
@@ -127,12 +127,13 @@ commit.
 | `ids.scheme = "random"` with every id of `random_len` taken | `random id space exhausted (random_len = <n>); raise ids.random_len` |
 | `seq` or `author` scheme past the largest id | `id space exhausted: <max> is the largest id there can be` |
 | unknown attachment | `no attachment "<name>" on task <id>` |
+| `cat` of an entry whose file is gone from `f/` | `attachment "<name>" on task <id> has no file` — `<name>` is the stored spelling |
 | attachment name already used, ignoring case (an `m.yml` entry or a file under `f/`) | `attachment "<name>" already exists on task <id>; use --force` |
 | two sources with the same attachment name | `attachment "<name>" given more than once` |
 | `--name` with several files | `--name only works with a single file` |
 | attachment source unusable | `cannot attach <path>: <why>` / `… not a regular file` |
 | attachment name with a separator, or `.` / `..` | `attachment name "<name>" must not contain a path separator` — `<name>` escaped like the portable-name message |
-| `detach` of an entry whose hand-edited name is not a plain file name | `task <id> has an attachment named "<name>", which is not a plain file name; edit m.yml by hand` |
+| `detach` or `cat` of an entry whose hand-edited name is not a plain file name | `task <id> has an attachment named "<name>", which is not a plain file name; edit m.yml by hand` |
 | attachment name a Windows checkout cannot hold | `attachment name "<name>" is not portable: <why>` — `<why>` is `contains '<c>'` (one of `:*?"<>\|`), `contains a control character` (the same set as the title row), `ends with '.'`, `ends with a space`, `it is a reserved device name` or `it is empty`; `<name>` has control characters escaped |
 | `add` onto an existing folder | `folder already exists: <dir>` |
 | empty summary text (`state set`) | `empty state` |
@@ -160,7 +161,7 @@ commit.
 | `t.md` unparsable | `t.md must start with "# Title"` |
 | `t.md` unparsable after an edit | `t.md invalid after edit: <why>; fix the file then run: yman edit <id>` |
 | `t.md` unparsable after `add -e` | `t.md invalid after edit: <why>; task not added` — the new folder is removed |
-| invalid config | `invalid .yman/config.toml: <why>` (during a pending merge, only for commands other than `sync` and the read-only commands: `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, and `state` and `tags` without an action) |
+| invalid config | `invalid .yman/config.toml: <why>` (during a pending merge, only for commands other than `sync` and the read-only commands: `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, `cat`, and `state` and `tags` without an action) |
 | the history `init` checks out has no loadable `config.toml` | `<source> is not a yman history (missing or invalid config.toml): <why>` — `<source>` is `refs/tasks/main on origin` when `init` adopted origin's tasks, `refs/yman/local` when it found or repaired a local history; except a tombstone, which prints the moved line alone |
 | `sync` with no `origin` | `no "origin" remote; tasks are local only. Connect one: yman init --remote <url>` |
 | unrelated histories | `task history unrelated to origin refs/tasks/main; re-init from remote:  rm -rf .yman && git update-ref -d refs/yman/local && yman init` |
@@ -219,7 +220,7 @@ Never fatal, always stderr:
 | `warning: installing into core.hooksPath=<p>` | hooks redirected away from `.git/hooks` (a whitespace-only value included, untrimmed); `<p>` is the directory as git resolves it (`~/` expanded, a relative value joined onto the toplevel) |
 | `warning: cannot read <path>: <why>` | `hooks status` or `hooks remove` met a hook it cannot read; it reports the hook as `unreadable` and leaves it alone |
 | `warning: .yman/config.toml: unknown key <key> ignored` | a key `config.toml` does not define; one line per key, dotted and sorted, from every command that loads the config except `refresh --quiet` (so not `init`, `hooks`, `git`, `guide`, `completions`, `man` or `merge-driver`) |
-| `note: sync merge in progress; using config.toml as committed at HEAD` | a read-only command (`status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, `state` or `tags` without an action) ran during a sync merge whose `config.toml` does not load |
+| `note: sync merge in progress; using config.toml as committed at HEAD` | a read-only command (`status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, `cat`, `state` or `tags` without an action) ran during a sync merge whose `config.toml` does not load |
 | `warning: git config yman.refresh "<v>" is not lazy or manual; using manual` | `yman.refresh` holds another value (matching is exact, so `Lazy` too); it acts as `manual`; from every command that reads the policy, `status` and the `init` summary included |
 | `warning: git config yman.autosync "<v>" is not off or push; using off` | `yman.autosync` holds another value (`Push` too); it acts as `off`; from `status` and after every mutating command |
 | `warning: merge driver merge.ymanmeta.driver is not set; run: yman init` | `yman status` found no merge driver (or an empty one) in this clone's git config |
