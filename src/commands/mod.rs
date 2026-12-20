@@ -64,15 +64,15 @@ pub fn warn_skipped(rels: &[String]) {
 
 /// The keys every task object in `--json` output starts with, in this order:
 /// `id, priority, status, title, type, tags, assignee`. Callers append the rest.
-pub fn task_json(t: &crate::task::Task) -> crate::json::Object {
+pub fn task_json(r: &ls::Row) -> crate::json::Object {
     crate::json::Object::new()
-        .str("id", t.id())
-        .raw("priority", t.priority().to_string())
-        .str("status", &t.meta.status)
-        .str("title", &t.title)
-        .str("type", t.meta.task_type().as_str())
-        .raw("tags", crate::json::strings(&t.meta.tags))
-        .opt("assignee", t.meta.assignee.as_deref())
+        .str("id", &r.id)
+        .raw("priority", r.priority.to_string())
+        .str("status", &r.status)
+        .str("title", &r.title)
+        .str("type", &r.task_type)
+        .raw("tags", crate::json::strings(&r.tags))
+        .opt("assignee", r.assignee.as_deref())
 }
 
 /// Body text for `add --body-file` and `set --body-file`: a path, or `-` for

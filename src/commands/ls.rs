@@ -11,6 +11,65 @@ use std::io::IsTerminal;
 
 use super::table::{cmp_tasks, display_width, join_row, print_body};
 
+/// One task as printed, every value owned so a printer never reads a file.
+/// `comments` is `None` when the command never looked (`plan`, `show`); the
+/// `ls` text path passes `None` only for `closed_at`, never for `comments`.
+#[derive(Debug, Clone)]
+pub(crate) struct Row {
+    pub(crate) id: String,
+    pub(crate) priority: u8,
+    pub(crate) status: String,
+    pub(crate) title: String,
+    pub(crate) task_type: String,
+    pub(crate) tags: Vec<String>,
+    pub(crate) assignee: Option<String>,
+    pub(crate) links: Vec<String>,
+    pub(crate) related: Vec<String>,
+    pub(crate) created: DateTime<Utc>,
+    pub(crate) updated: DateTime<Utc>,
+    pub(crate) closed_at: Option<DateTime<Utc>>,
+    pub(crate) attachments: usize,
+    pub(crate) comments: Option<usize>,
+    pub(crate) body: String,
+    pub(crate) dir: String,
+}
+
+impl Row {
+    /// The full row, including the comment count that reads `d.md`. Used by
+    /// `ls`, whose printers print it; `closed_at` is the caller's lookup.
+    pub(crate) fn of(t: &Task, closed_at: Option<DateTime<Utc>>) -> Row {
+        Row {
+            comments: Some(t.comment_count()),
+            closed_at,
+            ..Row::of_meta(t)
+        }
+    }
+
+    /// The row without a file read: `comments` and `closed_at` are unset.
+    /// Used by `plan` and by `show`'s JSON header, which already read `d.md`
+    /// themselves and must not print its warning twice.
+    pub(crate) fn of_meta(t: &Task) -> Row {
+        Row {
+            id: t.id().to_string(),
+            priority: t.priority(),
+            status: t.meta.status.clone(),
+            title: t.title.clone(),
+            task_type: t.meta.task_type().as_str().to_string(),
+            tags: t.meta.tags.clone(),
+            assignee: t.meta.assignee.clone(),
+            links: t.meta.links.clone(),
+            related: t.meta.related.clone(),
+            created: t.meta.created,
+            updated: t.meta.updated,
+            closed_at: None,
+            attachments: t.attachment_count(),
+            comments: None,
+            body: t.body.clone(),
+            dir: t.rel(),
+        }
+    }
+}
+
 pub fn run(ctx: &mut Context, a: LsArgs) -> Result<()> {
     for s in &a.statuses {
         ctx.config().check_status(s)?;
@@ -88,28 +147,34 @@ pub fn run(ctx: &mut Context, a: LsArgs) -> Result<()> {
 
     if a.json {
         let closed = closed::closed_at(ctx, &tasks.iter().collect::<Vec<_>>());
-        print_json(&tasks, &closed, &broken, a.long);
+        let rows: Vec<Row> = tasks
+            .iter()
+            .zip(closed)
+            .map(|(t, c)| Row::of(t, c))
+            .collect();
+        print_json(&rows, &broken, a.long);
     } else {
-        print_table(&tasks, &broken, a.long);
+        let rows: Vec<Row> = tasks.iter().map(|t| Row::of(t, None)).collect();
+        print_table(&rows, &broken, a.long);
     }
     Ok(())
 }
 
-fn print_table(tasks: &[Task], broken: &[(String, String, String)], long: bool) {
-    let mut rows: Vec<[String; 7]> = Vec::new();
-    for t in tasks {
-        rows.push([
-            t.priority().to_string(),
-            t.id().to_string(),
-            t.meta.status.clone(),
-            t.title.clone(),
-            t.meta.tags.join(","),
-            count(t.attachment_count()),
-            count(t.comment_count()),
+pub(crate) fn print_table(rows: &[Row], broken: &[(String, String, String)], long: bool) {
+    let mut cells: Vec<[String; 7]> = Vec::new();
+    for r in rows {
+        cells.push([
+            r.priority.to_string(),
+            r.id.clone(),
+            r.status.clone(),
+            r.title.clone(),
+            r.tags.join(","),
+            count(r.attachments),
+            count(r.comments.unwrap_or(0)),
         ]);
     }
     for (_, name, error) in broken {
-        rows.push([
+        cells.push([
             "!".into(),
             name.clone(),
             "broken".into(),
@@ -119,7 +184,7 @@ fn print_table(tasks: &[Task], broken: &[(String, String, String)], long: bool) 
             String::new(),
         ]);
     }
-    if rows.is_empty() {
+    if cells.is_empty() {
         return;
     }
 
@@ -131,7 +196,7 @@ fn print_table(tasks: &[Task], broken: &[(String, String, String)], long: bool) 
             width[i] = h.len();
         }
     }
-    for row in &rows {
+    for row in &cells {
         for (i, cell) in row.iter().enumerate() {
             width[i] = width[i].max(display_width(cell));
         }
@@ -139,10 +204,10 @@ fn print_table(tasks: &[Task], broken: &[(String, String, String)], long: bool) 
     if show_header {
         println!("{}", join_row(&header.map(String::from), &width));
     }
-    for (i, row) in rows.iter().enumerate() {
+    for (i, row) in cells.iter().enumerate() {
         println!("{}", join_row(row, &width));
-        if long && let Some(t) = tasks.get(i) {
-            print_body(&t.body);
+        if long && let Some(r) = rows.get(i) {
+            print_body(&r.body);
         }
     }
 }
@@ -151,25 +216,20 @@ fn count(n: usize) -> String {
     if n == 0 { String::new() } else { n.to_string() }
 }
 
-fn print_json(
-    tasks: &[Task],
-    closed: &[Option<DateTime<Utc>>],
-    broken: &[(String, String, String)],
-    long: bool,
-) {
+pub(crate) fn print_json(rows: &[Row], broken: &[(String, String, String)], long: bool) {
     let mut items: Vec<String> = Vec::new();
-    for (t, c) in tasks.iter().zip(closed) {
-        let mut obj = super::task_json(t)
-            .raw("links", json::strings(&t.meta.links))
-            .raw("related", json::strings(&t.meta.related))
-            .str("created", &format_ts(&t.meta.created))
-            .str("updated", &format_ts(&t.meta.updated))
-            .opt("closed_at", c.as_ref().map(format_ts).as_deref())
-            .raw("attachments", t.attachment_count().to_string())
-            .raw("comments", t.comment_count().to_string())
-            .str("dir", &t.rel());
+    for r in rows {
+        let mut obj = super::task_json(r)
+            .raw("links", json::strings(&r.links))
+            .raw("related", json::strings(&r.related))
+            .str("created", &format_ts(&r.created))
+            .str("updated", &format_ts(&r.updated))
+            .opt("closed_at", r.closed_at.as_ref().map(format_ts).as_deref())
+            .raw("attachments", r.attachments.to_string())
+            .raw("comments", r.comments.unwrap_or(0).to_string())
+            .str("dir", &r.dir);
         if long {
-            obj = obj.str("body", t.body.trim_matches('\n'));
+            obj = obj.str("body", r.body.trim_matches('\n'));
         }
         items.push(obj.finish());
     }
@@ -183,4 +243,80 @@ fn print_json(
         );
     }
     println!("{}", json::array(items));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn row(assignee: Option<String>) -> Row {
+        Row {
+            id: "7".to_string(),
+            priority: 2,
+            status: "todo".to_string(),
+            title: "t".to_string(),
+            task_type: "bug".to_string(),
+            tags: vec!["a".to_string(), "b".to_string()],
+            assignee,
+            links: Vec::new(),
+            related: Vec::new(),
+            created: Utc.timestamp_opt(0, 0).unwrap(),
+            updated: Utc.timestamp_opt(0, 0).unwrap(),
+            closed_at: None,
+            attachments: 0,
+            comments: None,
+            body: String::new(),
+            dir: "5.7.x".to_string(),
+        }
+    }
+
+    #[test]
+    fn task_json_writes_the_seven_keys_in_order() {
+        assert_eq!(
+            super::super::task_json(&row(None)).finish(),
+            r#"{"id":"7","priority":2,"status":"todo","title":"t","type":"bug","tags":["a","b"],"assignee":null}"#
+        );
+    }
+
+    #[test]
+    fn task_json_keeps_the_assignee_verbatim() {
+        assert_eq!(
+            super::super::task_json(&row(Some(" x ".to_string()))).finish(),
+            r#"{"id":"7","priority":2,"status":"todo","title":"t","type":"bug","tags":["a","b"],"assignee":" x "}"#
+        );
+    }
+
+    #[test]
+    fn of_meta_copies_the_stored_assignee_verbatim() {
+        let mut task = Task {
+            folder: crate::task::FolderName::parse("5.7.t").unwrap(),
+            status_dir: None,
+            ydir: std::path::PathBuf::from("/tmp/.yman"),
+            title: "t".to_string(),
+            body: String::new(),
+            meta: crate::task::Meta::new("todo".to_string(), Vec::new()),
+        };
+        task.meta.assignee = Some(" x ".to_string());
+        let row = Row::of_meta(&task);
+        assert_eq!(row.assignee.as_deref(), Some(" x "));
+        assert!(
+            super::super::task_json(&row)
+                .finish()
+                .contains(r#""assignee":" x ""#)
+        );
+    }
+
+    #[test]
+    fn of_meta_keeps_the_body_untrimmed() {
+        let task = Task {
+            folder: crate::task::FolderName::parse("5.7.t").unwrap(),
+            status_dir: None,
+            ydir: std::path::PathBuf::from("/tmp/.yman"),
+            title: "t".to_string(),
+            body: "\nline\n\n".to_string(),
+            meta: crate::task::Meta::new("todo".to_string(), Vec::new()),
+        };
+        assert_eq!(Row::of_meta(&task).body, "\nline\n\n");
+    }
 }

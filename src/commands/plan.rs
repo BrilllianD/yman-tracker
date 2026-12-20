@@ -6,12 +6,13 @@ use crate::repo::Context;
 use crate::task::{self, Task};
 use anyhow::Result;
 
+use super::ls::Row;
 use super::table::{cmp_tasks, display_width, join_row, print_body};
 
-/// One step as printed: the task, and what it waits on if it is blocked.
-struct Step<'a> {
-    task: &'a Task,
-    waits_on: Vec<String>,
+/// One step as printed: the task's row, and what it waits on if blocked.
+pub(crate) struct Step {
+    pub(crate) row: Row,
+    pub(crate) waits_on: Vec<String>,
 }
 
 pub fn run(ctx: &mut Context, a: PlanArgs) -> Result<()> {
@@ -33,14 +34,15 @@ pub fn run(ctx: &mut Context, a: PlanArgs) -> Result<()> {
     let steps: Vec<Step> = steps
         .into_iter()
         .map(|t| Step {
-            task: t,
             waits_on: if t.meta.status == BLOCKED {
                 plan::waits_on(t, &tasks, cfg)
             } else {
                 Vec::new()
             },
+            row: Row::of_meta(t),
         })
         .collect();
+    let head = Row::of_meta(&head);
 
     if a.json {
         print_json(&head, &counts, &steps, a.long);
@@ -67,9 +69,15 @@ fn counts(cfg: &Config, steps: &[&Task]) -> Vec<(String, usize)> {
     out
 }
 
-fn print_text(head: &Task, counts: &[(String, usize)], total: usize, steps: &[Step], long: bool) {
-    println!("{}  {}", head.id(), head.title);
-    let mut line = format!("status: {}   steps: {total}", head.meta.status);
+pub(crate) fn print_text(
+    head: &Row,
+    counts: &[(String, usize)],
+    total: usize,
+    steps: &[Step],
+    long: bool,
+) {
+    println!("{}  {}", head.id, head.title);
+    let mut line = format!("status: {}   steps: {total}", head.status);
     if !counts.is_empty() {
         let parts: Vec<String> = counts.iter().map(|(s, n)| format!("{s} {n}")).collect();
         line.push_str("   ");
@@ -81,10 +89,10 @@ fn print_text(head: &Task, counts: &[(String, usize)], total: usize, steps: &[St
         .iter()
         .map(|s| {
             [
-                s.task.priority().to_string(),
-                s.task.id().to_string(),
-                s.task.meta.status.clone(),
-                s.task.title.clone(),
+                s.row.priority.to_string(),
+                s.row.id.clone(),
+                s.row.status.clone(),
+                s.row.title.clone(),
                 if s.waits_on.is_empty() {
                     String::new()
                 } else {
@@ -102,34 +110,34 @@ fn print_text(head: &Task, counts: &[(String, usize)], total: usize, steps: &[St
     for (row, s) in rows.iter().zip(steps) {
         println!("{}", join_row(row, &width));
         if long {
-            print_body(&s.task.body);
+            print_body(&s.row.body);
         }
     }
 }
 
 /// One object; `steps` and every list in it are `[]` rather than missing,
 /// as in `show --json`.
-fn print_json(head: &Task, counts: &[(String, usize)], steps: &[Step], long: bool) {
+pub(crate) fn print_json(head: &Row, counts: &[(String, usize)], steps: &[Step], long: bool) {
     let counts = counts
         .iter()
         .fold(json::Object::new(), |o, (s, n)| o.raw(s, n.to_string()))
         .finish();
     let steps = json::array(steps.iter().map(|s| {
-        let t = s.task;
-        let mut obj = super::task_json(t)
+        let r = &s.row;
+        let mut obj = super::task_json(r)
             .raw("waits_on", json::strings(&s.waits_on))
-            .str("dir", &t.rel());
+            .str("dir", &r.dir);
         if long {
-            obj = obj.str("body", t.body.trim_matches('\n'));
+            obj = obj.str("body", r.body.trim_matches('\n'));
         }
         obj.finish()
     }));
     println!(
         "{}",
         json::Object::new()
-            .str("id", head.id())
-            .raw("priority", head.priority().to_string())
-            .str("status", &head.meta.status)
+            .str("id", &head.id)
+            .raw("priority", head.priority.to_string())
+            .str("status", &head.status)
             .str("title", &head.title)
             .raw("counts", counts)
             .raw("steps", steps)

@@ -3204,6 +3204,22 @@ fn init_finishes_after_its_commit_failed() {
     fx.yman(&fx.a).args(["add", "After"]).assert().success();
 }
 
+/// `set` prints its change lines only once the commit has landed, so a failed
+/// commit leaves stdout empty instead of reporting a change that is not there.
+#[test]
+fn set_prints_no_change_line_when_its_commit_fails() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "One"]).assert().success();
+    let out = fx
+        .yman_shimmed(&fx.a, r#"[ "$sub" = commit ] && exit 1"#)
+        .args(["set", "1", "--priority", "1"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "", "{}", stderr(&out));
+}
+
 #[test]
 fn init_hooks_with_a_foreign_hook_still_finishes() {
     let fx = Fx::new();
@@ -7282,6 +7298,212 @@ fn task_json_key_order_is_pinned() {
             r#""title":"Step","type":"feature","tags":[],"assignee":null,"waits_on":[],"dir":"5.2."#
         ),
         "{plan}"
+    );
+}
+
+/// Replace every `format_ts` stamp (`2026-12-20T10:11:12Z`, twenty
+/// characters) with `<ts>`, so the exact-output checks below do not depend on
+/// the clock. Scanned by hand: the crate has no `regex`.
+fn mask_ts(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let rest = bytes.get(i..i + 20);
+        let stamp = rest.is_some_and(|b| {
+            let digits = [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18];
+            digits.iter().all(|&k| b[k].is_ascii_digit())
+                && b[4] == b'-'
+                && b[7] == b'-'
+                && b[10] == b'T'
+                && b[13] == b':'
+                && b[16] == b':'
+                && b[19] == b'Z'
+        });
+        if stamp {
+            out.push_str("<ts>");
+            i += 20;
+        } else {
+            let ch = s[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+/// The key check for the view-struct slices: one fixture that exercises every
+/// value a builder reads — the comment count from `d.md`, a missing
+/// attachment, `closed_at`, `related by`, `waits on`, the body the long forms
+/// carry — and the exact git-mode output of every command that prints a view.
+/// The expected strings were proven against the pre-slice build.
+#[test]
+fn view_structs_keep_every_printed_value() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.v2_config(&fx.a);
+    let add = |args: &[&str]| {
+        let mut full = vec!["add"];
+        full.extend_from_slice(args);
+        fx.yman(&fx.a).args(&full).assert().success();
+    };
+    add(&["Epic", "-t", "epic", "-m", "body line"]);
+    add(&["Step one", "--relate", "1", "-t", "ui"]);
+    add(&["Step two", "--relate", "1", "--waits-on", "2"]);
+    add(&["Closed one", "-t", "ui"]);
+    fx.yman(&fx.a).args(["done", "4"]).assert().success();
+    for note in ["first note", "second note"] {
+        fx.yman(&fx.a)
+            .args(["comment", "1", "-m", note])
+            .assert()
+            .success();
+    }
+
+    let shot = fx.tmp.path().join("screenshot.png");
+    fx.write(&shot, "not really a png");
+    let notes = fx.tmp.path().join("notes.txt");
+    fx.write(&notes, "still here");
+    for src in [&shot, &notes] {
+        fx.yman(&fx.a)
+            .args(["attach", "1", src.to_str().unwrap()])
+            .assert()
+            .success();
+    }
+    std::fs::remove_file(fx.task_dir(&fx.a, "1").join("f/screenshot.png")).unwrap();
+
+    let run = |args: &[&str]| -> String {
+        let out = fx.yman(&fx.a).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        assert_eq!(stderr(&out), "", "{args:?}");
+        mask_ts(&stdout(&out))
+    };
+
+    let ls = run(&["ls"]);
+    let ls_long = run(&["ls", "-l"]);
+    let ls_json = run(&["ls", "-a", "--json"]);
+    let show = run(&["show", "1"]);
+    let show_trimmed = run(&["show", "1", "-n", "1"]);
+    let show_closed = run(&["show", "4"]);
+    let show_json = run(&["show", "1", "--json"]);
+    let show_two_json = run(&["show", "1", "4", "--json"]);
+    let plan = run(&["plan", "1"]);
+    let plan_json = run(&["plan", "1", "--json"]);
+    let tags = run(&["tags"]);
+    let tags_json = run(&["tags", "--json"]);
+    let set = run(&["set", "3", "--tag", "api", "--relate", "4"]);
+    let set_again = run(&["set", "3", "--tag", "api"]);
+
+    assert_eq!(
+        ls,
+        r#"5  1  todo     Epic          2  2
+5  2  todo     Step one  ui
+5  3  blocked  Step two
+"#
+    );
+    assert_eq!(
+        ls_long,
+        r#"5  1  todo     Epic          2  2
+    body line
+5  2  todo     Step one  ui
+5  3  blocked  Step two
+"#
+    );
+    assert_eq!(
+        ls_json,
+        r#"[{"id":"1","priority":5,"status":"todo","title":"Epic","type":"epic","tags":[],"assignee":null,"links":[],"related":[],"created":"<ts>","updated":"<ts>","closed_at":null,"attachments":2,"comments":2,"dir":"5.1.epic"},{"id":"2","priority":5,"status":"todo","title":"Step one","type":"feature","tags":["ui"],"assignee":null,"links":[],"related":["1"],"created":"<ts>","updated":"<ts>","closed_at":null,"attachments":0,"comments":0,"dir":"5.2.step-one"},{"id":"3","priority":5,"status":"blocked","title":"Step two","type":"feature","tags":[],"assignee":null,"links":[],"related":["1","2"],"created":"<ts>","updated":"<ts>","closed_at":null,"attachments":0,"comments":0,"dir":"5.3.step-two"},{"id":"4","priority":5,"status":"done","title":"Closed one","type":"feature","tags":["ui"],"assignee":null,"links":[],"related":[],"created":"<ts>","updated":"<ts>","closed_at":"<ts>","attachments":0,"comments":0,"dir":"done/5.4.closed-one"}]
+"#
+    );
+    assert_eq!(
+        show,
+        r#"1  Epic
+priority: 5   status: todo   type: epic   assignee: -   tags: -
+created: <ts>   updated: <ts>
+related by: 2, 3
+folder:   5.1.epic
+
+body line
+
+attachments:
+  screenshot.png   (added <ts> by Test A) (missing)
+  notes.txt   (added <ts> by Test A)
+
+discussion:
+  <ts> — Test A
+    first note
+  <ts> — Test A
+    second note
+"#
+    );
+    assert_eq!(
+        show_trimmed,
+        r#"1  Epic
+priority: 5   status: todo   type: epic   assignee: -   tags: -
+created: <ts>   updated: <ts>
+related by: 2, 3
+folder:   5.1.epic
+
+body line
+
+attachments:
+  screenshot.png   (added <ts> by Test A) (missing)
+  notes.txt   (added <ts> by Test A)
+
+discussion (last 1 of 2):
+  <ts> — Test A
+    second note
+"#
+    );
+    assert_eq!(
+        show_closed,
+        r#"4  Closed one
+priority: 5   status: done   type: feature   assignee: -   tags: ui
+created: <ts>   updated: <ts>   closed: <ts>
+folder:   done/5.4.closed-one
+"#
+    );
+    assert_eq!(
+        show_json,
+        r#"{"id":"1","priority":5,"status":"todo","title":"Epic","type":"epic","tags":[],"assignee":null,"links":[],"related":[],"related_by":["2","3"],"created":"<ts>","updated":"<ts>","closed_at":null,"dir":"5.1.epic","body":"body line","attachments":[{"name":"screenshot.png","added":"<ts>","by":"Test A","missing":true},{"name":"notes.txt","added":"<ts>","by":"Test A","missing":false}],"discussion":[{"ts":"<ts>","author":"Test A","text":"first note"},{"ts":"<ts>","author":"Test A","text":"second note"}],"discussion_total":2,"decisions":0}
+"#
+    );
+    assert_eq!(
+        show_two_json,
+        r#"[{"id":"1","priority":5,"status":"todo","title":"Epic","type":"epic","tags":[],"assignee":null,"links":[],"related":[],"related_by":["2","3"],"created":"<ts>","updated":"<ts>","closed_at":null,"dir":"5.1.epic","body":"body line","attachments":[{"name":"screenshot.png","added":"<ts>","by":"Test A","missing":true},{"name":"notes.txt","added":"<ts>","by":"Test A","missing":false}],"discussion":[{"ts":"<ts>","author":"Test A","text":"first note"},{"ts":"<ts>","author":"Test A","text":"second note"}],"discussion_total":2,"decisions":0},{"id":"4","priority":5,"status":"done","title":"Closed one","type":"feature","tags":["ui"],"assignee":null,"links":[],"related":[],"related_by":[],"created":"<ts>","updated":"<ts>","closed_at":"<ts>","dir":"done/5.4.closed-one","body":"","attachments":[],"discussion":[],"discussion_total":0,"decisions":0}]
+"#
+    );
+    assert_eq!(
+        plan,
+        r#"1  Epic
+status: todo   steps: 2   todo 1, blocked 1
+5  2  todo     Step one
+5  3  blocked  Step two  waits on 2
+"#
+    );
+    assert_eq!(
+        plan_json,
+        r#"{"id":"1","priority":5,"status":"todo","title":"Epic","counts":{"todo":1,"blocked":1},"steps":[{"id":"2","priority":5,"status":"todo","title":"Step one","type":"feature","tags":["ui"],"assignee":null,"waits_on":[],"dir":"5.2.step-one"},{"id":"3","priority":5,"status":"blocked","title":"Step two","type":"feature","tags":[],"assignee":null,"waits_on":["2"],"dir":"5.3.step-two"}]}
+"#
+    );
+    assert_eq!(
+        tags,
+        r#"ui  2
+"#
+    );
+    assert_eq!(
+        tags_json,
+        r#"[{"tag":"ui","tasks":2}]
+"#
+    );
+    assert_eq!(
+        set,
+        r#"3: tags +api
+3: related +4
+"#
+    );
+    assert_eq!(
+        set_again,
+        r#"no changes
+"#
     );
 }
 
