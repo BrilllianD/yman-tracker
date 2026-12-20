@@ -46,3 +46,11 @@ why: VAR= yman ... is the shell idiom to switch a variable off; a file that exis
 evidence: guess: spec 2.1 lists no rule for either
 result: open
 
+## 2026-12-20T11:32:36Z — Bronnikov Aleksandr
+
+phase: -
+decision: After finding .yman.toml below the repository root, the walk keeps climbing to the first .git only to learn whether that repository (or its main checkout) has a .yman entry
+why: Target.leftover and rule 4 need the repository root, and a file may sit in a subdirectory
+evidence: inferred: yman-cloud.md 2.2 items 1 and 4, 2.3
+result: open
+
