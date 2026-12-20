@@ -3204,6 +3204,22 @@ fn init_finishes_after_its_commit_failed() {
     fx.yman(&fx.a).args(["add", "After"]).assert().success();
 }
 
+/// `set` prints its change lines only once the commit has landed, so a failed
+/// commit leaves stdout empty instead of reporting a change that is not there.
+#[test]
+fn set_prints_no_change_line_when_its_commit_fails() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "One"]).assert().success();
+    let out = fx
+        .yman_shimmed(&fx.a, r#"[ "$sub" = commit ] && exit 1"#)
+        .args(["set", "1", "--priority", "1"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "", "{}", stderr(&out));
+}
+
 #[test]
 fn init_hooks_with_a_foreign_hook_still_finishes() {
     let fx = Fx::new();
