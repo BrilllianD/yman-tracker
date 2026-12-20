@@ -38,3 +38,11 @@ why: wave 1 constraint puts the note after the error; spec 2.2 rule 5 applies on
 evidence: inferred: yman-cloud.md 2.2 rule 5, src/repo.rs:222-224, src/main.rs:36
 result: open
 
+## 2026-12-20T11:32:36Z — Bronnikov Aleksandr
+
+phase: -
+decision: An empty YMAN_URL or YMAN_PROJECT counts as unset; a .yman.toml without backend is an error, never git mode
+why: VAR= yman ... is the shell idiom to switch a variable off; a file that exists but names no backend must not fall through to git mode
+evidence: guess: spec 2.1 lists no rule for either
+result: open
+
