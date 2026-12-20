@@ -928,9 +928,11 @@ exit 1.
    out the re-init recipe.
 6. `base == remote` → nothing to merge. `base == local` → `merge --ff-only`
    and loads `config.toml` again. If the config the fast-forward brought does
-   not load, `sync` exits 1 with `invalid .yman/config.toml: <why>`;
-   `refs/yman/local` has already moved to origin's commit, and no push and no
-   `synced` summary follow.
+   not load, `sync` exits 1 with `invalid .yman/config.toml: <why>`, or with
+   `this tracker moved to <url> (project <KEY>); pull the repository to get
+   .yman.toml` when it is a tombstone (see
+   [storage.md §7](storage.md#tombstone)); `refs/yman/local` has already
+   moved to origin's commit, and no push and no `synced` summary follow.
 7. Otherwise **renumber collisions** (below), then
    `merge --no-commit --no-ff --no-edit --no-verify` with
    `merge.directoryRenames=true`. `m.yml`
@@ -945,7 +947,8 @@ exit 1.
    it, and is then committed with its `-m` subject. A `config.toml` that does
    not load stops it there, like any failure from that point: the merge stays
    in progress with exit 3, and `sync --continue` reruns the repairs and the
-   check.
+   check. A tombstone among the merged files prints the moved line instead of
+   `invalid .yman/config.toml: <why>`.
 8. Push, unless `--no-push`: resolve `LOCAL` once and push that commit,
    `<sha>:refs/tasks/main`, with `--porcelain`, and read git's verdict from
    the `refs/tasks/main` line on stdout. Four reasons on a `!` line mean

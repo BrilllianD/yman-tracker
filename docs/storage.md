@@ -763,6 +763,25 @@ failure, because it also would not find the archived tasks. This applies to
 every repository `init` creates now: a new tracker cannot be read by a yman
 that predates version 2.
 
+### Tombstone
+
+When a server converts a tracker it leaves a tombstone `config.toml` behind:
+`version = 0`, then a top-level `moved_to = "<url>#<KEY>"` above the old
+tables. yman reads the raw TOML before the typed parse, so every command, the
+`sync` reload and `init` stop with
+
+```
+error: this tracker moved to <url> (project <KEY>); pull the repository to get .yman.toml
+```
+
+exit 1 (exit 3, the line first, while a `sync` merge is in progress). `<url>`
+and `<KEY>` are the halves of `moved_to` around its last `#`, and both must be
+non-empty; anything else — no `moved_to`, no `#`, an empty half, a
+non-string `moved_to` — falls back to
+`invalid .yman/config.toml: unsupported version 0 (this yman understands 1 and 2)`.
+`moved_to` is not a known key on any other version: a config with it and
+`version = 1` or `2` loads, and the key is warned about as unknown.
+
 ## 8. Id schemes
 
 Chosen at `init`, stored in `config.toml`, identical for everyone on the

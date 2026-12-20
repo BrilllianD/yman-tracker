@@ -103,6 +103,7 @@ commit.
 | bad status | `unknown status "<s>"; allowed: <list joined by ", ">` |
 | bad type | `unknown type "<v>"; allowed: bug, feature, chore, epic` — an `m.yml` value, making the task broken; `--type` with a bad value is a usage error (exit 2): `error: invalid value '<v>' for '--type <TYPE>'` then `  [possible values: bug, feature, chore, epic]` |
 | unsupported config version | `invalid .yman/config.toml: unsupported version <n> (this yman understands 1 and 2)` |
+| tracker moved to a server (`config.toml` is a tombstone: `version = 0` and `moved_to = "<url>#<KEY>"`) | `this tracker moved to <url> (project <KEY>); pull the repository to get .yman.toml` — exit 1; `<KEY>` is after the last `#`; from every config load, `init` included (no `is not a yman history` prefix); inside a sync merge it starts the exit 3 message |
 | a status role on a version 1 config | `invalid .yman/config.toml: statuses.<key> needs version = 2; bump version in .yman/config.toml` |
 | a status role outside the list | `invalid .yman/config.toml: statuses.<start\|done\|cancel> "<s>" is not in statuses.list` |
 | a blank `statuses.list` entry | `invalid .yman/config.toml: statuses.list has an empty entry` |
@@ -160,7 +161,7 @@ commit.
 | `t.md` unparsable after an edit | `t.md invalid after edit: <why>; fix the file then run: yman edit <id>` |
 | `t.md` unparsable after `add -e` | `t.md invalid after edit: <why>; task not added` — the new folder is removed |
 | invalid config | `invalid .yman/config.toml: <why>` (during a pending merge, only for commands other than `sync` and the read-only commands: `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, and `state` and `tags` without an action) |
-| the history `init` checks out has no loadable `config.toml` | `<source> is not a yman history (missing or invalid config.toml): <why>` — `<source>` is `refs/tasks/main on origin` when `init` adopted origin's tasks, `refs/yman/local` when it found or repaired a local history |
+| the history `init` checks out has no loadable `config.toml` | `<source> is not a yman history (missing or invalid config.toml): <why>` — `<source>` is `refs/tasks/main on origin` when `init` adopted origin's tasks, `refs/yman/local` when it found or repaired a local history; except a tombstone, which prints the moved line alone |
 | `sync` with no `origin` | `no "origin" remote; tasks are local only. Connect one: yman init --remote <url>` |
 | unrelated histories | `task history unrelated to origin refs/tasks/main; re-init from remote:  rm -rf .yman && git update-ref -d refs/yman/local && yman init` |
 | author prefix unresolvable | `author prefix unknown; run: git config yman.author <prefix>  (or set YMAN_AUTHOR)` |

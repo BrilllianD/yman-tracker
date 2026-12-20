@@ -2,9 +2,51 @@
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::path::Path;
 
 pub const CONFIG_FILE: &str = "config.toml";
+
+/// Marker error for "this history was converted by a server": a tombstone
+/// `config.toml` (`version = 0` and a top-level `moved_to`, mirror section
+/// 12). Every load path returns it, so plain commands, `sync` and `init` all
+/// print the same hint; it has no exit code of its own.
+#[derive(Debug)]
+pub struct TrackerMoved {
+    pub url: String,
+    pub project: String,
+}
+
+impl fmt::Display for TrackerMoved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "this tracker moved to {} (project {}); pull the repository to get .yman.toml",
+            self.url, self.project
+        )
+    }
+}
+
+impl std::error::Error for TrackerMoved {}
+
+/// The tombstone `text` describes, if it is one: `version` is the integer
+/// `0`, and `moved_to` is a string whose last `#` splits it into a non-empty
+/// URL and a non-empty project key. Read off the raw TOML, before the typed
+/// parse, because `version = 0` fails that parse's schema.
+fn tombstone(text: &str) -> Option<TrackerMoved> {
+    let table = text.parse::<toml::Table>().ok()?;
+    if table.get("version")?.as_integer() != Some(0) {
+        return None;
+    }
+    let (url, project) = table.get("moved_to")?.as_str()?.rsplit_once('#')?;
+    if url.is_empty() || project.is_empty() {
+        return None;
+    }
+    Some(TrackerMoved {
+        url: url.to_string(),
+        project: project.to_string(),
+    })
+}
 
 /// Hard upper bound on `slug.max_bytes`, independent of what the file says.
 pub const SLUG_MAX_BYTES_CAP: usize = 240;
@@ -424,6 +466,9 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Config> {
+        if let Some(moved) = tombstone(text) {
+            return Err(moved.into());
+        }
         let mut cfg: Config = match toml::from_str(text) {
             Ok(c) => c,
             Err(e) => bail!("invalid .yman/config.toml: {}", first_line(&e.to_string())),
@@ -621,6 +666,68 @@ mod tests {
             "bad prefix: {err}"
         );
         assert!(err.contains(needle), "{err} does not mention {needle}");
+    }
+
+    fn moved(text: &str) -> TrackerMoved {
+        Config::parse(text)
+            .unwrap_err()
+            .downcast::<TrackerMoved>()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_tombstone_config_reports_where_the_tracker_moved() {
+        let text = base().replace(
+            "version = 1\n",
+            "version = 0\nmoved_to = \"https://ymc.example.test#LGT\"\n",
+        );
+        let moved = moved(&text);
+        assert_eq!(moved.url, "https://ymc.example.test");
+        assert_eq!(moved.project, "LGT");
+        assert_eq!(
+            moved.to_string(),
+            "this tracker moved to https://ymc.example.test (project LGT); pull the \
+             repository to get .yman.toml"
+        );
+    }
+
+    #[test]
+    fn a_tombstone_with_no_tables_is_recognised() {
+        let moved = moved("version = 0\nmoved_to = \"https://h#K\"\n");
+        assert_eq!(moved.url, "https://h");
+        assert_eq!(moved.project, "K");
+    }
+
+    #[test]
+    fn the_last_hash_splits_the_tombstone() {
+        let moved = moved("version = 0\nmoved_to = \"https://ymc.example.test/x#y#LGT\"\n");
+        assert_eq!(moved.url, "https://ymc.example.test/x#y");
+        assert_eq!(moved.project, "LGT");
+    }
+
+    #[test]
+    fn a_version_zero_config_that_is_not_a_tombstone_keeps_the_old_error() {
+        let needle = "unsupported version 0 (this yman understands 1 and 2)";
+        reject(&base().replace("version = 1\n", "version = 0\n"), needle);
+        for moved_to in [
+            "moved_to = \"https://h\"",
+            "moved_to = \"https://h#\"",
+            "moved_to = \"#LGT\"",
+            "moved_to = 5",
+        ] {
+            let text = base().replace("version = 1\n", &format!("version = 0\n{moved_to}\n"));
+            reject(&text, needle);
+        }
+    }
+
+    #[test]
+    fn a_moved_to_on_any_other_version_is_an_unknown_key() {
+        let text = base().replace(
+            "version = 1\n",
+            "version = 1\nmoved_to = \"https://ymc.example.test#LGT\"\n",
+        );
+        let cfg = Config::parse(&text).unwrap();
+        assert_eq!(cfg.unknown, ["moved_to"]);
     }
 
     #[test]

@@ -2431,6 +2431,49 @@ fn an_unknown_config_key_is_warned() {
     assert_eq!(stderr(&out), "");
 }
 
+/// Make `a`'s `config.toml` a tombstone pointing at `moved_to`, and publish
+/// it as origin's tasks.
+fn push_tombstone(fx: &Fx, moved_to: &str) {
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    assert!(text.contains("version = 2\n"), "{text}");
+    fx.set_config(
+        &fx.a,
+        &text.replacen(
+            "version = 2\n",
+            &format!("version = 0\nmoved_to = \"{moved_to}\"\n"),
+            1,
+        ),
+    );
+    fx.git(
+        &fx.a,
+        &["push", "origin", "refs/yman/local:refs/tasks/main"],
+    );
+}
+
+/// The first `error: ` line on stderr; the whole stderr when there is none.
+fn error_line(out: &std::process::Output) -> String {
+    let err = stderr(out);
+    err.lines()
+        .find(|l| l.starts_with("error: "))
+        .unwrap_or_else(|| panic!("no error line in stderr:\n{err}"))
+        .to_string()
+}
+
+#[test]
+fn a_tombstone_stops_a_plain_command() {
+    let fx = Fx::new();
+    fx.shared_titles(&["T"]);
+    push_tombstone(&fx, "https://ymc.example.test#LGT");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let hint = "error: this tracker moved to https://ymc.example.test (project LGT); \
+                pull the repository to get .yman.toml";
+    assert_eq!(error_line(&out), hint);
+    assert_eq!(stderr(&out), format!("{hint}\n"));
+    assert_eq!(stdout(&out), "");
+}
+
 #[test]
 fn a_mirror_poke_url_is_not_warned() {
     let fx = Fx::new();
