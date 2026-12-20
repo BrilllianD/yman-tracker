@@ -22,3 +22,11 @@ why: the table must name every Cmd variant; only one cloud slice per release
 evidence: inferred: spec 9.2 rule 4, 9.5
 result: open
 
+## 2026-12-20T11:32:36Z — Bronnikov Aleksandr
+
+phase: -
+decision: detect() keeps the constraint signature and prints .yman.toml unknown-key warnings; a sibling detect_quietly() serves refresh --quiet; both wrap one private resolve(start, env)
+why: refresh --quiet must stay silent and the fixed detect() signature has no quiet input; Target has no warnings field and backend=git returns None
+evidence: inferred: src/main.rs:66,98; outline constraints Detection section
+result: open
+
