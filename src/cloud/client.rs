@@ -328,6 +328,149 @@ pub fn error_for(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::errors::{exit, exit_code_for};
+
+    fn envelope(code: &str, message: &str, details: &str) -> String {
+        format!(r#"{{"error":{{"code":"{code}","message":"{message}","details":{details}}}}}"#)
+    }
+
+    /// Every cloud §7 row this client implements: `(status, body, sent_id,
+    /// message, exit)`.
+    #[test]
+    fn error_for_maps_the_cloud_table() {
+        let url = "https://t.example.test";
+        let html = "<html><body>Internal Server Error</body></html>";
+        let auth = "not authenticated at https://t.example.test; set YMAN_TOKEN or run: yman login";
+        let rows: Vec<(u16, String, Option<&str>, String, i32)> = vec![
+            (
+                401,
+                envelope("unauthenticated", "no token", "{}"),
+                None,
+                auth.to_string(),
+                exit::ERROR,
+            ),
+            (401, html.to_string(), None, auth.to_string(), exit::ERROR),
+            (
+                403,
+                envelope("forbidden", "no", r#"{"reason":"token_projects"}"#),
+                None,
+                "this token has no access to project LGT".to_string(),
+                exit::ERROR,
+            ),
+            (
+                403,
+                envelope(
+                    "forbidden",
+                    "no",
+                    r#"{"reason":"level","level":"read","required":"write"}"#,
+                ),
+                None,
+                "you have read access to project LGT; this needs write".to_string(),
+                exit::ERROR,
+            ),
+            (
+                403,
+                envelope("forbidden", "your role cannot do this", r#"{"reason":"role"}"#),
+                None,
+                "your role cannot do this".to_string(),
+                exit::ERROR,
+            ),
+            (
+                404,
+                envelope("project_not_found", "no project", "{}"),
+                None,
+                "no project LGT at https://t.example.test; check .yman.toml".to_string(),
+                exit::ERROR,
+            ),
+            (
+                404,
+                envelope("not_found", "no such route", "{}"),
+                None,
+                "no such route".to_string(),
+                exit::ERROR,
+            ),
+            (
+                404,
+                envelope("task_not_found", "task 99 not found", "{}"),
+                Some("14"),
+                "task 14 not found".to_string(),
+                exit::NOT_FOUND,
+            ),
+            (
+                422,
+                envelope("validation_failed", "title is required", "{}"),
+                None,
+                "title is required".to_string(),
+                exit::ERROR,
+            ),
+            (
+                409,
+                envelope("project_archived", "archived", "{}"),
+                None,
+                "project LGT is archived".to_string(),
+                exit::ERROR,
+            ),
+            (
+                409,
+                envelope("git_project", "mirrored", "{}"),
+                None,
+                "project LGT is mirrored from git; use git mode in its repository".to_string(),
+                exit::ERROR,
+            ),
+            (
+                426,
+                envelope("client_too_old", "old", r#"{"minimum":"0.13.0"}"#),
+                None,
+                format!(
+                    "yman {} is too old for https://t.example.test (needs 0.13.0 or newer)",
+                    env!("CARGO_PKG_VERSION")
+                ),
+                exit::ERROR,
+            ),
+            (
+                429,
+                envelope("rate_limited", "slow down", r#"{"retry_after_secs":30}"#),
+                None,
+                "too many requests to https://t.example.test; retry in 30 s".to_string(),
+                exit::ERROR,
+            ),
+            (
+                418,
+                html.to_string(),
+                None,
+                "unexpected answer from https://t.example.test; the server may be newer than this yman"
+                    .to_string(),
+                exit::ERROR,
+            ),
+            (
+                500,
+                envelope("internal", "boom", "{}"),
+                None,
+                "https://t.example.test failed (500): boom".to_string(),
+                exit::UNREACHABLE,
+            ),
+            (
+                502,
+                envelope("mirror_unreachable", "mirror down", "{}"),
+                None,
+                "https://t.example.test failed (502): mirror down".to_string(),
+                exit::UNREACHABLE,
+            ),
+            (
+                503,
+                html.to_string(),
+                None,
+                "https://t.example.test failed (503)".to_string(),
+                exit::UNREACHABLE,
+            ),
+        ];
+
+        for (status, body, sent_id, want_message, want_exit) in rows {
+            let err = error_for(url, "LGT", sent_id, status, &body);
+            assert_eq!(err.to_string(), want_message, "{status} {body}");
+            assert_eq!(exit_code_for(&err), want_exit, "{status} {body}");
+        }
+    }
 
     #[test]
     fn encode_leaves_the_unreserved_set_and_escapes_the_rest() {

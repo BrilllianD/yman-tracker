@@ -210,47 +210,70 @@ fn refused_url_refuses_connections() {
     );
 }
 
+fn meta_answer() -> Exchange {
+    Exchange::new(
+        "GET",
+        "/api/v1/meta",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: r#"{"server_version":"0.4.0"}"#.into(),
+        },
+    )
+}
+
+fn me_answer() -> Exchange {
+    Exchange::new(
+        "GET",
+        "/api/v1/auth/me",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: concat!(
+                r#"{"actor":{"handle":"claude","kind":"agent"},"auth":"token","#,
+                r#""token":{"name":"logistic laptop"}}"#
+            )
+            .into(),
+        },
+    )
+}
+
+fn project_answer() -> Exchange {
+    Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT?counts=true",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: concat!(
+                r#"{"key":"LGT","name":"Logistic","statuses":{"list":["#,
+                r#"{"name":"todo"},{"name":"doing"},{"name":"blocked"},"#,
+                r#"{"name":"done"},{"name":"cancelled"}]},"#,
+                r#""task_counts":{"todo":31,"doing":2,"blocked":1,"done":420,"cancelled":12}}"#
+            )
+            .into(),
+        },
+    )
+}
+
+/// A `429` on `/meta` carrying `retry_after_secs` and the matching header.
+fn rate_limited(secs: u64) -> Exchange {
+    Exchange::new(
+        "GET",
+        "/api/v1/meta",
+        Reply::Json {
+            status: 429,
+            headers: vec![("Retry-After".into(), secs.to_string())],
+            body: format!(
+                r#"{{"error":{{"code":"rate_limited","message":"slow down","details":{{"retry_after_secs":{secs}}}}}}}"#
+            ),
+        },
+    )
+}
+
 /// The three answers `yman status` needs, in request order.
 fn status_stub() -> Stub {
-    Stub::start(vec![
-        Exchange::new(
-            "GET",
-            "/api/v1/meta",
-            Reply::Json {
-                status: 200,
-                headers: vec![],
-                body: r#"{"server_version":"0.4.0"}"#.into(),
-            },
-        ),
-        Exchange::new(
-            "GET",
-            "/api/v1/auth/me",
-            Reply::Json {
-                status: 200,
-                headers: vec![],
-                body: concat!(
-                    r#"{"actor":{"handle":"claude","kind":"agent"},"auth":"token","#,
-                    r#""token":{"name":"logistic laptop"}}"#
-                )
-                .into(),
-            },
-        ),
-        Exchange::new(
-            "GET",
-            "/api/v1/projects/LGT?counts=true",
-            Reply::Json {
-                status: 200,
-                headers: vec![],
-                body: concat!(
-                    r#"{"key":"LGT","name":"Logistic","statuses":{"list":["#,
-                    r#"{"name":"todo"},{"name":"doing"},{"name":"blocked"},"#,
-                    r#"{"name":"done"},{"name":"cancelled"}]},"#,
-                    r#""task_counts":{"todo":31,"doing":2,"blocked":1,"done":420,"cancelled":12}}"#
-                )
-                .into(),
-            },
-        ),
-    ])
+    Stub::start(vec![meta_answer(), me_answer(), project_answer()])
 }
 
 fn status_text(url: &str) -> String {
@@ -457,6 +480,148 @@ fn cloud_loopback_ignores_the_proxy() {
 
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(stdout(&out), status_text(&stub.url()));
+}
+
+#[test]
+fn cloud_5xx_is_not_retried_and_exits_5() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/meta",
+        Reply::Json {
+            status: 503,
+            headers: vec![],
+            body: "<html><body>Internal Server Error</body></html>".into(),
+        },
+    )]);
+
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!("error: {} failed (503)\n", stub.url())
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_reset_once_is_retried() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        Exchange::new("GET", "/api/v1/meta", Reply::Close),
+        meta_answer(),
+        me_answer(),
+        project_answer(),
+    ]);
+
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), status_text(&stub.url()));
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 4, "{seen:?}");
+    assert_eq!(seen[0].path_and_query, "/api/v1/meta");
+    assert_eq!(seen[1].path_and_query, "/api/v1/meta");
+}
+
+#[test]
+fn cloud_short_429_waits_and_retries_once() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        rate_limited(0),
+        meta_answer(),
+        me_answer(),
+        project_answer(),
+    ]);
+
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), status_text(&stub.url()));
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 4, "{seen:?}");
+    assert_eq!(seen[0].path_and_query, "/api/v1/meta");
+    assert_eq!(seen[1].path_and_query, "/api/v1/meta");
+}
+
+#[test]
+fn cloud_second_429_exits_1() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![rate_limited(0), rate_limited(0)]);
+
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!("error: too many requests to {}; retry in 0 s\n", stub.url())
+    );
+    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_long_429_is_not_retried() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![rate_limited(11)]);
+
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: too many requests to {}; retry in 11 s\n",
+            stub.url()
+        )
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_unknown_project_exits_1_not_4() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        meta_answer(),
+        me_answer(),
+        Exchange::new(
+            "GET",
+            "/api/v1/projects/LGT?counts=true",
+            Reply::Json {
+                status: 404,
+                headers: vec![],
+                body: r#"{"error":{"code":"project_not_found","message":"no project LGT","details":{}}}"#
+                    .into(),
+            },
+        ),
+    ]);
+
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: no project LGT at {}; check .yman.toml\n",
+            stub.url()
+        )
+    );
 }
 
 #[test]
