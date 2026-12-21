@@ -23,10 +23,11 @@ Second and third reviews are paused.
    `2026-12-21-cloud-f-s6-rereview.md`). Slice 7 (loopback stub) closed: 69f788f, aabadb1, a04d0d9 (F4 comment), re-reviewed.
    Slice 8 (client, exit 5, cloud status, #117 done) closed: 4fd7d73, 32474b2, 036e3f1, fix 870e2a0,
    re-review approved, all pushed. Slice 9 (token storage) closed: fd1e645 + fix e242979, re-review approved (F4 accepted).
-   Outline split slice 10 (recount W6): slice 10 = `yman login` W5, slice 10b = credentials key check W1
-   (closes token half of #125). Slice 10 CLOSED: 607f657, fix bc37f10, re-review fixes 222bab4 (F4
-   deferred to slice 26). Slice 10b implementer running (report `...-f-s10b-task1-report.md`).
-   Slice 11 plan ready (`...-f-s11-plan.md`, W5); implementer after 10b re-review.
+   Slices 10 and 10b CLOSED (607f657..46650ad; F4 login stdin hazard deferred to slice 26).
+   Progress comment on #125 (stays open until slice 15).
+   Slice 11 implementer running (plan `...-f-s11-plan.md`, report `...-f-s11-task1-report.md`).
+   Slice 14 (depends 1, 8) scout mapping `...-f-s14-plan-map.md`; designer next.
+   Slice 12 designer waits for slice 11 (Depends on: 11).
    Outline: slice 13 gained task "cloud --json extras due/estimate_minutes/url" (gap, ΣW 5).
    Slice 8 plan's 6 open questions ran on its assumptions; user may still override.
    Exit 5 docs land in slice 15: run it before merging to main.
