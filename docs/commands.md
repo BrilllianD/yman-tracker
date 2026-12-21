@@ -132,9 +132,12 @@ support; reinstall without --no-default-features: cargo install yman-tracker`, e
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
 silent and exits 0, a detection error included. The default build refuses the remaining commands
 with `yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
-exceptions; `<cmd>` is the subcommand and `<version>` the yman version. `status`, `login`, `ls`,
-`show` and `plan` are not refused: they answer from the server (see [`status`](#status),
-[`login`](#login), [`ls`](#ls), [`show`](#show) and [`plan`](#plan)).
+exceptions; `<cmd>` is the subcommand, or the action for `tags rename`, `tags rm` and
+`state set`. `status`, `login`, `ls`, `show`, `plan`, `tags` and `state` are not refused: they
+answer from the server (see [`status`](#status), [`login`](#login), [`ls`](#ls), [`show`](#show),
+[`plan`](#plan), [`tags`](#tags) and [`state`](#state)). `sync`, `refresh` and `hooks status` also
+succeed without a request, and `path`, `git`, `hooks install`, `hooks remove`, `decisions` and
+`decide` refuse with their own lines ([errors.md](errors.md)).
 
 ### Token
 
@@ -476,6 +479,11 @@ the exit code is 0 and stderr carries
 `state` is not mutating, so it still works while a sync merge is unresolved.
 There is no `--json`.
 
+In cloud mode `state` reads `state_md` from the server
+(`GET /api/v1/projects/<KEY>/state`) and prints it the same way: the text plus one newline
+when it does not end in one. Whitespace-only text counts as no state and prints the note
+above. `state set` is still refused.
+
 ### `tags`
 
 An inventory of the tags in use: one row per tag with the number of tasks
@@ -497,10 +505,18 @@ stderr; `ls` is the command that lists them properly.
 `tags rename` and `tags rm` edit the vocabulary itself; they are under
 [§4](#4-writing).
 
+In cloud mode `tags` and `tags --json` read the server's folded, sorted counts
+(`GET /api/v1/projects/<KEY>/tags`) and print the same table or array, in the server's order.
+`tags rename` and `tags rm` are still refused.
+
 ### `path`
 
 Prints the absolute folder path and nothing else, so `cd $(yman path 14)` works.
 The lazy refresh still runs, silently.
+
+In cloud mode there is no folder: `path` exits 1 with
+`no task folder in cloud mode (<full> is at <url>/tasks/<full>)`, where `<full>` is `<KEY>-<id>`
+when the id is all ASCII digits and the id as given otherwise.
 
 ### `cat`
 
@@ -566,6 +582,9 @@ decisions, also with a warning. A chunk that is not a decision is skipped with
 error: `merge=union` and hand edits can leave such chunks (the parse rule is in
 [storage.md](storage.md#decisionsmd)). Like `log`, `decisions` runs during a
 pending sync merge, on the config committed at `HEAD`.
+
+In cloud mode `decisions` is refused with `yman decisions is not available in cloud mode`,
+exit 1.
 
 ### `guide`
 
@@ -975,6 +994,9 @@ The first `decide` in a tracker whose `.yman/.gitattributes` lacks
 missing, adding a missing final newline first) and commits it with the
 decision, so every clone gets it on sync. `init` does not backfill.
 
+In cloud mode `decide` is refused with `yman decide is not available in cloud mode`,
+exit 1.
+
 ## 5. Refresh
 
 `refresh(quiet)` never touches the network. In order:
@@ -996,6 +1018,9 @@ decision, so every clone gets it on sync. `init` does not backfill.
 `.yman` missing or not a yman worktree) exits 0 and prints nothing; the hooks
 run it in every checkout. Plain `yman refresh` there fails with
 `.yman is not initialized; run: yman init`.
+
+In cloud mode `refresh` sends no request: it exits 0 with
+`note: cloud mode, nothing to refresh` on stderr. `refresh --quiet` stays silent.
 
 | `yman.refresh` | Effect |
 |---|---|
@@ -1051,6 +1076,9 @@ hook is `unreadable` with `warning: cannot read <path>: <why>` on stderr. The ho
 pull` and `git checkout` in the project, never for yman's own merges in
 `.yman`, which run without hooks (see [§2](#2-commit-messages)).
 
+In cloud mode `hooks status` prints `hooks: not used (cloud mode)` and exits 0.
+`hooks install` and `hooks remove` exit 1 with `hooks are not used in cloud mode`.
+
 ## 6. Sync
 
 One of two commands that use the network; the other is `init`, which fetches
@@ -1060,6 +1088,11 @@ Preflight runs with `mutating = false`;
 `origin`: a local-only tracker (see [setup.md §2](setup.md#2-yman-init)) fails
 with `no "origin" remote; tasks are local only. Connect one: yman init --remote <url>`,
 exit 1.
+
+In cloud mode `sync` and `sync --no-push` send no request: they print
+`synced  pulled 0, pushed 0, renumbered 0   cloud <url> <KEY>` and exit 0.
+`sync --continue` and `sync --abort` exit 1 with `no merge in progress`, since
+cloud mode keeps no local merge.
 
 ### Normal path
 
@@ -1280,3 +1313,6 @@ strips (`GIT_DIR`, `GIT_WORK_TREE`, the rest of
 `git rev-parse --local-env-vars`, and `GIT_NAMESPACE`) are stripped here too,
 so `yman git` run from a hook or alias acts on `.yman`, not on the repository
 the hook was running for.
+
+In cloud mode there is no git task history, so `git` is refused with
+`no task history in git in cloud mode`, exit 1.

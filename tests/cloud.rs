@@ -2532,3 +2532,305 @@ fn a_failed_poke_warns_and_sync_still_exits_0() {
     assert!(err.ends_with('\n'), "{err:?}");
     assert_eq!(err.lines().count(), 1, "{err:?}");
 }
+
+fn tags_answer(body: &str) -> Exchange {
+    Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tags",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: body.to_string(),
+        },
+    )
+}
+
+fn state_answer(body: &str) -> Exchange {
+    Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/state",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: body.to_string(),
+        },
+    )
+}
+
+#[test]
+fn cloud_tags_prints_the_git_table() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![tags_answer(
+        r#"[{"tag":"auth","tasks":1},{"tag":"ui","tasks":3}]"#,
+    )]);
+
+    let out = fx.cloud(&plain, &stub).arg("tags").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    // No header: stdout is a pipe. The server's order is kept.
+    assert_eq!(stdout(&out), "auth  1\nui    3\n");
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tags");
+}
+
+#[test]
+fn cloud_tags_json_prints_the_array() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![tags_answer(
+        r#"[{"tag":"auth","tasks":1},{"tag":"ui","tasks":3}]"#,
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["tags", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "[{\"tag\":\"auth\",\"tasks\":1},{\"tag\":\"ui\",\"tasks\":3}]\n"
+    );
+    assert_eq!(stderr(&out), "");
+}
+
+#[test]
+fn cloud_tags_empty_json_is_an_empty_array() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![tags_answer("[]"), tags_answer("[]")]);
+
+    let json = fx
+        .cloud(&plain, &stub)
+        .args(["tags", "--json"])
+        .output()
+        .unwrap();
+    let table = fx.cloud(&plain, &stub).arg("tags").output().unwrap();
+
+    assert_eq!(json.status.code(), Some(0), "{}", stderr(&json));
+    assert_eq!(stdout(&json), "[]\n");
+    assert_eq!(table.status.code(), Some(0), "{}", stderr(&table));
+    assert_eq!(stdout(&table), "");
+    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_state_prints_the_text_verbatim() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        state_answer(
+            r##"{"state_md":"# Now\nshipping\n","state_updated_at":"2026-12-21T10:00:00Z","state_updated_by":null}"##,
+        ),
+        state_answer(
+            r##"{"state_md":"# Now\nshipping","state_updated_at":"2026-12-21T10:00:00Z","state_updated_by":null}"##,
+        ),
+    ]);
+
+    let with_newline = fx.cloud(&plain, &stub).arg("state").output().unwrap();
+    let without_newline = fx.cloud(&plain, &stub).arg("state").output().unwrap();
+
+    assert_eq!(
+        with_newline.status.code(),
+        Some(0),
+        "{}",
+        stderr(&with_newline)
+    );
+    assert_eq!(stdout(&with_newline), "# Now\nshipping\n");
+    assert_eq!(stderr(&with_newline), "");
+    // The file `state set` writes always ends in one newline; the server's
+    // text may not, so cloud mode adds exactly one.
+    assert_eq!(
+        without_newline.status.code(),
+        Some(0),
+        "{}",
+        stderr(&without_newline)
+    );
+    assert_eq!(stdout(&without_newline), "# Now\nshipping\n");
+    assert_eq!(stderr(&without_newline), "");
+    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_state_empty_prints_the_git_note() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![state_answer(
+        r#"{"state_md":"","state_updated_at":null,"state_updated_by":null}"#,
+    )]);
+
+    let out = fx.cloud(&plain, &stub).arg("state").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "note: no project state yet; write one with yman state set -m <text>\n"
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+/// One no-op row: argv, exit code, and the stdout and stderr it prints, each
+/// built from the stub URL where the line carries it.
+type NoOp = (
+    &'static [&'static str],
+    i32,
+    fn(&str) -> String,
+    fn(&str) -> String,
+);
+
+fn tags_rename_refusal(_url: &str) -> String {
+    format!(
+        "error: yman tags rename is not supported in cloud mode by yman {} yet\n",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+fn tags_rm_refusal(_url: &str) -> String {
+    format!(
+        "error: yman tags rm is not supported in cloud mode by yman {} yet\n",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+fn state_set_refusal(_url: &str) -> String {
+    format!(
+        "error: yman state set is not supported in cloud mode by yman {} yet\n",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
+#[test]
+fn cloud_no_ops_send_no_request() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let rows: &[NoOp] = &[
+        (
+            &["sync"],
+            0,
+            |url| format!("synced  pulled 0, pushed 0, renumbered 0   cloud {url} LGT\n"),
+            |_| String::new(),
+        ),
+        (
+            &["sync", "--no-push"],
+            0,
+            |url| format!("synced  pulled 0, pushed 0, renumbered 0   cloud {url} LGT\n"),
+            |_| String::new(),
+        ),
+        (
+            &["sync", "--continue"],
+            1,
+            |_| String::new(),
+            |_| "error: no merge in progress\n".to_string(),
+        ),
+        (
+            &["sync", "--abort"],
+            1,
+            |_| String::new(),
+            |_| "error: no merge in progress\n".to_string(),
+        ),
+        (
+            &["refresh"],
+            0,
+            |_| String::new(),
+            |_| "note: cloud mode, nothing to refresh\n".to_string(),
+        ),
+        (
+            &["refresh", "--quiet"],
+            0,
+            |_| String::new(),
+            |_| String::new(),
+        ),
+        (
+            &["hooks", "status"],
+            0,
+            |_| "hooks: not used (cloud mode)\n".to_string(),
+            |_| String::new(),
+        ),
+        (
+            &["hooks", "install"],
+            1,
+            |_| String::new(),
+            |_| "error: hooks are not used in cloud mode\n".to_string(),
+        ),
+        (
+            &["hooks", "remove"],
+            1,
+            |_| String::new(),
+            |_| "error: hooks are not used in cloud mode\n".to_string(),
+        ),
+        (
+            &["git", "status"],
+            1,
+            |_| String::new(),
+            |_| "error: no task history in git in cloud mode\n".to_string(),
+        ),
+        (
+            &["path", "14"],
+            1,
+            |_| String::new(),
+            |url| {
+                format!("error: no task folder in cloud mode (LGT-14 is at {url}/tasks/LGT-14)\n")
+            },
+        ),
+        (
+            &["path", "OPS-3"],
+            1,
+            |_| String::new(),
+            |url| format!("error: no task folder in cloud mode (OPS-3 is at {url}/tasks/OPS-3)\n"),
+        ),
+        (
+            &["decisions", "--task", "1", "--json"],
+            1,
+            |_| String::new(),
+            |_| "error: yman decisions is not available in cloud mode\n".to_string(),
+        ),
+        (
+            &[
+                "decide",
+                "1",
+                "-m",
+                "x",
+                "--why",
+                "y",
+                "--evidence",
+                "inferred: z",
+            ],
+            1,
+            |_| String::new(),
+            |_| "error: yman decide is not available in cloud mode\n".to_string(),
+        ),
+        (
+            &["tags", "rename", "a", "b"],
+            1,
+            |_| String::new(),
+            tags_rename_refusal,
+        ),
+        (&["tags", "rm", "a"], 1, |_| String::new(), tags_rm_refusal),
+        (
+            &["state", "set", "-m", "x"],
+            1,
+            |_| String::new(),
+            state_set_refusal,
+        ),
+    ];
+
+    for (argv, code, want_stdout, want_stderr) in rows {
+        let stub = Stub::start(vec![]);
+        let out = fx.cloud(&plain, &stub).args(*argv).output().unwrap();
+        assert_eq!(out.status.code(), Some(*code), "{argv:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), want_stdout(&stub.url()), "{argv:?}");
+        assert_eq!(stderr(&out), want_stderr(&stub.url()), "{argv:?}");
+        assert!(stub.seen().is_empty(), "{argv:?}: {:?}", stub.seen());
+    }
+}

@@ -203,7 +203,12 @@ commit.
 | `.yman.toml` that cannot be read | `cannot read <path>: <io error>` |
 | both `YMAN_URL` and `YMAN_PROJECT` set, no `.yman.toml`, in a repository with `.yman` | `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in git (.yman); unset them, or add a .yman.toml` — exit 1 |
 | a cloud configuration in a build without the `cloud` feature (`--no-default-features`) | `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet` |
-| a cloud command this build does not carry yet (interim, until every command has its cloud arm) | `yman <cmd> is not supported in cloud mode by yman <version> yet` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver`, `refresh --quiet`, `status`, `login`, `ls`, `show` and `plan`; `<cmd>` is the subcommand, `<version>` the yman version |
+| a cloud command this build does not carry yet (interim, until every command has its cloud arm) | `yman <cmd> is not supported in cloud mode by yman <version> yet` — exit 1. With the `cloud` feature the remaining commands are `init`, `add`, `edit`, `set`, `start`, `done`, `move`, `cancel`, `reopen`, `prio`, `rm`, `attach`, `detach`, `cat`, `comment`, `log`, `tags rename`, `tags rm` and `state set`; `<cmd>` is the subcommand, or the two-word action for those three, and `<version>` the yman version. A build without the feature refuses every command with the row above instead |
+| cloud `path <id>` | `no task folder in cloud mode (<full> is at <url>/tasks/<full>)` — exit 1; `<full>` is `<KEY>-<id>` when the id is all ASCII digits and the id as given otherwise |
+| cloud `git <args>` | `no task history in git in cloud mode` — exit 1 |
+| cloud `hooks install` or `hooks remove` | `hooks are not used in cloud mode` — exit 1 |
+| cloud `decisions` | `yman decisions is not available in cloud mode` — exit 1 |
+| cloud `decide` | `yman decide is not available in cloud mode` — exit 1 |
 | the cloud server cannot be reached: connection refused, reset or failed, host not found, or a timeout (after the one retry) | `cannot reach <url>: <why>` — exit 5; `<why>` is the transport reason, and names the proxy as `(proxy <host>:<port>)` when one is in use |
 | the cloud server answers `5xx` (never retried) | `<url> failed (<status>): <message>`, or `<url> failed (<status>)` when the body is not the error envelope (a proxy's HTML page is not printed) — exit 5 |
 | a TLS certificate or handshake failure | `cannot reach <url>: <why>` — exit 1 |
@@ -245,6 +250,8 @@ commit.
 
 `sync --continue` or `--abort` with nothing to finish reports
 `no merge in progress` with exit code 1, not 3: there is no merge pending.
+Cloud mode keeps no local merge, so it answers `sync --continue` and
+`sync --abort` with the same line.
 
 ## Warnings and notes
 
@@ -266,6 +273,7 @@ Never fatal, always stderr:
 | `warning: cannot poke <url>: <why>` | after a `sync` that pushed, the poke to `[mirror] poke_url` failed: `invalid url`, the transport error, or `unexpected status <n>`; exit unchanged |
 | `warning: .yman.toml: unknown key <key> ignored` | a key other than `backend`, `url` and `project`; one line per key, in table order |
 | `warning: .yman.toml selects the cloud backend; .yman is left over from git mode, remove it with: git worktree remove --force .yman` | cloud mode found `.yman` in the repository the walk reached; printed before every command except `refresh --quiet`, which prints nothing |
+| `note: cloud mode, nothing to refresh` | cloud mode, plain `refresh` (not `--quiet`); there is nothing to fetch or merge |
 | `note: YMAN_URL is set but YMAN_PROJECT is not; the cloud backend needs both` | git mode failed with `not inside a git repository`, no `.yman.toml` was found, and only `YMAN_URL` is set |
 | `note: YMAN_PROJECT is set but YMAN_URL is not; the cloud backend needs both` | the same, with only `YMAN_PROJECT` set |
 | `note: <id> moved to <KEY>-<local id>` | cloud mode, a command given `<id>` got the task back from another project; once per id, before any output |

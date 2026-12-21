@@ -22,7 +22,11 @@ mod plan;
 #[cfg(feature = "cloud")]
 mod show;
 #[cfg(feature = "cloud")]
+mod state;
+#[cfg(feature = "cloud")]
 mod status;
+#[cfg(feature = "cloud")]
+mod tags;
 #[cfg(feature = "cloud")]
 mod token;
 #[cfg(feature = "cloud")]
@@ -363,10 +367,25 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         Cmd::Detach(_) => Err(refuse(target, "detach")),
         Cmd::Cat(_) => Err(refuse(target, "cat")),
         Cmd::Comment(_) => Err(refuse(target, "comment")),
+        #[cfg(feature = "cloud")]
+        Cmd::Decide(_) => Err(anyhow!("yman decide is not available in cloud mode")),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Decide(_) => Err(refuse(target, "decide")),
+        #[cfg(feature = "cloud")]
+        Cmd::Decisions(_) => Err(anyhow!("yman decisions is not available in cloud mode")),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Decisions(_) => Err(refuse(target, "decisions")),
+        #[cfg(feature = "cloud")]
+        Cmd::Path(a) => Err(path(target, &a.id)),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Path(_) => Err(refuse(target, "path")),
+        #[cfg(feature = "cloud")]
+        Cmd::Tags(a) => tags::run(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Tags(_) => Err(refuse(target, "tags")),
+        #[cfg(feature = "cloud")]
+        Cmd::State(a) => state::run(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::State(_) => Err(refuse(target, "state")),
         Cmd::Log(_) => Err(refuse(target, "log")),
         #[cfg(feature = "cloud")]
@@ -377,11 +396,77 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         Cmd::Login(a) => login::run(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::Login(_) => Err(refuse(target, "login")),
+        #[cfg(feature = "cloud")]
+        Cmd::Refresh(_) => refresh_note(),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Refresh(_) => Err(refuse(target, "refresh")),
+        #[cfg(feature = "cloud")]
+        Cmd::Hooks(a) => hooks(a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Hooks(_) => Err(refuse(target, "hooks")),
+        #[cfg(feature = "cloud")]
+        Cmd::Sync(a) => sync(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Sync(_) => Err(refuse(target, "sync")),
+        #[cfg(feature = "cloud")]
+        Cmd::Git(_) => Err(anyhow!("no task history in git in cloud mode")),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Git(_) => Err(refuse(target, "git")),
     }
+}
+
+/// Cloud mode has no merge of its own, so `--continue` and `--abort` have
+/// nothing to finish; the other syncs report the no-op summary git mode would
+/// print after an empty round.
+#[cfg(feature = "cloud")]
+fn sync(target: &Target, a: crate::cli::SyncArgs) -> Result<()> {
+    if a.cont || a.abort {
+        bail!("no merge in progress");
+    }
+    println!(
+        "synced  pulled 0, pushed 0, renumbered 0   cloud {} {}",
+        target.url, target.project
+    );
+    Ok(())
+}
+
+/// Plain `refresh` has nothing to fetch or merge in cloud mode; `--quiet` is
+/// answered before this match and stays silent.
+#[cfg(feature = "cloud")]
+fn refresh_note() -> Result<()> {
+    eprintln!("note: cloud mode, nothing to refresh");
+    Ok(())
+}
+
+/// `hooks status` reports that git hooks are not used; installing or removing
+/// one is a refusal.
+#[cfg(feature = "cloud")]
+fn hooks(a: crate::cli::HooksArgs) -> Result<()> {
+    match a.action {
+        crate::cli::HooksAction::Status => {
+            println!("hooks: not used (cloud mode)");
+            Ok(())
+        }
+        crate::cli::HooksAction::Install | crate::cli::HooksAction::Remove => {
+            Err(anyhow!("hooks are not used in cloud mode"))
+        }
+    }
+}
+
+/// The `path` refusal names the web URL instead of a folder. An all-digit id
+/// is local to the configured project, so it gains the `<KEY>-` prefix; any
+/// other id is passed through as typed.
+#[cfg(feature = "cloud")]
+fn path(target: &Target, id: &str) -> anyhow::Error {
+    let full = if !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()) {
+        format!("{}-{id}", target.project)
+    } else {
+        id.to_string()
+    };
+    anyhow!(
+        "no task folder in cloud mode ({full} is at {})",
+        wire::task_url(&target.url, &full)
+    )
 }
 
 #[cfg(not(feature = "cloud"))]
@@ -797,12 +882,45 @@ mod tests {
             .to_string()
     }
 
+    /// The expected outcome of a command the cloud build answers without the
+    /// interim refusal; `None` (and every name in the `not(feature)` build)
+    /// expects `refusal_line`.
+    #[cfg(feature = "cloud")]
+    fn answer(name: &str) -> Option<Result<(), String>> {
+        match name {
+            "path" => Some(Err(
+                "no task folder in cloud mode (LGT-1 is at https://t.example.test/tasks/LGT-1)"
+                    .to_string(),
+            )),
+            "decisions" => Some(Err(
+                "yman decisions is not available in cloud mode".to_string()
+            )),
+            "decide" => Some(Err("yman decide is not available in cloud mode".to_string())),
+            "git" => Some(Err("no task history in git in cloud mode".to_string())),
+            "hooks" | "sync" | "refresh" => Some(Ok(())),
+            _ => None,
+        }
+    }
+
+    #[cfg(not(feature = "cloud"))]
+    fn answer(_name: &str) -> Option<Result<(), String>> {
+        None
+    }
+
+    /// The interim line keeps naming the action for the writes Slice 19 adds.
+    #[cfg(feature = "cloud")]
+    const STILL_REFUSED: &[(&str, &[&str])] = &[
+        ("tags rename", &["tags", "rename", "a", "b"]),
+        ("tags rm", &["tags", "rm", "a"]),
+        ("state set", &["state", "set", "-m", "x"]),
+    ];
+
     #[test]
     fn dispatch_refuses_every_command() {
         // Commands with a cloud arm: their names stay in the exhaustive set
         // below, but `dispatch` must not run (it would ask the network).
         #[cfg(feature = "cloud")]
-        const SERVED: &[&str] = &["status", "login", "ls", "plan", "show"];
+        const SERVED: &[&str] = &["status", "login", "ls", "plan", "show", "tags", "state"];
         #[cfg(not(feature = "cloud"))]
         const SERVED: &[&str] = &[];
 
@@ -862,8 +980,19 @@ mod tests {
             if SERVED.contains(name) {
                 continue;
             }
-            let err = dispatch(&target, cli.cmd).unwrap_err().to_string();
-            assert_eq!(err, refusal_line(name), "{name}");
+            let got = dispatch(&target, cli.cmd).map_err(|e| e.to_string());
+            match answer(name) {
+                Some(want) => assert_eq!(got, want, "{name}"),
+                None => assert_eq!(got, Err(refusal_line(name)), "{name}"),
+            }
+        }
+
+        #[cfg(feature = "cloud")]
+        for (name, argv) in STILL_REFUSED {
+            let cli = Cli::try_parse_from(["yman"].iter().copied().chain(argv.iter().copied()))
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let got = dispatch(&target, cli.cmd).map_err(|e| e.to_string());
+            assert_eq!(got, Err(refusal_line(name)), "{name}");
         }
 
         let command = Cli::command();

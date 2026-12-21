@@ -240,6 +240,27 @@ pub(super) struct Attachment {
     pub(super) added_by_raw: Option<String>,
 }
 
+/// `GET /projects/<KEY>/tags`: one folded tag and the tasks carrying it, in
+/// the order the server sends (already folded and sorted).
+#[derive(Deserialize)]
+pub(super) struct TagCount {
+    pub(super) tag: String,
+    pub(super) tasks: usize,
+}
+
+/// `GET /projects/<KEY>/state`: `state_md` is never null and `""` means no
+/// state; the two metadata fields are ignored.
+#[derive(Deserialize)]
+pub(super) struct State {
+    pub(super) state_md: String,
+}
+
+/// The web task URL, `<base>/tasks/<full id>`. `check_url` guarantees the
+/// base has no trailing slash.
+pub(super) fn task_url(base: &str, full_id: &str) -> String {
+    format!("{base}/tasks/{full_id}")
+}
+
 /// `GET /projects/<KEY>/tasks?ids=...` (api §8.5): the details in the given
 /// order, and the ids the server could not find.
 #[derive(Deserialize)]
@@ -356,6 +377,31 @@ mod tests {
         );
         assert_eq!(d.attachments[0].added_by.as_deref(), Some("a"));
         assert_eq!(d.attachments[0].name, "f.png");
+    }
+
+    #[test]
+    fn a_tag_list_parses_the_bare_array() {
+        let tags: Vec<TagCount> = serde_json::from_str(r#"[{"tag":"ui","tasks":3}]"#).unwrap();
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].tag, "ui");
+        assert_eq!(tags[0].tasks, 3);
+    }
+
+    #[test]
+    fn a_state_ignores_the_metadata() {
+        let state: State = serde_json::from_str(
+            r#"{"state_md":"x\n","state_updated_at":"2026-12-21T10:00:00Z","state_updated_by":null}"#,
+        )
+        .unwrap();
+        assert_eq!(state.state_md, "x\n");
+    }
+
+    #[test]
+    fn task_url_joins_base_and_id() {
+        assert_eq!(
+            task_url("https://t.example.test", "LGT-14"),
+            "https://t.example.test/tasks/LGT-14"
+        );
     }
 
     #[test]

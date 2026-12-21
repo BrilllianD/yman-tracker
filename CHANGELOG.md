@@ -38,6 +38,9 @@ under [Releasing](README.md#releasing) in the README.
   `<KEY>-<id>`, with `note: <id> moved to <KEY>-<id>` on stderr.
 - `yman show` works in cloud mode: one request per id, or per 100 ids, printed as git mode
   prints them; the comment and assignee names come from the server's actor list.
+- Cloud mode: `yman tags` and `yman state` read from the server and print what git mode prints;
+  `sync`, `refresh` and `hooks status` answer without a request, while `path`, `git`,
+  `hooks install`/`remove`, `decisions` and `decide` refuse with their own messages.
 
 ## [0.12.0] - 2026-12-20
 
