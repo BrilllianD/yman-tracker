@@ -18,8 +18,9 @@ Second and third reviews are paused.
   removes the `expect(dead_code)` on `Target.url`/`project`.
 
 ## Next
-1. P2: slice 6 tasks 083aecc, 9f88a04, fix wave 13d6c72 pushed; CI green on 9f88a04. Scoped
-   re-review running (also over c5a85b7). Then slice 7 (loopback stub): scout, designer, implementer.
+1. P2: slice 6 done (083aecc, 9f88a04, fix 13d6c72, F2 follow-up 4a10073; re-review
+   `2026-12-21-cloud-f-s6-rereview.md`). Slice 7 (loopback stub): scout map running to
+   `2026-12-21-cloud-f-s7-plan-map.md`, then designer, implementer, review.
 2. Ask the user U4 (token storage) before slice 9, U8 (git-mode refusal wording for `login` and
    `init --cloud`) before slices 10 and 24, U9 (inbox subcommand `read`) before slice 25.
 3. At the end: a merge of feat/cloud into main approved by the user, then release 0.13.0.
