@@ -61,7 +61,8 @@ pub(super) struct StatusName {
 }
 
 /// The api §16.1 CLI row. `id` is not read: [`Row::view`] derives the display
-/// id from the project key and `local_id`, so a row sorts as git mode sorts it.
+/// id from the project key and `local_id` with [`display_id`]. The server
+/// sorts; the CLI never does.
 #[derive(Deserialize)]
 pub(super) struct Row {
     pub(super) local_id: String,
@@ -136,6 +137,26 @@ pub(super) fn moved_note(
     }
     let id = display_id(project, project_key, local_id);
     (id != given).then(|| format!("note: {given} moved to {id}"))
+}
+
+/// The query pairs `ls` and `plan` share: `all=true`, `limit`, `long=true`, in
+/// that order, each only when set. A `false` value is never sent.
+pub(super) fn common_query(
+    all: bool,
+    limit: Option<usize>,
+    long: bool,
+) -> Vec<(&'static str, String)> {
+    let mut query: Vec<(&'static str, String)> = Vec::new();
+    if all {
+        query.push(("all", "true".to_string()));
+    }
+    if let Some(n) = limit {
+        query.push(("limit", n.to_string()));
+    }
+    if long {
+        query.push(("long", "true".to_string()));
+    }
+    query
 }
 
 /// `GET /projects/<KEY>/tasks`.
@@ -235,5 +256,15 @@ mod tests {
             moved_note("9", "LGT", "OPS", "4"),
             Some("note: 9 moved to OPS-4".to_string())
         );
+    }
+
+    #[test]
+    fn common_query_sends_only_what_is_set_in_order() {
+        assert_eq!(common_query(false, None, false), Vec::new());
+        let want: Vec<(&str, String)> = [("all", "true"), ("limit", "3"), ("long", "true")]
+            .into_iter()
+            .map(|(key, value)| (key, value.to_string()))
+            .collect();
+        assert_eq!(common_query(true, Some(3), true), want);
     }
 }

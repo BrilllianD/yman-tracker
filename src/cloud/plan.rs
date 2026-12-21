@@ -15,16 +15,7 @@ use crate::commands::plan;
 use anyhow::Result;
 
 pub fn run(target: &Target, a: PlanArgs) -> Result<()> {
-    let mut query: Vec<(&'static str, String)> = Vec::new();
-    if a.all {
-        query.push(("all", "true".to_string()));
-    }
-    if let Some(n) = a.limit {
-        query.push(("limit", n.to_string()));
-    }
-    if a.long {
-        query.push(("long", "true".to_string()));
-    }
+    let query = wire::common_query(a.all, a.limit, a.long);
 
     let client = Client::new(target)?;
     let path = client.project(&format!("/tasks/{}/plan", client::encode(&a.id)));

@@ -15,8 +15,9 @@ use crate::tags;
 use crate::task::TaskType;
 use anyhow::Result;
 
-/// The query pairs, in a fixed order, each only when set. A `false` value is
-/// never sent; `assignee` goes trimmed, `-` and empty as given.
+/// The query pairs, in a fixed order, each only when set. The `all`/`limit`/
+/// `long` tail is [`wire::common_query`]; `assignee` goes trimmed, `-` and
+/// empty as given.
 fn query(a: &LsArgs) -> Result<Vec<(&'static str, String)>> {
     let mut query: Vec<(&'static str, String)> = Vec::new();
     for status in &a.statuses {
@@ -40,15 +41,7 @@ fn query(a: &LsArgs) -> Result<Vec<(&'static str, String)>> {
     if let Some(text) = &a.grep {
         query.push(("q", text.clone()));
     }
-    if a.all {
-        query.push(("all", "true".to_string()));
-    }
-    if let Some(n) = a.limit {
-        query.push(("limit", n.to_string()));
-    }
-    if a.long {
-        query.push(("long", "true".to_string()));
-    }
+    query.extend(wire::common_query(a.all, a.limit, a.long));
     Ok(query)
 }
 
