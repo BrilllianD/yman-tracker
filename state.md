@@ -21,10 +21,9 @@ Second and third reviews are paused.
 ## Next
 1. P2: slice 6 done (083aecc, 9f88a04, fix 13d6c72, F2 follow-up 4a10073; re-review
    `2026-12-21-cloud-f-s6-rereview.md`). Slice 7 (loopback stub) closed: 69f788f, aabadb1, a04d0d9 (F4 comment), re-reviewed.
-   Slice 8 (client, exit 5, cloud status, #117 done): plan `2026-12-21-cloud-f-s8-plan.md`;
-   Task 1 4fd7d73, Task 2 32474b2, flake fix 036e3f1 (slice 7 F3), all pushed, gates green.
-   Review approved, 3 minor findings (`...-f-s8-findings.md`); fix wave running, then scoped re-review.
-   Slice 9 (token storage): scout writing `...-f-s9-plan-map.md`; designer next.
+   Slice 8 (client, exit 5, cloud status, #117 done) closed: 4fd7d73, 32474b2, 036e3f1, fix 870e2a0,
+   re-review approved, all pushed. Slice 9 (token storage): designer writing `2026-12-21-cloud-f-s9-plan.md`
+   (map `...-f-s9-plan-map.md`); then implementers, gate, review.
    Slice 8 plan's 6 open questions ran on its assumptions; user may still override.
    Exit 5 docs land in slice 15: run it before merging to main.
    User answered U4 (0600 credentials.toml, no keyring), U5 (rpassword) and U8 (wording as written) on 2026-12-21.
