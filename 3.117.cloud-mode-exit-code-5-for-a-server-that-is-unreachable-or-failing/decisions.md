@@ -46,3 +46,11 @@ why: the opt-out build constructs no Unreachable; the constraints forbid #[allow
 evidence: measured: cargo clippy --all-targets --no-default-features -- -D warnings exits 0
 result: open
 
+## 2026-12-21T04:44:13Z — Bronnikov Aleksandr
+
+phase: -
+decision: status count ordering lives in a pure build() so the ordering defect is unit-testable
+why: the planted defect (BTreeMap order) must turn cargo test cloud::status red without a stub; tests build the Report through build()
+evidence: measured: planted BTreeMap-order defect failed all four cloud::status tests; reverted green
+result: open
+
