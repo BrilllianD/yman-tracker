@@ -9,23 +9,19 @@ DeepSeek implementer per task, check-evidence gate, push, one reviewer per slice
 Second and third reviews are paused.
 
 - Slice 1 (`[mirror]` key) and slice 2 (tombstone, #115 done): committed, pushed, reviewed.
-- Slice 3 (`yman cat`): done. 69298a9, 1a6b40f; gates exit 0; review Approved
-  (`2026-12-20-cloud-f-s3-findings.md`, only F1 minor, accepted by the plan, no fix wave).
-- Slice 4 (cat agent docs): done. a16a9b0 pushed, gate exit 0, review Approved, no findings
-  (`2026-12-20-cloud-f-s4-findings.md`).
-- Slice 5 (`.yman.toml` detection, closes #124, claimed): task 1 70a5187 pushed, gate exit 0
-  (report redone once for evidence format). Open concern: E6 `cannot read <path>` has no test;
-  reviewer to weigh. Task 2 implementer running, report `2026-12-20-cloud-f-s5-task2-report.md`;
-  then one reviewer over a16a9b0..<task 2>, fix wave, `yman done 124`.
+- Slices 1-5 done, pushed, reviewed (#115, #124 closed). Slice 5: 70a5187, a513e8b, fix wave
+  59b5662; findings `2026-12-20-cloud-f-s5-findings.md`, re-review `...-f-s5-rereview.md`.
+- Carry into slice 6: F7, `check_url` rejects a bare IPv6 host `https://[::1]` since 59b5662;
+  split a bracketed host before the port check, add it to the accept matrix.
+- Pre-existing: clippy warns `package.homepage` redundant (Cargo.toml:9); out of slice scope.
 - Flaky: one unnamed `tests/cli.rs` failure in 1 of 10 full runs on 2026-12-21, not reproduced.
 
 ## Next
-1. Finish slice 5 (two tasks; `yman done 124` after its review).
-2. P2: scout and designer for slice 6 onwards (feature `cloud`, crates, CLAUDE.md amendment for
+1. P2: scout and designer for slice 6 onwards (feature `cloud`, crates, CLAUDE.md amendment for
    U1/U3 loopback-only tests).
-3. Ask the user U4 (token storage) before slice 9, U8 (git-mode refusal wording for `login` and
+2. Ask the user U4 (token storage) before slice 9, U8 (git-mode refusal wording for `login` and
    `init --cloud`) before slices 10 and 24, U9 (inbox subcommand `read`) before slice 25.
-4. At the end: a merge of feat/cloud into main approved by the user, then release 0.13.0.
+3. At the end: a merge of feat/cloud into main approved by the user, then release 0.13.0.
 
 ## Decisions already taken
 - U1: `ureq` + `rustls` + platform-verifier, `serde_json` for HTTP bodies only.
