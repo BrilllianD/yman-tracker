@@ -795,6 +795,8 @@ mod tests {
             leftover: false,
         };
         let client = Client::with_token(&target, "ymc_test".to_string()).unwrap();
+        // The first `send` would ask GET /auth/me for the YMAN_ACTOR check.
+        client.actor_checked.set(true);
         let body = serde_json::json!({});
         let method = Method::POST;
         let first: serde_json::Value = client.send(method.clone(), "/x", &body).unwrap();

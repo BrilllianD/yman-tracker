@@ -3547,6 +3547,21 @@ fn cloud_add_pure_refusals_send_no_request() {
     );
     assert!(stub.seen().is_empty(), "{:?}", stub.seen());
 
+    // No token: the tag error still comes first, so no client is built.
+    let no_token = fx
+        .cloud(&plain, &stub)
+        .env_remove("YMAN_TOKEN")
+        .args(["add", "T", "-t", "a b"])
+        .output()
+        .unwrap();
+    assert_eq!(no_token.status.code(), Some(1), "{}", stderr(&no_token));
+    assert_eq!(stdout(&no_token), "");
+    assert_eq!(
+        stderr(&no_token),
+        "error: invalid tag \"a b\"; tags must not contain whitespace, commas or control characters\n"
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+
     let sections = fx
         .cloud(&plain, &stub)
         .args(["add", "--sections"])
@@ -3639,6 +3654,38 @@ fn cloud_add_actor_warning_once() {
         assert_eq!(stderr(&out), "", "{who}");
         assert_eq!(stub.seen().len(), 2, "{who}: {:?}", stub.seen());
     }
+}
+
+/// A failed `YMAN_ACTOR` check aborts the write before the POST: nothing was
+/// written, so the failed check's exit code is all the user loses.
+#[test]
+fn cloud_add_actor_check_5xx_aborts_before_the_post() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/auth/me",
+        Reply::Json {
+            status: 503,
+            headers: vec![],
+            body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("YMAN_ACTOR", "bob")
+        .args(["add", "T"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[0].path_and_query, "/api/v1/auth/me");
 }
 
 #[test]
