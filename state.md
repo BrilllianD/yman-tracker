@@ -47,7 +47,10 @@ Second and third reviews are paused.
    Slice 21 closed: 524717d, f34f42c; review approved, three minor client.rs tidy-ups (S21-F1..F3)
    folded into 23b Task 1. Findings `...-f-s21-findings.md`.
    Slice 23b Task 1 (add -e, comment -e) implementer running (report `...-f-s23b-task1-report.md`).
-   Slice 24 (init --cloud) scout mapping to `...-f-s24-plan-map.md`; designer next.
+   Slice 24 split (ΣW 6, designer BLOCKED): 24a plain `init` in cloud mode (checks + summary,
+   deletes the interim-refusal machinery), 24b `init --cloud --project` (flags, U8, write).
+   24a designer writing `...-f-s24a-plan.md` (map `...-f-s24-plan-map.md`). Slice 25 no longer
+   deletes the interim refusal.
    Slice 23b plan written (`...-f-s23b-plan.md`, ΣW 5; STILL_REFUSED deleted, drift test kept;
    assumptions accepted). Runs after slice 21's review. Slice 24 must move or delete
    `cloud_interim_refusal_sends_no_request` when it serves `init`.
