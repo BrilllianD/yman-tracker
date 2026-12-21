@@ -5626,6 +5626,26 @@ fn sent_content_type(request: &common::stub::Seen) -> String {
         .expect("Content-Type header")
 }
 
+/// The first index of `needle` in `haystack`.
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
+}
+
+/// The bytes of the `file` part for `name` in a multipart body: between the
+/// first `\r\n\r\n` after its `filename` and the closing delimiter. Parsed
+/// from the body alone, independently of `src/cloud/attach.rs`.
+fn multipart_part(body: &[u8], boundary: &str, name: &str) -> Vec<u8> {
+    let filename = format!("filename=\"{name}\"");
+    let at = find_bytes(body, filename.as_bytes()).expect("filename in the body");
+    let after = at + filename.len();
+    let start = after + find_bytes(&body[after..], b"\r\n\r\n").expect("part headers end") + 4;
+    let close = format!("\r\n--{boundary}--\r\n");
+    let len = find_bytes(&body[start..], close.as_bytes()).expect("closing delimiter");
+    body[start..start + len].to_vec()
+}
+
 #[test]
 fn cloud_comment_parity() {
     let fx = common::Fx::new();
@@ -7291,6 +7311,90 @@ fn cloud_cat_has_no_size_cap() {
         body.len()
     );
     assert_eq!(stderr(&out), "");
+}
+
+/// Every byte `0x00..=0xff` once, then the invalid UTF-8 sequences the
+/// outline names, a multipart-looking tail, and no trailing newline.
+const ROUND_TRIP: &[u8] = b"\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\
+    \x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f\
+    \x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\
+    \x30\x31\x32\x33\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\x3e\x3f\
+    \x40\x41\x42\x43\x44\x45\x46\x47\x48\x49\x4a\x4b\x4c\x4d\x4e\x4f\
+    \x50\x51\x52\x53\x54\x55\x56\x57\x58\x59\x5a\x5b\x5c\x5d\x5e\x5f\
+    \x60\x61\x62\x63\x64\x65\x66\x67\x68\x69\x6a\x6b\x6c\x6d\x6e\x6f\
+    \x70\x71\x72\x73\x74\x75\x76\x77\x78\x79\x7a\x7b\x7c\x7d\x7e\x7f\
+    \x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\
+    \x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f\
+    \xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xab\xac\xad\xae\xaf\
+    \xb0\xb1\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xbb\xbc\xbd\xbe\xbf\
+    \xc0\xc1\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xcb\xcc\xcd\xce\xcf\
+    \xd0\xd1\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xdb\xdc\xdd\xde\xdf\
+    \xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef\
+    \xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff\xc3\x28\xa0\xa1\xe2\x28\xa1\xf0\x90\x28\xbc\x0d\x0a\x2d\x2d\x78\x0d\x0a";
+
+/// The Slice 20/21 invariant end to end: bytes that are not UTF-8 go up
+/// with cloud `attach`, come back with cloud `cat`, and equal the file and
+/// git mode's round trip.
+#[test]
+fn cloud_key_check_attachment_bytes_round_trip() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("blob.bin"), ROUND_TRIP).unwrap();
+
+    // Up: the part in the multipart body is the file's bytes.
+    let up = Stub::start(vec![
+        task_get("1", detail_with(&[])),
+        attach_post("1", "", uploaded(&["blob.bin"], "")),
+    ]);
+    let out = fx
+        .cloud(&plain, &up)
+        .args(["attach", "1", "blob.bin"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    let seen = up.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    let boundary = multipart_boundary(&sent_content_type(&seen[1])).to_string();
+    let uploaded_bytes = multipart_part(&seen[1].body, &boundary, "blob.bin");
+    assert_eq!(
+        uploaded_bytes,
+        ROUND_TRIP,
+        "uploaded {} bytes, want {}",
+        uploaded_bytes.len(),
+        ROUND_TRIP.len()
+    );
+
+    // Down: the server's copy of those bytes comes back unchanged.
+    let down = Stub::start(vec![
+        task_get("1", detail_with(&["blob.bin"])),
+        attachment_get("1", "blob.bin", file_reply(uploaded_bytes.clone())),
+    ]);
+    let cloud = fx
+        .cloud(&plain, &down)
+        .args(["cat", "1", "BLOB.BIN"])
+        .output()
+        .unwrap();
+    assert_eq!(cloud.status.code(), Some(0), "{}", stderr(&cloud));
+    assert_eq!(stderr(&cloud), "");
+    assert_eq!(cloud.stdout.as_slice(), ROUND_TRIP);
+
+    // Git mode's round trip of the same file is the same bytes.
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    std::fs::write(fx.a.join("blob.bin"), ROUND_TRIP).unwrap();
+    fx.yman(&fx.a)
+        .args(["attach", "1", "blob.bin"])
+        .assert()
+        .success();
+    let git = fx
+        .yman(&fx.a)
+        .args(["cat", "1", "blob.bin"])
+        .output()
+        .unwrap();
+    assert_eq!(git.status.code(), Some(0), "{}", stderr(&git));
+    assert_eq!(git.stdout, cloud.stdout);
 }
 
 #[test]
