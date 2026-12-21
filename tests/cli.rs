@@ -2765,6 +2765,7 @@ fn a_v2_config_with_a_stray_moved_to_still_loads() {
 }
 
 /// The cloud refusal of a build without cloud support (cloud §2.4).
+#[cfg(not(feature = "cloud"))]
 fn unsupported_line(url: &str, project: &str) -> String {
     format!(
         "error: this repository keeps its tasks at {url} (project {project}), and this yman was \
@@ -2773,6 +2774,7 @@ fn unsupported_line(url: &str, project: &str) -> String {
     )
 }
 
+#[cfg(not(feature = "cloud"))]
 const LEFTOVER_LINE: &str = "warning: .yman.toml selects the cloud backend; .yman is left over \
                              from git mode, remove it with: git worktree remove --force .yman";
 
@@ -2948,6 +2950,7 @@ fn backend_git_file_with_unknown_key_warns() {
 }
 
 #[test]
+#[cfg(not(feature = "cloud"))]
 fn backend_cloud_file_refuses_commands_in_a_plain_directory() {
     let fx = Fx::new();
     let plain = fx.tmp.path().join("plain");
@@ -2988,6 +2991,7 @@ fn backend_environment_inside_a_tracker_is_refused() {
 }
 
 #[test]
+#[cfg(not(feature = "cloud"))]
 fn backend_leftover_warning_precedes_the_refusal() {
     let fx = Fx::new();
     fx.yman(&fx.a).arg("init").assert().success();
@@ -3009,6 +3013,7 @@ fn backend_leftover_warning_precedes_the_refusal() {
 }
 
 #[test]
+#[cfg(not(feature = "cloud"))]
 fn backend_missing_variable_notes_name_the_missing_one() {
     let fx = Fx::new();
     let plain = fx.tmp.path().join("plain");
@@ -3069,6 +3074,7 @@ fn backend_missing_variable_notes_name_the_missing_one() {
 /// The walk reads the `.yman.toml` of a linked work tree's main checkout, which
 /// the work tree itself does not hold.
 #[test]
+#[cfg(not(feature = "cloud"))]
 fn backend_matrix_linked_worktree_reads_the_main_checkout_file() {
     let fx = Fx::new();
     let wt = fx.tmp.path().join("wt");
@@ -3178,6 +3184,7 @@ fn backend_matrix_a_single_variable_stays_in_git_mode() {
 /// A file above the repository is never seen: the walk stops at the first
 /// `.git`, so a repository below it keeps running git mode.
 #[test]
+#[cfg(not(feature = "cloud"))]
 fn backend_matrix_the_walk_stops_at_the_first_repository() {
     let fx = Fx::new();
     fx.yman(&fx.a).arg("init").assert().success();
@@ -3209,6 +3216,7 @@ fn backend_matrix_the_walk_stops_at_the_first_repository() {
 /// `refresh --quiet` runs no git process and prints nothing, a detection error
 /// included; without it, the left-over warning comes before the refusal.
 #[test]
+#[cfg(not(feature = "cloud"))]
 fn backend_matrix_quiet_refresh_is_silent() {
     let fx = Fx::new();
     fx.yman(&fx.a).arg("init").assert().success();

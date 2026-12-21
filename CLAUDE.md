@@ -64,12 +64,15 @@ past it, bump it in its own `ci:` commit that also fixes any new clippy lints.
 The dependency list is deliberately short and should stay that way.
 `clap_complete` and `clap_mangen` earn their place because completions and man
 pages generated from `src/cli.rs` cannot drift from it. There is no `regex`
-(folder names, `t.md` titles and `d.md` headers are parsed by hand), no
-`serde_json` (every `--json` output is written by `src/json.rs`, which escapes
-and assembles it by hand) and no YAML crate (`m.yml` goes through
-`src/yml.rs`, whose writer is byte-compatible with the `serde_yaml` output it
-replaced, except the differences listed in `src/yml.rs`). Adding a crate needs
-a reason beyond convenience.
+(folder names, `t.md` titles and `d.md` headers are parsed by hand), no YAML
+crate (`m.yml` goes through `src/yml.rs`, whose writer is byte-compatible with
+the `serde_yaml` output it replaced, except the differences listed in
+`src/yml.rs`) and `serde_json` is used only for cloud HTTP bodies, behind the
+`cloud` feature; every `--json` output is still written by `src/json.rs`.
+`ureq` (rustls with the platform verifier, no OpenSSL) and `serde_json` are
+optional, enabled by the default `cloud` feature; `--no-default-features` must
+build the git-mode tree with neither, and every cloud-only module is
+`#[cfg(feature = "cloud")]`. Adding a crate needs a reason beyond convenience.
 
 ## Git conventions
 

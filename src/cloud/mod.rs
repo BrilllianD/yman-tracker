@@ -5,8 +5,9 @@
 //! module reads the file and the linked work tree's git metadata by hand: no
 //! `repo` or `git` code and no git process run before the fork in `main`.
 //!
-//! This build carries no cloud client yet, so [`dispatch`] refuses every cloud
-//! command with the §2.4 line.
+//! Without the `cloud` feature [`dispatch`] refuses every cloud command with
+//! the §2.4 line; with it, it refuses with the not-yet line until each
+//! command's cloud arm lands.
 
 use crate::cli::Cmd;
 use anyhow::{Result, anyhow, bail};
@@ -16,7 +17,15 @@ use std::path::{Path, PathBuf};
 /// walk reached a repository that still holds a `.yman` work tree.
 #[derive(Debug)]
 pub struct Target {
+    #[cfg_attr(
+        all(feature = "cloud", not(test)),
+        expect(dead_code, reason = "read by the cloud client from Slice 8")
+    )]
     pub url: String,
+    #[cfg_attr(
+        all(feature = "cloud", not(test)),
+        expect(dead_code, reason = "read by the cloud client from Slice 8")
+    )]
     pub project: String,
     pub leftover: bool,
 }
@@ -112,14 +121,32 @@ fn check_url(source: &str, url: &str) -> Result<()> {
     if bad {
         return Err(invalid_url(source, url));
     }
-    let host = match authority.rsplit_once(':') {
-        Some((host, port)) => {
-            if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {
-                return Err(invalid_url(source, url));
-            }
-            host
+    let host = if authority.starts_with('[') {
+        let close = authority
+            .find(']')
+            .ok_or_else(|| invalid_url(source, url))?;
+        if close == 1 {
+            return Err(invalid_url(source, url));
         }
-        None => authority,
+        let after = &authority[close + 1..];
+        let port_ok = match after.strip_prefix(':') {
+            Some(port) => !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()),
+            None => after.is_empty(),
+        };
+        if !port_ok {
+            return Err(invalid_url(source, url));
+        }
+        &authority[..=close]
+    } else {
+        match authority.rsplit_once(':') {
+            Some((host, port)) => {
+                if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {
+                    return Err(invalid_url(source, url));
+                }
+                host
+            }
+            None => authority,
+        }
     };
     if host.is_empty() || (scheme == "http" && host != "localhost" && host != "127.0.0.1") {
         return Err(invalid_url(source, url));
@@ -282,9 +309,8 @@ pub fn missing_var_note(err: &anyhow::Error) -> Option<&'static str> {
     )
 }
 
-/// Refuse every cloud command with the §2.4 line. The table is exhaustive on
-/// purpose: a new command must decide what cloud mode does with it (cloud §9.2
-/// rule 4).
+/// Refuse every cloud command. The table is exhaustive on purpose: a new
+/// command must decide what cloud mode does with it (cloud §9.2 rule 4).
 pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
     let quiet = matches!(&cmd, Cmd::Refresh(a) if a.quiet);
     if target.leftover && !quiet {
@@ -295,39 +321,40 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         Cmd::Guide | Cmd::Completions(_) | Cmd::Man(_) | Cmd::MergeDriver(_) => {
             unreachable!("main answers documentation commands and merge-driver before detection")
         }
-        Cmd::Init(_)
-        | Cmd::Add(_)
-        | Cmd::Ls(_)
-        | Cmd::Show(_)
-        | Cmd::Plan(_)
-        | Cmd::Edit(_)
-        | Cmd::Set(_)
-        | Cmd::Start(_)
-        | Cmd::Done(_)
-        | Cmd::Move(_)
-        | Cmd::Cancel(_)
-        | Cmd::Reopen(_)
-        | Cmd::Prio(_)
-        | Cmd::Rm(_)
-        | Cmd::Attach(_)
-        | Cmd::Detach(_)
-        | Cmd::Cat(_)
-        | Cmd::Comment(_)
-        | Cmd::Decide(_)
-        | Cmd::Decisions(_)
-        | Cmd::Path(_)
-        | Cmd::Tags(_)
-        | Cmd::State(_)
-        | Cmd::Log(_)
-        | Cmd::Status(_)
-        | Cmd::Refresh(_)
-        | Cmd::Hooks(_)
-        | Cmd::Sync(_)
-        | Cmd::Git(_) => Err(unsupported(target)),
+        Cmd::Init(_) => Err(refuse(target, "init")),
+        Cmd::Add(_) => Err(refuse(target, "add")),
+        Cmd::Ls(_) => Err(refuse(target, "ls")),
+        Cmd::Show(_) => Err(refuse(target, "show")),
+        Cmd::Plan(_) => Err(refuse(target, "plan")),
+        Cmd::Edit(_) => Err(refuse(target, "edit")),
+        Cmd::Set(_) => Err(refuse(target, "set")),
+        Cmd::Start(_) => Err(refuse(target, "start")),
+        Cmd::Done(_) => Err(refuse(target, "done")),
+        Cmd::Move(_) => Err(refuse(target, "move")),
+        Cmd::Cancel(_) => Err(refuse(target, "cancel")),
+        Cmd::Reopen(_) => Err(refuse(target, "reopen")),
+        Cmd::Prio(_) => Err(refuse(target, "prio")),
+        Cmd::Rm(_) => Err(refuse(target, "rm")),
+        Cmd::Attach(_) => Err(refuse(target, "attach")),
+        Cmd::Detach(_) => Err(refuse(target, "detach")),
+        Cmd::Cat(_) => Err(refuse(target, "cat")),
+        Cmd::Comment(_) => Err(refuse(target, "comment")),
+        Cmd::Decide(_) => Err(refuse(target, "decide")),
+        Cmd::Decisions(_) => Err(refuse(target, "decisions")),
+        Cmd::Path(_) => Err(refuse(target, "path")),
+        Cmd::Tags(_) => Err(refuse(target, "tags")),
+        Cmd::State(_) => Err(refuse(target, "state")),
+        Cmd::Log(_) => Err(refuse(target, "log")),
+        Cmd::Status(_) => Err(refuse(target, "status")),
+        Cmd::Refresh(_) => Err(refuse(target, "refresh")),
+        Cmd::Hooks(_) => Err(refuse(target, "hooks")),
+        Cmd::Sync(_) => Err(refuse(target, "sync")),
+        Cmd::Git(_) => Err(refuse(target, "git")),
     }
 }
 
-fn unsupported(target: &Target) -> anyhow::Error {
+#[cfg(not(feature = "cloud"))]
+fn refuse(target: &Target, _cmd: &str) -> anyhow::Error {
     anyhow!(
         "this repository keeps its tasks at {} (project {}), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker",
         target.url,
@@ -335,10 +362,20 @@ fn unsupported(target: &Target) -> anyhow::Error {
     )
 }
 
+#[cfg(feature = "cloud")]
+fn refuse(_target: &Target, cmd: &str) -> anyhow::Error {
+    anyhow!(
+        "yman {cmd} is not supported in cloud mode by yman {} yet",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use crate::cli::Cli;
+    use clap::{CommandFactory, Parser};
+    use std::collections::{BTreeSet, HashMap};
     use std::fs;
     use tempfile::TempDir;
 
@@ -479,6 +516,8 @@ mod tests {
             "https://t.example.com:8443",
             "http://127.0.0.1:9",
             "http://localhost",
+            "https://[::1]",
+            "https://[::1]:8443",
         ] {
             check_url("YMAN_URL", url).unwrap_or_else(|e| panic!("{url}: {e}"));
         }
@@ -495,6 +534,11 @@ mod tests {
             "ftp://t.example.com",
             "https://t.example.com:abc",
             "https://t.example.com:",
+            "https://[::1",
+            "https://[]",
+            "https://[::1]x",
+            "https://[::1]:",
+            "http://[::1]:9",
         ] {
             let err = check_url("YMAN_URL", url).unwrap_err().to_string();
             assert_eq!(
@@ -704,5 +748,92 @@ mod tests {
         assert_eq!(half_set(false, true), Some(NOTE_PROJECT_ONLY));
         assert_eq!(half_set(true, true), None);
         assert_eq!(half_set(false, false), None);
+    }
+
+    #[cfg(feature = "cloud")]
+    fn refusal_line(cmd: &str) -> String {
+        format!(
+            "yman {cmd} is not supported in cloud mode by yman {} yet",
+            env!("CARGO_PKG_VERSION")
+        )
+    }
+
+    #[cfg(not(feature = "cloud"))]
+    fn refusal_line(_cmd: &str) -> String {
+        "this repository keeps its tasks at https://t.example.test (project LGT), and this yman \
+         was built without cloud support; reinstall without --no-default-features: cargo install \
+         yman-tracker"
+            .to_string()
+    }
+
+    #[test]
+    fn dispatch_refuses_every_command() {
+        let target = Target {
+            url: "https://t.example.test".to_string(),
+            project: "LGT".to_string(),
+            leftover: false,
+        };
+        let table: &[(&str, &[&str])] = &[
+            ("init", &["init"]),
+            ("add", &["add", "T"]),
+            ("ls", &["ls"]),
+            ("show", &["show", "1"]),
+            ("plan", &["plan", "1"]),
+            ("edit", &["edit", "1"]),
+            ("set", &["set", "1", "--title", "x"]),
+            ("start", &["start", "1"]),
+            ("done", &["done", "1"]),
+            ("move", &["move", "1", "done"]),
+            ("cancel", &["cancel", "1"]),
+            ("reopen", &["reopen", "1"]),
+            ("prio", &["prio", "1", "5"]),
+            ("rm", &["rm", "1"]),
+            ("attach", &["attach", "1", "file"]),
+            ("detach", &["detach", "1", "name"]),
+            ("cat", &["cat", "1", "name"]),
+            ("comment", &["comment", "1"]),
+            (
+                "decide",
+                &[
+                    "decide",
+                    "1",
+                    "-m",
+                    "x",
+                    "--why",
+                    "y",
+                    "--evidence",
+                    "inferred: z",
+                ],
+            ),
+            ("decisions", &["decisions"]),
+            ("path", &["path", "1"]),
+            ("tags", &["tags"]),
+            ("state", &["state"]),
+            ("log", &["log"]),
+            ("status", &["status"]),
+            ("refresh", &["refresh"]),
+            ("hooks", &["hooks", "status"]),
+            ("sync", &["sync"]),
+            ("git", &["git", "status"]),
+        ];
+
+        for (name, argv) in table {
+            let cli = Cli::try_parse_from(["yman"].iter().copied().chain(argv.iter().copied()))
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let err = dispatch(&target, cli.cmd).unwrap_err().to_string();
+            assert_eq!(err, refusal_line(name), "{name}");
+        }
+
+        let command = Cli::command();
+        let names: BTreeSet<&str> = command
+            .get_subcommands()
+            .map(|c| c.get_name())
+            .filter(|n| !["guide", "completions", "man", "merge-driver"].contains(n))
+            .collect();
+        let table_names: BTreeSet<&str> = table.iter().map(|(name, _)| *name).collect();
+        assert_eq!(table_names, names);
+
+        let quiet = Cli::try_parse_from(["yman", "refresh", "--quiet"]).unwrap();
+        dispatch(&target, quiet.cmd).unwrap();
     }
 }

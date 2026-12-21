@@ -11,6 +11,12 @@ Git 2.42 or newer; yman does not check the version, and the test suite runs
 against the git of CI's `ubuntu-latest` image. Building needs Rust 1.89
 (`rust-version` in `Cargo.toml`; the per-clone lock uses `std::fs::File::lock`).
 
+The default build carries the `cloud` feature (`ureq` with rustls; `ring` needs
+a C compiler, no OpenSSL). `cargo install yman-tracker --no-default-features`
+builds git mode only, with no HTTP, TLS or JSON crate, and refuses a cloud
+configuration with the `--no-default-features` line of
+[errors.md](errors.md#pinned-messages).
+
 `yman` runs `git` as a subprocess; without it, every command fails with
 `git not found in PATH` except `guide`, `completions` and `man`, which are
 answered before any git process runs. The current directory must be inside the project's git

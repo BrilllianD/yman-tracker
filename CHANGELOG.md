@@ -19,6 +19,10 @@ under [Releasing](README.md#releasing) in the README.
 - A `.yman.toml` with `backend = "cloud"`, or `YMAN_URL` and `YMAN_PROJECT` outside a git-mode
   tracker, select the cloud backend; this build refuses it with exit 1 instead of falling back to
   git mode.
+- The `cloud` cargo feature, on by default, adds `ureq` (rustls with the platform certificate
+  verifier) and `serde_json`; with it a cloud configuration answers `yman <cmd> is not supported
+  in cloud mode by yman <version> yet` until the commands land. `--no-default-features` keeps the
+  old dependency set and the `--no-default-features` refusal.
 
 ## [0.12.0] - 2026-12-20
 
