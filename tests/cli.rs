@@ -2914,6 +2914,24 @@ fn backend_invalid_toml_is_one_line() {
 }
 
 #[test]
+fn backend_unreadable_toml_is_refused() {
+    let fx = Fx::new();
+    let cfg = fx.a.join(".yman.toml");
+    std::fs::write(&cfg, b"\xff").unwrap();
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: cannot read {}: stream did not contain valid UTF-8\n",
+            cfg.display()
+        )
+    );
+}
+
+#[test]
 fn backend_git_file_with_unknown_key_warns() {
     let fx = Fx::new();
     fx.yman(&fx.a).arg("init").assert().success();
@@ -3020,6 +3038,11 @@ fn backend_missing_variable_notes_name_the_missing_one() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).starts_with("error: not inside a git repository"),
+        "{}",
+        stderr(&out)
+    );
     assert_eq!(stderr(&out).lines().last(), Some(project_only));
 
     let out = fx.yman(&plain).arg("ls").output().unwrap();
@@ -3034,7 +3057,13 @@ fn backend_missing_variable_notes_name_the_missing_one() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
-    assert!(!stderr(&out).contains("note:"), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "{}\n",
+            unsupported_line("https://tracker.example.test", "LGT")
+        )
+    );
 }
 
 /// The walk reads the `.yman.toml` of a linked work tree's main checkout, which

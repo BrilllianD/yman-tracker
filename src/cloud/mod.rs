@@ -113,8 +113,13 @@ fn check_url(source: &str, url: &str) -> Result<()> {
         return Err(invalid_url(source, url));
     }
     let host = match authority.rsplit_once(':') {
-        Some((host, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => host,
-        _ => authority,
+        Some((host, port)) => {
+            if port.is_empty() || !port.chars().all(|c| c.is_ascii_digit()) {
+                return Err(invalid_url(source, url));
+            }
+            host
+        }
+        None => authority,
     };
     if host.is_empty() || (scheme == "http" && host != "localhost" && host != "127.0.0.1") {
         return Err(invalid_url(source, url));
@@ -488,6 +493,8 @@ mod tests {
             "https://",
             "",
             "ftp://t.example.com",
+            "https://t.example.com:abc",
+            "https://t.example.com:",
         ] {
             let err = check_url("YMAN_URL", url).unwrap_err().to_string();
             assert_eq!(
