@@ -8879,13 +8879,16 @@ fn agent_docs_match_the_binary() {
     for (name, sub) in &nested {
         subs.entry(name.clone()).or_default().insert(sub.clone());
     }
-    for line in guide.lines() {
-        if line.starts_with([' ', '\t']) {
-            check_yman_words(line, &names, &subs);
+    for paragraph in guide.split("\n\n") {
+        for line in paragraph.lines() {
+            if line.starts_with([' ', '\t']) {
+                check_yman_words(line, &names, &subs);
+            }
         }
-        // Pair backticks per line: one stray backtick on a line must not
+        // Pair backticks per paragraph (blank-line separated): a code span
+        // may wrap a line break, and a line with one stray backtick must not
         // shift every later span to the text between real spans.
-        for span in backtick_spans(line) {
+        for span in backtick_spans(paragraph) {
             check_yman_words(span, &names, &subs);
         }
     }
@@ -8904,8 +8907,14 @@ fn agent_docs_match_the_binary() {
         );
     }
 
-    // Part D: every cloud error literal is in docs/errors.md.
-    let errors = flatten_ws(&read("docs/errors.md").replace("\\|", "|"));
+    // Part D: every cloud error literal is in docs/errors.md, and every
+    // `Unreachable::new(format!(...))` message matches a documented span.
+    let errors_doc = read("docs/errors.md");
+    let errors = flatten_ws(&errors_doc.replace("\\|", "|"));
+    let shapes: BTreeSet<String> = backtick_spans(&errors_doc)
+        .into_iter()
+        .map(placeholder_shape)
+        .collect();
     let mut files = vec![Path::new(root).join("src/main.rs")];
     for entry in std::fs::read_dir(Path::new(root).join("src/cloud")).unwrap() {
         let path = entry.unwrap().path();
@@ -8914,6 +8923,7 @@ fn agent_docs_match_the_binary() {
         }
     }
     let mut checked = 0;
+    let mut formats = 0;
     for path in &files {
         let text = std::fs::read_to_string(path).unwrap();
         let product = product_code(&text);
@@ -8927,8 +8937,21 @@ fn agent_docs_match_the_binary() {
                 );
             }
         }
+        for message in format_literals(product, "Unreachable::new(format!(") {
+            formats += 1;
+            let shape = placeholder_shape(&message);
+            assert!(
+                shapes.contains(&shape),
+                "{}: format! message {message:?} has no docs/errors.md row",
+                path.display()
+            );
+        }
     }
     assert!(checked > 50, "scanned only {checked} cloud error literals");
+    assert!(
+        formats >= 3,
+        "scanned only {formats} cloud format! messages"
+    );
 
     // Part E: the guide's exit table holds every code the binary's own
     // `Exit codes:` line lists, and the code that line calls the merge code
@@ -8937,26 +8960,30 @@ fn agent_docs_match_the_binary() {
         .lines()
         .find(|l| l.trim_start().starts_with("Exit codes:"))
         .expect("help has no `Exit codes:` line");
-    let codes: Vec<(char, String)> = exit_line
+    let codes: Vec<(String, String)> = exit_line
         .split_once(':')
         .expect("exit line has no colon")
         .1
         .split(',')
         .filter_map(|part| {
             let part = part.trim().trim_end_matches('.');
-            let mut chars = part.chars();
-            let code = chars.next()?;
-            code.is_ascii_digit()
-                .then(|| (code, chars.as_str().trim().to_string()))
+            let code: String = part.chars().take_while(char::is_ascii_digit).collect();
+            if code.is_empty() {
+                return None;
+            }
+            let meaning = part[code.len()..].trim().to_string();
+            Some((code, meaning))
         })
         .collect();
     assert!(codes.len() >= 6, "parsed exit codes {codes:?}");
+    let table = guide_exit_block(&guide);
     for (code, meaning) in &codes {
-        let row = guide
-            .lines()
+        let row = table
+            .iter()
             .find(|l| {
                 let t = l.trim_start();
-                t.starts_with(*code) && t[1..].starts_with("  ")
+                let digits: String = t.chars().take_while(char::is_ascii_digit).collect();
+                t[digits.len()..].starts_with("  ") && &digits == code
             })
             .unwrap_or_else(|| panic!("docs/agents.md exit table lacks {code}: {meaning}"));
         if meaning.contains("merge") {
@@ -8972,6 +8999,18 @@ fn agent_docs_match_the_binary() {
 /// searched by a phrase that a line break split.
 fn flatten_ws(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The lines under the guide's exit-codes heading, up to the next heading.
+fn guide_exit_block(guide: &str) -> Vec<&str> {
+    let mut lines = guide
+        .lines()
+        .skip_while(|l| !l.starts_with('#') || !l.to_ascii_lowercase().contains("exit codes"));
+    assert!(
+        lines.next().is_some(),
+        "docs/agents.md has no exit-codes heading"
+    );
+    lines.take_while(|l| !l.starts_with('#')).collect()
 }
 
 /// The README's `### Scripts and agents` section, up to the next heading.
@@ -9137,16 +9176,86 @@ fn collect_yman_vars(dir: &Path, out: &mut BTreeSet<String>) {
     }
 }
 
+/// The string literal argument of every `needle` in `text`, where `needle`
+/// ends at the opening parenthesis of a `format!`-like macro.
+fn format_literals(text: &str, needle: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find(needle) {
+        let at = from + at;
+        let mut j = at + needle.len();
+        while matches!(text.as_bytes().get(j), Some(b) if b.is_ascii_whitespace()) {
+            j += 1;
+        }
+        if let Some((literal, end)) = string_literal_at(text, j) {
+            out.push(literal);
+            from = end;
+        } else {
+            from = at + needle.len();
+        }
+    }
+    out
+}
+
+/// A message template with every `{...}` and `<...>` placeholder replaced by
+/// `{}`, so a `format!` argument and the docs/errors.md span that describes it
+/// compare equal.
+fn placeholder_shape(text: &str) -> String {
+    let mut out = String::new();
+    let mut braces = 0u32;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                if braces == 0 {
+                    out.push_str("{{");
+                }
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+                if braces == 0 {
+                    out.push_str("}}");
+                }
+            }
+            '{' => {
+                if braces == 0 {
+                    out.push_str("{}");
+                }
+                braces += 1;
+            }
+            '}' => braces = braces.saturating_sub(1),
+            '<' if braces == 0 => {
+                let name: String = chars
+                    .clone()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.is_empty() && chars.clone().nth(name.len()) == Some('>') {
+                    for _ in 0..=name.len() {
+                        chars.next();
+                    }
+                    out.push_str("{}");
+                } else {
+                    out.push('<');
+                }
+            }
+            c if braces == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Every string literal that starts a `bail!` or `anyhow!` in `text`. A
 /// same-file `const NAME: &str = "..."` argument is resolved; any other
 /// non-literal argument panics, so a message is never skipped in silence.
 ///
 /// Messages built with `format!` outside the macro are not `bail!`/`anyhow!`
 /// literals and this scan does not see them: `Unreachable::new(format!(...))`
-/// in `src/cloud/client.rs` and the `Failure::Unreachable` reasons beside it.
-/// Their text is documented in `docs/errors.md` under the `cannot reach` and
-/// `<url> failed` rows, which `agent_surfaces_list_exit_5` and the docs site
-/// keep honest.
+/// in `src/cloud/client.rs` and the `Failure::Unreachable` proxy suffix beside
+/// it. Part D checks the `Unreachable::new` templates by shape against the
+/// backtick spans of `docs/errors.md` (the `cannot reach` and `<url> failed`
+/// rows); the proxy suffix is prose in the `cannot reach` row.
 fn error_literals(text: &str) -> Vec<String> {
     let consts = string_consts(text);
     let bytes = text.as_bytes();
