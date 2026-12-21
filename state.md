@@ -10,20 +10,22 @@ Second and third reviews are paused.
 
 - Slices 1-5 done, pushed, reviewed (#115, #124 closed). Slice 5: 70a5187, a513e8b, fix wave
   59b5662; findings `2026-12-20-cloud-f-s5-findings.md`, re-review `...-f-s5-rereview.md`.
-- Carry into slice 8 (client), unless slice 6 plan folds it: F7, `check_url` rejects a bare IPv6 host `https://[::1]` since 59b5662;
+- F7 folded into slice 6 task 1 step 7: `check_url` rejects a bare IPv6 host `https://[::1]` since 59b5662;
   split a bracketed host before the port check, add it to the accept matrix.
 - Pre-existing: clippy warns `package.homepage` redundant (Cargo.toml:9); out of slice scope.
 - Flaky: one unnamed `tests/cli.rs` failure in 1 of 10 full runs on 2026-12-21, not reproduced.
 
 ## Next
-1. P2: slice 6 map `2026-12-21-cloud-f-s6-plan-map.md` done; designer writing
-   `2026-12-21-cloud-f-s6-plan.md`. Then slice 6 implementers, slice 7 onwards (feature `cloud`, crates, CLAUDE.md amendment for
+1. P2: slice 6 plan `2026-12-21-cloud-f-s6-plan.md` ready (ureq =3.5.2, serde_json 1.0.157,
+   feature `cloud` default; 8-check gate). Task 1 implementer running. Then task 2, review, slice 7 onwards (feature `cloud`, crates, CLAUDE.md amendment for
    U1/U3 loopback-only tests).
 2. Ask the user U4 (token storage) before slice 9, U8 (git-mode refusal wording for `login` and
    `init --cloud`) before slices 10 and 24, U9 (inbox subcommand `read`) before slice 25.
 3. At the end: a merge of feat/cloud into main approved by the user, then release 0.13.0.
 
 ## Decisions already taken
+- Slice 6 dead-code (user, 2026-12-21): self-removing `cfg_attr(feature = "cloud", expect(dead_code))`
+  on `Target.url`/`project` allowed for slices 6-7; slice 8 removes it.
 - U1: `ureq` + `rustls` + platform-verifier, `serde_json` for HTTP bodies only.
 - U2: cargo feature `cloud` on by default. U3: test server is a loopback `std::net` stub on
   127.0.0.1:0; the CLAUDE.md no-network rule becomes loopback-only. U5: `rpassword`.
