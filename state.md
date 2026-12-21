@@ -23,9 +23,11 @@ Second and third reviews are paused.
    `2026-12-21-cloud-f-s6-rereview.md`). Slice 7 (loopback stub) closed: 69f788f, aabadb1, a04d0d9 (F4 comment), re-reviewed.
    Slice 8 (client, exit 5, cloud status, #117 done): plan `2026-12-21-cloud-f-s8-plan.md`;
    Task 1 4fd7d73, Task 2 32474b2, flake fix 036e3f1 (slice 7 F3), all pushed, gates green.
-   Reviewer running over a04d0d9..036e3f1; findings go to `...-f-s8-findings.md`. Then slice 9 (U4 first).
-   Plan's 6 open questions run on its assumptions (3 requests incl. /meta; two-space tasks line;
-   no token = 401 line); user may override. Exit 5 docs land in slice 15: run it before merging to main.
+   Review approved, 3 minor findings (`...-f-s8-findings.md`); fix wave running, then scoped re-review.
+   Slice 9 (token storage): scout writing `...-f-s9-plan-map.md`; designer next.
+   Slice 8 plan's 6 open questions ran on its assumptions; user may still override.
+   Exit 5 docs land in slice 15: run it before merging to main.
+   User answered U4 (0600 credentials.toml, no keyring), U5 (rpassword) and U8 (wording as written) on 2026-12-21.
 2. Ask the user U4 (token storage) before slice 9, U8 (git-mode refusal wording for `login` and
    `init --cloud`) before slices 10 and 24, U9 (inbox subcommand `read`) before slice 25.
 3. At the end: a merge of feat/cloud into main approved by the user, then release 0.13.0.
