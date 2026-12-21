@@ -7,6 +7,7 @@
 
 use crate::cloud::{env_var, invalid_toml};
 use anyhow::{Result, anyhow, bail};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// The token for `url`, sources in cloud §3 order.
@@ -51,13 +52,18 @@ pub fn path(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
 /// before the read, so an insecure file's text is never loaded.
 pub fn load(path: &Path) -> Result<Option<toml::Table>> {
     let display = path.display();
-    let meta = match std::fs::metadata(path) {
-        Ok(meta) => meta,
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => bail!("cannot read {display}: {e}"),
     };
+    let meta = file
+        .metadata()
+        .map_err(|e| anyhow!("cannot read {display}: {e}"))?;
     check_private(path, &meta)?;
-    let text = std::fs::read_to_string(path).map_err(|e| anyhow!("cannot read {display}: {e}"))?;
+    let mut text = String::new();
+    file.read_to_string(&mut text)
+        .map_err(|e| anyhow!("cannot read {display}: {e}"))?;
     let table: toml::Table =
         toml::from_str(&text).map_err(|e| invalid_toml(&display.to_string(), &e))?;
     Ok(Some(table))

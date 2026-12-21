@@ -608,6 +608,38 @@ fn cloud_yman_token_skips_an_insecure_file() {
 }
 
 #[test]
+fn cloud_credentials_that_cannot_be_read_are_refused() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+    let path = credentials_path(&fx);
+    // Passes the mode check on Unix (0700), then fails to read: a directory.
+    std::fs::create_dir_all(&path).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env_remove("YMAN_TOKEN")
+        .arg("status")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert!(
+        stderr(&out).starts_with(&format!("error: cannot read {path}: ")),
+        "{}",
+        stderr(&out)
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
+
+#[test]
 fn cloud_malformed_credentials_do_not_leak_the_token() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
