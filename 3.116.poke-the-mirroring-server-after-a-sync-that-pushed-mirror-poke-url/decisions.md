@@ -38,3 +38,11 @@ why: the server contract names yman sync only; autosync pushes on every mutating
 evidence: measured: git-mirror.md section 5 text 'after a yman sync that exits 0 and pushed at least one commit'
 result: open
 
+## 2026-12-21T12:50:08Z — Bronnikov Aleksandr
+
+phase: -
+decision: Task 1's planted 2xx defect used the 'any response succeeds' form
+why: the literal any-2xx mutation still fails a 500 answer, so the plan's named 500 check stayed green; the plan's parenthetical 'or any response at all' is the form that turns it red
+evidence: measured: cargo test --test cloud a_poke_answered_500_warns_and_sync_exits_0 red under any-response-success, green on revert
+result: open
+
