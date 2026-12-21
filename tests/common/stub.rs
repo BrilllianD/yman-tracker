@@ -64,7 +64,7 @@ pub struct Stub {
 impl Stub {
     /// Bind a loopback port and serve `script` in the order given.
     pub fn start(script: Vec<Exchange>) -> Stub {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("stub binds 127.0.0.1:0");
+        let listener = bind_unrefused();
         let addr = listener.local_addr().expect("stub local address");
         let seen = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
@@ -116,8 +116,32 @@ impl Drop for Stub {
 pub fn refused_url() -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind 127.0.0.1:0");
     let addr = listener.local_addr().expect("local address");
+    // Record the port before freeing it, so no stub in this process can
+    // bind it in between (the kernel may hand a just-freed port out again).
+    refused_ports().push(addr.port());
     drop(listener);
     format!("http://{addr}")
+}
+
+/// Ports handed out by `refused_url` in this test process.
+fn refused_ports() -> std::sync::MutexGuard<'static, Vec<u16>> {
+    static PORTS: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+    PORTS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Bind `127.0.0.1:0`, skipping any port `refused_url` promised stays
+/// closed. A skipped listener is held until the end so the next bind cannot
+/// return the same port.
+fn bind_unrefused() -> TcpListener {
+    let mut skipped = Vec::new();
+    loop {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("stub binds 127.0.0.1:0");
+        let port = listener.local_addr().expect("stub local address").port();
+        if !refused_ports().contains(&port) {
+            return listener;
+        }
+        skipped.push(listener);
+    }
 }
 
 fn serve(
