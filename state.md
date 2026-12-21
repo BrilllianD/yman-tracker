@@ -42,8 +42,10 @@ Second and third reviews are paused.
    Slice 20 CLOSED: 3a879db (cloud attach, detach), fix a0a8815; re-review approved.
    Slice 22 closed: e53a41a, 2e3e8a2; review approved, one minor finding F1 (needless /actors read
    for commit lines) folded into slice 23a Task 1. Findings `...-f-s22-findings.md`.
-   Slice 23a pushed: e2293f5 (cloud edit + s22 F1), 859111d (key check). Reviewer running over
-   2e3e8a2..859111d; then fix wave, re-review, then 23b designer and slice 21 implementer.
+   Slice 23a closed: e2293f5, 859111d; review approved, three minor findings (docs temp-file name,
+   "when the file still exists", stale TempFile comment) folded into the 23b plan.
+   Slice 21 Task 1 (cloud cat) implementer running (report `...-f-s21-task1-report.md`).
+   Slice 23b designer writing `...-f-s23b-plan.md`.
    Slice 23 split (ΣW 6) into 23a (cloud edit, ΣW 5, Depends on 22) and 23b (add -e, comment -e,
    ΣW 3); rulings in `...-f-s23-design-notes.md`; 23a plan written (`...-f-s23a-plan.md`, ΣW 5;
    assumptions accepted: server body_md from a 409 is not shown; PATCH goes to the id as typed).
