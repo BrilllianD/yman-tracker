@@ -2574,8 +2574,9 @@ fn cloud_read_parity_with_git_mode_for_one_task() {
     let git_plan_text = git(&["plan", "1"]);
 
     // The server's answers are built from git mode's own values, so the only
-    // difference left between the two outputs is the cloud keys. The times go
-    // back out with a non-zero offset: a time not normalised to UTC differs.
+    // difference left between the two outputs is the cloud keys. The task
+    // times go back out with a non-zero offset, and so does the comment's
+    // time: a time not normalised to UTC differs.
     let shown: serde_json::Value = serde_json::from_str(&stdout(&git_show)).unwrap();
     let text = |key: &str| shown[key].as_str().expect(key).to_string();
     let offset = |hours: i32, ts: &str| {
@@ -2595,8 +2596,9 @@ fn cloud_read_parity_with_git_mode_for_one_task() {
         .as_str()
         .expect("a comment")
         .to_string();
+    let comment_at = offset(5, &comment_ts);
     let comment = format!(
-        r#"{{"author_id":null,"author_raw":"Test A","body_md":"one line","created_at":"{comment_ts}"}}"#
+        r#"{{"author_id":null,"author_raw":"Test A","body_md":"one line","created_at":"{comment_at}"}}"#
     );
 
     let row = server_row("1", "LGT", "Fix login", "done", 2, "bug", &dir)
@@ -5631,4 +5633,87 @@ fn cloud_tags_and_state_retry_and_exit_5() {
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
     assert_eq!(stdout(&out), "");
     assert!(stderr(&out).starts_with("error: "), "{}", stderr(&out));
+}
+
+#[test]
+fn cloud_key_check_every_write_keeps_one_key_per_call() {
+    // The shared write scope's key check. A write whose first attempt dies
+    // before any response is retried once with the same Idempotency-Key, so
+    // the server sees one logical write; a second call mints a new key, so a
+    // replay is never answered with the previous write. Every cloud write of
+    // slices 16-19b is a row; `attach` (slice 20) adds its own.
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let bulk_changes = [DONE_CHANGES.to_string(), DONE_CHANGES.to_string()];
+    let rows: Vec<(&[&str], Exchange)> = vec![
+        (
+            &["add", "T"],
+            post_add(created("15", "todo/2.15.fix-login")),
+        ),
+        (
+            &["set", "14", "--title", "x"],
+            patch_14(patched(r#"{"title":["Old","x"]}"#, false, "")),
+        ),
+        (
+            &["done", "14"],
+            verb_post("14", "done", patched(DONE_CHANGES, false, "")),
+        ),
+        (
+            &["done", "14", "15"],
+            bulk_post(bulk_answer(
+                &[set_row("14"), set_row("15")],
+                &bulk_changes,
+                "",
+                None,
+            )),
+        ),
+        (
+            &["comment", "14", "-m", "x"],
+            comment_post("14", comment_created("x")),
+        ),
+        (&["rm", "14", "-f"], task_delete("14", removed(""))),
+        (
+            &["tags", "rename", "a", "b"],
+            tags_rename_post(tags_edited(1)),
+        ),
+        (&["tags", "rm", "a", "-f"], tags_remove_post(tags_edited(2))),
+        (&["state", "set", "-m", "x"], state_put(state_view("x"))),
+    ];
+
+    let mut first_keys = Vec::new();
+    for (argv, success) in rows {
+        // The first attempt is read and dropped without an answer: the retry
+        // case. The second stub answers the same write once.
+        let mut reset = success.clone();
+        reset.reply = Reply::Close;
+        let retried = Stub::start(vec![reset, success.clone()]);
+        let once = Stub::start(vec![success]);
+
+        let out = fx.cloud(&plain, &retried).args(argv).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{argv:?}: {}", stderr(&out));
+        assert_eq!(stderr(&out), "", "{argv:?}");
+        let seen = retried.seen();
+        assert_eq!(seen.len(), 2, "{argv:?}: {seen:?}");
+        let first = sent_key(&seen[0]);
+        assert_key_format(&first);
+        assert_eq!(sent_key(&seen[1]), first, "{argv:?}");
+        first_keys.push(first);
+
+        let plain_out = fx.cloud(&plain, &once).args(argv).output().unwrap();
+        assert_eq!(
+            plain_out.status.code(),
+            Some(0),
+            "{argv:?}: {}",
+            stderr(&plain_out)
+        );
+        assert_eq!(stdout(&out), stdout(&plain_out), "{argv:?}");
+    }
+
+    // A new call never reuses the key of an earlier one.
+    for (i, key) in first_keys.iter().enumerate() {
+        for other in &first_keys[i + 1..] {
+            assert_ne!(key, other, "{key}");
+        }
+    }
 }
