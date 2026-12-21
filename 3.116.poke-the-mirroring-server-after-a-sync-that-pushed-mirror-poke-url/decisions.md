@@ -30,3 +30,11 @@ why: other mistyped keys already fail the load; a silently ignored typo would ma
 evidence: inferred: Config::parse typed parse fails every other wrong type
 result: open
 
+## 2026-12-21T12:32:31Z — Bronnikov Aleksandr
+
+phase: -
+decision: No poke after autosync pushes; only yman sync pokes
+why: the server contract names yman sync only; autosync pushes on every mutating command and would poke per command
+evidence: measured: git-mirror.md section 5 text 'after a yman sync that exits 0 and pushed at least one commit'
+result: open
+
