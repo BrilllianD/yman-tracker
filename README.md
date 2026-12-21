@@ -381,11 +381,15 @@ is prose, and is never checked or rewritten.
 ```sh
 yman attach <id> <file>... [--name <n>] [--force]
 yman detach <id> <name>
+yman cat <id> <name>
 yman comment <id> [-m <text> | -e]
 ```
 
 `--name` renames a single file on the way in. `--force` replaces an attachment
-that already exists. Files over 5 MiB get a warning, never a refusal. With
+that already exists. Files over 5 MiB get a warning, never a refusal. `yman cat`
+writes an attachment to stdout byte for byte, so
+`yman cat 14 shot.png > shot.png` gets a binary file back; the name matches as
+in `detach`, ignoring case. With
 neither `-m` nor `-e`, `yman comment` reads the comment from stdin until end of
 file when stdin is not a terminal — so `git log -1 | yman comment 14` works,
 but a caller whose stdin is a pipe it never closes waits forever; typed at a
@@ -460,9 +464,10 @@ Everything a script would want to read goes to stdout.
 reader that pays per token: which calls to make, what `ls` columns mean, the
 exit codes, and how to recover from a stuck sync. It starts with a block to
 paste into a project's `CLAUDE.md`. The short version: filter with `ls -n`, skim
-bodies with `ls -l -n`, read with `show -n`, close with `done <id> -m`, run
-`yman sync` before a status change, then re-`show` the task and stop if somebody
-else has taken or closed it, and sync again after the change (the after is
+bodies with `ls -l -n`, read with `show -n` (and an attached file with
+`cat <id> <name>`), close with `done <id> -m`, run `yman sync` before a status
+change, then re-`show` the task and stop if somebody else has taken or closed
+it, and sync again after the change (the after is
 automatic under `yman.autosync = push`), never open an editor, always give
 `comment` its text with `-m` (without it the comment is read from stdin until
 end of file, which blocks on a pipe left open), read `yman state` at session

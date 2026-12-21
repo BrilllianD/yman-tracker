@@ -105,10 +105,13 @@ entries, `-n 0` drops the discussion entirely; `related by:` lists the tasks
 whose `related` carries this id, closed ones included, `related_by` in
 `--json`; an attachment whose file was deleted outside yman is listed marked
 `(missing)`, `"missing":true` in `--json`), `path <id>` (prints the absolute
-folder path and nothing else, so `cd "$(yman path 14)"` works), `log [<id>]`
-(`-n`, default 20; with an id it follows the task across renames), `state` (the
-project state summary, below), `tags` (every tag with its task count, closed
-tasks included) and `status`.
+folder path and nothing else, so `cd "$(yman path 14)"` works),
+`cat <id> <name>` (writes one attachment's file to stdout byte for byte, no
+newline added; the name matches exactly, then ignoring case, as in `detach`;
+redirect a binary file instead of reading it: `yman cat 14 shot.png > shot.png`),
+`log [<id>]` (`-n`, default 20; with an id it follows the task across renames),
+`state` (the project state summary, below), `tags` (every tag with its task
+count, closed tasks included) and `status`.
 
 `--json` exists on `ls`, `plan`, `show`, `status` and `tags` only (`state` has none). There is no
 global `--json`, no `-C <dir>`, no `--verbose`. JSON keeps empty keys: empty
@@ -247,8 +250,8 @@ terminal, and the command may hang waiting on it.
 
 ## Streams and exit codes
 
-stdout carries data only — listings, `show`, `path`, `log`, `status`, and the
-one-line summaries. `error:`, `warning:`, `note:` and pass-through git output
+stdout carries data only — listings, `show`, `path`, `cat`, `log`, `status`, and
+the one-line summaries. `error:`, `warning:`, `note:` and pass-through git output
 go to stderr. There is no colour.
 
 | Code | Meaning |
