@@ -5233,6 +5233,195 @@ fn cloud_log_prints_a_commit_entry_like_git() {
     assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 }
 
+/// The time, the actor and the subject of a log line, split on the two
+/// spaces the format puts between them.
+fn log_fields(line: &str) -> (&str, &str, &str) {
+    let (time, rest) = line.split_once("  ").expect("a time and the rest");
+    let (actor, subject) = rest.split_once("  ").expect("an actor and a subject");
+    (time, actor, subject)
+}
+
+/// Whether `line` begins `<YYYY-MM-DDTHH:MM:SSZ>  <actor>  `: the time at a
+/// UTC second and an actor without whitespace. Checked byte by byte; the
+/// tests carry no regex crate.
+fn date_prefix_ok(line: &str) -> bool {
+    let bytes = line.as_bytes();
+    let digit = |i: usize| bytes.get(i).is_some_and(u8::is_ascii_digit);
+    let fixed = bytes.len() > 22
+        && [0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18]
+            .into_iter()
+            .all(digit)
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && bytes[10] == b'T'
+        && bytes[13] == b':'
+        && bytes[16] == b':'
+        && bytes[19] == b'Z'
+        && bytes[20] == b' '
+        && bytes[21] == b' ';
+    if !fixed {
+        return false;
+    }
+    // `\S+` then two spaces: the actor is the first run after byte 21.
+    let rest = &bytes[22..];
+    let Some(end) = rest.iter().position(u8::is_ascii_whitespace) else {
+        return false;
+    };
+    end > 0 && rest.get(end) == Some(&b' ') && rest.get(end + 1) == Some(&b' ')
+}
+
+#[test]
+fn cloud_key_check_log_order_and_dates() {
+    // The log's key check: the task log and the feed keep the server's
+    // newest-first order, across pages too, the task log's order is git
+    // mode's for the same history, and every time prints in UTC at second
+    // precision: truncated, never rounded, whatever offset the server sent.
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "A"]).assert().success();
+    fx.yman(&fx.a).args(["start", "1"]).assert().success();
+    fx.yman(&fx.a).args(["done", "1"]).assert().success();
+    let git = fx.yman(&fx.a).args(["log", "1"]).output().unwrap();
+    assert_eq!(git.status.code(), Some(0), "{}", stderr(&git));
+    let git_subjects: Vec<String> = stdout(&git)
+        .lines()
+        .map(|line| {
+            line.split_once(' ')
+                .expect("hash and subject")
+                .1
+                .to_string()
+        })
+        .collect();
+    assert_eq!(git_subjects.len(), 3, "{git_subjects:?}");
+
+    // (a) The task log: the same three writes, newest first, each `at` in a
+    // different offset or with a fraction, so only a UTC conversion at second
+    // precision gives the times asserted below.
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let entries = [
+        entry_raw(
+            "2026-12-21T12:00:02.900+03:00",
+            "null",
+            r#""claude""#,
+            r#""task.updated""#,
+            r#"{"status":["doing","done"]}"#,
+        ),
+        entry_raw(
+            "2026-12-21T09:00:01Z",
+            "null",
+            r#""claude""#,
+            r#""task.updated""#,
+            r#"{"status":["todo","doing"]}"#,
+        ),
+        entry_raw(
+            "2026-12-20T23:30:00-01:00",
+            "null",
+            r#""claude""#,
+            r#""task.created""#,
+            "{}",
+        ),
+    ];
+    let detail = detail_json(server_row("1", "LGT", "A", "done", 2, "feature", "2.1.a"));
+    let stub = Stub::start(vec![
+        log_get("1", 20, ok_json(log_body(&entries))),
+        task_get("1", detail_reply(detail)),
+    ]);
+
+    let out = fx.cloud(&plain, &stub).args(["log", "1"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    let printed = stdout(&out);
+    let task_lines: Vec<&str> = printed.lines().collect();
+    assert_eq!(task_lines.len(), 3, "{task_lines:?}");
+    let times: Vec<&str> = task_lines.iter().map(|line| log_fields(line).0).collect();
+    assert_eq!(
+        times,
+        [
+            "2026-12-21T09:00:02Z",
+            "2026-12-21T09:00:01Z",
+            "2026-12-21T00:30:00Z"
+        ],
+        "{task_lines:?}"
+    );
+    let subjects: Vec<String> = task_lines
+        .iter()
+        .map(|line| log_fields(line).2.to_string())
+        .collect();
+    assert_eq!(subjects, git_subjects);
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[1].path_and_query, "/api/v1/projects/LGT/tasks/1");
+
+    // (b) The feed: two pages of two events, each event a distinct time in
+    // its seq's order, so the four lines must follow seqs 50, 49, 48, 47.
+    let item = |seq: i64, at: &str| {
+        event(
+            seq,
+            at,
+            "null",
+            "comment.added",
+            "{}",
+            r#"{"local_id":"1","title":"T"}"#,
+        )
+    };
+    let first = [
+        item(50, "2026-12-21T08:04:00Z"),
+        item(49, "2026-12-21T08:03:00Z"),
+    ];
+    let second = [
+        item(48, "2026-12-21T08:02:00Z"),
+        item(47, "2026-12-21T08:01:00Z"),
+    ];
+    let stub = Stub::start(vec![
+        events_get(
+            "project=LGT&limit=4",
+            ok_json(events_body(&first, Some(41))),
+        ),
+        events_get(
+            "project=LGT&limit=4&before=41",
+            ok_json(events_body(&second, None)),
+        ),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["log", "-n", "4"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    let printed = stdout(&out);
+    let feed_lines: Vec<&str> = printed.lines().collect();
+    assert_eq!(feed_lines.len(), 4, "{feed_lines:?}");
+    let times: Vec<&str> = feed_lines.iter().map(|line| log_fields(line).0).collect();
+    assert_eq!(
+        times,
+        [
+            "2026-12-21T08:04:00Z",
+            "2026-12-21T08:03:00Z",
+            "2026-12-21T08:02:00Z",
+            "2026-12-21T08:01:00Z"
+        ],
+        "{feed_lines:?}"
+    );
+    assert!(times.windows(2).all(|pair| pair[0] > pair[1]), "{times:?}");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].path_and_query, "/api/v1/events?project=LGT&limit=4");
+    assert_eq!(
+        seen[1].path_and_query,
+        "/api/v1/events?project=LGT&limit=4&before=41"
+    );
+
+    // (c) Every line of both parts: a UTC second, an actor, two spaces.
+    for line in task_lines.iter().chain(&feed_lines) {
+        assert!(date_prefix_ok(line), "{line}");
+    }
+}
+
 /// One `POST /api/v1/projects/LGT/tasks/<id>/attachments<query>` with `reply`.
 fn attach_post(id: &str, query: &str, reply: Reply) -> Exchange {
     Exchange::new(
