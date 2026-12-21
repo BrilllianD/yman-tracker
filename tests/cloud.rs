@@ -1268,3 +1268,167 @@ fn git_mode_login_refuses() {
         }
     }
 }
+
+#[test]
+fn cloud_key_check_logout_keeps_other_servers() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    // Login, then the three `status` requests.
+    let other = Stub::start(vec![
+        me_answer(),
+        meta_answer(),
+        me_answer(),
+        project_answer(),
+    ]);
+    let ours = Stub::start(vec![me_answer()]);
+
+    // a. Store a token for the first server.
+    let out = fx
+        .cloud(&plain, &other)
+        .env_remove("YMAN_TOKEN")
+        .arg("login")
+        .write_stdin("ymc_other\n")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+
+    // b. Store one for the second; both tables are kept.
+    let out = fx
+        .cloud(&plain, &ours)
+        .env_remove("YMAN_TOKEN")
+        .arg("login")
+        .write_stdin("ymc_ours\n")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        format!("logged in to {} as claude\n", ours.url())
+    );
+
+    let path = credentials_path(&fx);
+    let table: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(table[&other.url()]["token"].as_str(), Some("ymc_other"));
+    assert_eq!(table[&ours.url()]["token"].as_str(), Some("ymc_ours"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+
+    // c. Logging out of one server keeps the other's table, and sends nothing.
+    let out = fx
+        .cloud(&plain, &ours)
+        .env_remove("YMAN_TOKEN")
+        .args(["login", "--logout"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), format!("logged out of {}\n", ours.url()));
+    assert_eq!(stderr(&out), "");
+    assert_eq!(ours.seen().len(), 1, "{:?}", ours.seen());
+    assert!(
+        std::path::Path::new(&path).exists(),
+        "logout removed the whole file"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    let table: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(table.get(&ours.url()).is_none(), "{table:?}");
+    assert_eq!(table[&other.url()]["token"].as_str(), Some("ymc_other"));
+    assert!(
+        !std::path::Path::new(&path)
+            .with_file_name("credentials.toml.tmp")
+            .exists(),
+        "the temp file is left behind"
+    );
+
+    // d. The other server's token is still read and sent.
+    let out = fx
+        .cloud(&plain, &other)
+        .env_remove("YMAN_TOKEN")
+        .arg("status")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), status_text(&other.url()));
+    assert_bearer(&other, "ymc_other");
+
+    // e. The logged-out server has no token left, and logout sent nothing.
+    let out = fx
+        .cloud(&plain, &ours)
+        .env_remove("YMAN_TOKEN")
+        .arg("status")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: no token for {}; set YMAN_TOKEN or run: yman login\n",
+            ours.url()
+        )
+    );
+    assert_eq!(ours.seen().len(), 1, "{:?}", ours.seen());
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_key_check_insecure_file_is_left_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+    let path = credentials_path(&fx);
+    let text = format!(
+        "[\"{}\"]\ntoken = \"ymc_ours\"\n\n[\"http://other.example.test\"]\ntoken = \"ymc_other\"\n",
+        stub.url()
+    );
+
+    // a. Logout over a group-readable file: refused before any write.
+    write_credentials(&fx, &text, 0o640);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env_remove("YMAN_TOKEN")
+        .args(["login", "--logout"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!("error: {path} is readable by others; run: chmod 600 {path}\n")
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o640, "the refused file was rewritten");
+
+    // b. Owner-unreadable (the F4 case): refused, whichever layer catches it,
+    // and the token text never reaches stderr.
+    write_credentials(&fx, &text, 0o044);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env_remove("YMAN_TOKEN")
+        .arg("status")
+        .output()
+        .unwrap();
+    let err = stderr(&out);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert_eq!(stdout(&out), "");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    assert!(err.starts_with("error: "), "{err}");
+    assert!(err.contains(&path), "{err}");
+    assert!(!err.contains("ymc_ours"), "{err}");
+    assert!(!err.contains("ymc_other"), "{err}");
+    // Restore a readable mode so the tempdir cleans up.
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}

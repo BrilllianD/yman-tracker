@@ -250,4 +250,38 @@ mod tests {
             "no token for http://u; set YMAN_TOKEN or run: yman login"
         );
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn load_refuses_every_group_and_other_bit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("credentials.toml");
+        std::fs::write(&path, "[\"http://u\"]\ntoken = \"ymc_secret\"\n").unwrap();
+        let p = path.display();
+
+        // One bit at a time in both the group and the other triples: any of
+        // them lets another account reach the token, so every one refuses.
+        for mode in [0o640, 0o620, 0o610, 0o604, 0o602, 0o601, 0o677] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            let err = load(&path).unwrap_err().to_string();
+            assert_eq!(
+                err,
+                format!("{p} is readable by others; run: chmod 600 {p}"),
+                "{mode:o}"
+            );
+            assert!(!err.contains("ymc_secret"), "{mode:o}: {err}");
+        }
+
+        // No group or other bit: the token is read, even owner-read-only.
+        for mode in [0o600, 0o400] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            let table = load(&path).unwrap().expect("the private file is read");
+            assert_eq!(
+                table["http://u"]["token"].as_str(),
+                Some("ymc_secret"),
+                "{mode:o}"
+            );
+        }
+    }
 }
