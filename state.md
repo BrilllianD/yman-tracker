@@ -9,17 +9,14 @@ DeepSeek implementer per task, check-evidence gate, push, one reviewer per slice
 Second and third reviews are paused.
 
 - Slice 1 (`[mirror]` key) and slice 2 (tombstone, #115 done): committed, pushed, reviewed.
-- Slice 3 (`yman cat`): task 1 69298a9 and task 2 1a6b40f committed and pushed. Task 2 gate
-  `check-evidence report ... f-s3-plan.md 2` exits 1: the report puts the red-on-planted-defect
-  block under "Step 2" but the gate wants "### Red on planted defect (Step 1)". The red runs are
-  recorded, so this is a report-format problem only. Next: a fresh implementer dispatch to redo the
-  report (no code change), re-run the gate, then one reviewer over 32f190f..1a6b40f, save findings
-  verbatim as `2026-12-20-cloud-f-s3-findings.md`, fix wave if needed.
+- Slice 3 (`yman cat`): task 1 69298a9 and task 2 1a6b40f committed and pushed; both gates exit 0
+  (task 2 report redone 2026-12-21). Reviewer over 32f190f..1a6b40f running; findings go verbatim to
+  `2026-12-20-cloud-f-s3-findings.md`, then fix wave if needed.
 - Slice 4 (cat agent docs) and slice 5 (`.yman.toml` detection, closes #124) plans are ready:
   `2026-12-20-cloud-f-s4-plan.md`, `2026-12-20-cloud-f-s5-plan.md`.
 
 ## Next
-1. Finish slice 3 as above.
+1. Finish slice 3: review, fix wave, re-review.
 2. Slice 4 (one task), then slice 5 (two tasks; `yman done 124` after its review).
 3. P2: scout and designer for slice 6 onwards (feature `cloud`, crates, CLAUDE.md amendment for
    U1/U3 loopback-only tests).
