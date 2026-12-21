@@ -2187,6 +2187,168 @@ fn cloud_show_unknown_single_id_exits_4() {
 }
 
 #[test]
+fn cloud_show_a_reported_missing_survives_a_short_task_list() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let task14 = detail_json(server_row(
+        "14",
+        "LGT",
+        "Fix login",
+        "todo",
+        2,
+        "bug",
+        "2.14.fix-login",
+    ));
+    let body = format!(r#"{{"tasks":[{task14}],"missing":["20"]}}"#);
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tasks?ids=14%2CLGT-14%2C20",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body,
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["show", "14", "LGT-14", "20", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    let json: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let objects = json.as_array().expect("an array");
+    assert_eq!(objects.len(), 1, "{}", stdout(&out));
+    assert_eq!(objects[0]["id"], "14");
+    assert_eq!(stderr(&out), "error: task 20 not found\n");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(
+        seen[0].path_and_query.replace("%2C", ","),
+        "/api/v1/projects/LGT/tasks?ids=14,LGT-14,20"
+    );
+}
+
+#[test]
+fn cloud_show_an_empty_id_is_not_sent() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let task5 = detail_json(server_row(
+        "5", "LGT", "Five", "todo", 3, "feature", "3.5.five",
+    ));
+    let body = format!(r#"{{"tasks":[{task5}],"missing":[]}}"#);
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tasks?ids=5",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body,
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["show", "5", "", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    let json: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let objects = json.as_array().expect("an array");
+    assert_eq!(objects.len(), 1, "{}", stdout(&out));
+    assert_eq!(objects[0]["id"], "5");
+    assert_eq!(stderr(&out), "error: task  not found\n");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks?ids=5");
+}
+
+#[test]
+fn cloud_show_task_server_error_exits_5() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tasks/14",
+        Reply::Json {
+            status: 503,
+            headers: vec![],
+            body: "<html><body>Internal Server Error</body></html>".into(),
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["show", "14"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!("error: {} failed (503)\n", stub.url())
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_show_actors_server_error_exits_5() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let task14 = detail_json(server_row(
+        "14",
+        "LGT",
+        "Fix login",
+        "todo",
+        2,
+        "bug",
+        "2.14.fix-login",
+    ))
+    .replace(r#""assignee_id":null"#, r#""assignee_id":"a1""#);
+    let stub = Stub::start(vec![
+        Exchange::new(
+            "GET",
+            "/api/v1/projects/LGT/tasks/14",
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body: task14,
+            },
+        ),
+        Exchange::new(
+            "GET",
+            "/api/v1/actors?disabled=true",
+            Reply::Json {
+                status: 503,
+                headers: vec![],
+                body: "<html><body>Internal Server Error</body></html>".into(),
+            },
+        ),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["show", "14"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!("error: {} failed (503)\n", stub.url())
+    );
+    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+}
+
+#[test]
 fn a_sync_that_pushed_pokes_the_mirror_once() {
     let fx = common::Fx::new();
     fx.yman(&fx.a).arg("init").assert().success();

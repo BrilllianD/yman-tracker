@@ -55,12 +55,18 @@ pub fn run(target: &Target, a: ShowArgs) -> Result<()> {
         }
     } else {
         let id = &distinct[0];
-        let mut query: Vec<(&str, String)> = Vec::new();
-        if let Some((key, value)) = &comments {
-            query.push((key, value.clone()));
+        // An empty id is a `400` on the server (api §8); git mode reports it
+        // not found without a lookup.
+        if id.is_empty() {
+            failure = Some(id.clone());
+        } else {
+            let mut query: Vec<(&str, String)> = Vec::new();
+            if let Some((key, value)) = &comments {
+                query.push((key, value.clone()));
+            }
+            let path = client.project(&format!("/tasks/{}", client::encode(id)));
+            found.push((id.clone(), client.get_task(id, &path, &query)?));
         }
-        let path = client.project(&format!("/tasks/{}", client::encode(id)));
-        found.push((id.clone(), client.get_task(id, &path, &query)?));
     }
 
     let actors = if names_an_actor(&found) {
@@ -120,11 +126,12 @@ fn names_an_actor(found: &[(String, wire::Detail)]) -> bool {
 }
 
 /// The distinct ids cut for the `ids` request: chunks of [`BATCH`], and the
-/// id that ends the list because a comma in it would be split by the server.
+/// id that ends the list because the server would not take it as sent: a
+/// comma (it splits on one) or an empty id (api §8 makes it a `400`).
 fn batches(ids: &[String]) -> (Vec<&[String]>, Option<String>) {
     let cut = ids
         .iter()
-        .position(|id| id.contains(','))
+        .position(|id| id.is_empty() || id.contains(','))
         .unwrap_or(ids.len());
     let (head, pending) = ids.split_at(cut);
     (head.chunks(BATCH).collect(), pending.first().cloned())
@@ -133,7 +140,8 @@ fn batches(ids: &[String]) -> (Vec<&[String]>, Option<String>) {
 /// One answer walked against the ids that were sent: an id the server reports
 /// missing stops the walk and is returned; otherwise the next detail pairs
 /// with that id. A detail already kept for another spelling of the same task
-/// is skipped.
+/// is skipped. A short task list does not end the walk: the server may pair
+/// several spellings with one task, so the ids after it can still be missing.
 fn take(
     given: &[String],
     answer: wire::Details,
@@ -147,7 +155,7 @@ fn take(
             return Some(id.clone());
         }
         let Some(detail) = tasks.next() else {
-            break;
+            continue;
         };
         if out.iter().any(|(_, kept)| {
             kept.project_key == detail.project_key && kept.local_id == detail.local_id
@@ -156,7 +164,9 @@ fn take(
         }
         out.push((id.clone(), detail));
     }
-    None
+    // A reported missing id is never dropped, even when the walk ran out of
+    // ids or tasks to pair it with.
+    missing.next()
 }
 
 /// The name of an actor: the handle of the uuid, else the raw name the server
@@ -281,6 +291,11 @@ mod tests {
         let (chunks, pending) = batches(&mixed);
         assert_eq!(chunks, [&one[..]]);
         assert_eq!(pending, Some("a,b".to_string()));
+
+        let blank = ids(&["1", "", "2"]);
+        let (chunks, pending) = batches(&blank);
+        assert_eq!(chunks, [&one[..]]);
+        assert_eq!(pending, Some(String::new()));
     }
 
     #[test]
@@ -294,6 +309,19 @@ mod tests {
         assert_eq!(failure, Some("20".to_string()));
         let kept: Vec<&str> = out.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(kept, ["14", "9"]);
+    }
+
+    #[test]
+    fn take_keeps_a_missing_id_when_the_tasks_run_out() {
+        let answer = wire::Details {
+            tasks: vec![plain("14")],
+            missing: ids(&["20"]),
+        };
+        let mut out = Vec::new();
+        let failure = take(&ids(&["14", "LGT-14", "20"]), answer, &mut out);
+        assert_eq!(failure, Some("20".to_string()));
+        let kept: Vec<&str> = out.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(kept, ["14"]);
     }
 
     #[test]
