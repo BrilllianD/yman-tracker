@@ -6,3 +6,11 @@ why: cloud §6.1 text and JSON need server_version, which only GET /meta carries
 evidence: measured: server/src/api/meta.rs:11 is the only HTTP source of server_version; auth.rs:281 and ProjectView carry none
 result: open
 
+## 2026-12-21T04:35:14Z — Bronnikov Aleksandr
+
+phase: -
+decision: Slice 8 without YMAN_TOKEN sends no Authorization header and lets the server's 401 map to the §7 401 line
+why: token storage (U4) and the no-token message belong to Slice 9; this invents no storage and no new string
+evidence: inferred: outline Slice 9 owns the no-token message; §7 401 line already names YMAN_TOKEN
+result: open
+
