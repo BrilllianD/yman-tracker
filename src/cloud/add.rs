@@ -83,12 +83,16 @@ pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
     Ok(())
 }
 
-/// `added <id>  <dir>`: the id is bare in the target project and `<KEY>-<id>`
-/// from another, as [`wire::display_id`] rules.
+/// `added <id>  <dir>`: the id is [`wire::Created::shown_id`], else the task
+/// uuid, else `-`. A task without a folder gets `added <id>` alone; it exists
+/// either way, so the notes still print and the exit stays 0.
 fn print_added(target: &Target, created: &wire::Created) {
-    println!(
-        "added {}  {}",
-        wire::display_id(&target.project, &created.project_key, &created.local_id),
-        created.dir
-    );
+    let id = created
+        .shown_id(&target.project)
+        .or_else(|| created.id.clone())
+        .unwrap_or_else(|| "-".to_string());
+    match &created.dir {
+        Some(dir) => println!("added {id}  {dir}"),
+        None => println!("added {id}"),
+    }
 }

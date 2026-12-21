@@ -3329,16 +3329,29 @@ fn post_add(reply: Reply) -> Exchange {
     Exchange::new("POST", "/api/v1/projects/LGT/tasks", reply)
 }
 
-/// A `201 {task, notes}` answer carrying one created task.
+/// A `201 {task, notes}` answer carrying one created task. The server's write
+/// row has no `project_key`, so the id is the target project's.
 fn created(local_id: &str, dir: &str) -> Reply {
     Reply::Json {
         status: 201,
         headers: vec![],
-        body: format!(
-            r#"{{"task":{{"local_id":"{local_id}","project_key":"LGT","dir":"{dir}"}}}}"#
-        ),
+        body: format!(r#"{{"task":{{"local_id":"{local_id}","dir":"{dir}"}}}}"#),
     }
 }
+
+/// The server's write row (`TaskOut`): every list-row field of
+/// `server/src/model/task.rs` in order, plus `dir`, and no `project_key`.
+const SERVER_ROW: &str = concat!(
+    r#"{"id":"0190f0a0-0000-7000-8000-000000000015","#,
+    r#""project_id":"0190f0a0-0000-7000-8000-000000000001","#,
+    r#""local_id":"15","title":"Fix login","status":"todo","category":"todo","#,
+    r#""priority":2,"assignee_id":null,"created_by":null,"assignee_raw":null,"#,
+    r#""due":null,"type":"bug","tags":["ui"],"links":[],"#,
+    r#""created_at":"2026-12-21T10:00:00Z","updated_at":"2026-12-21T10:00:00Z","#,
+    r#""closed_at":null,"comment_count":0,"attachment_count":0,"rev":1,"#,
+    r#""pending":false,"parent_id":null,"blocked_by":[],"estimate_minutes":null,"#,
+    r#""steps_total":0,"steps_closed":0,"dir":"todo/2.15.fix-login"}"#,
+);
 
 /// The `Idempotency-Key` the stub recorded for `request`.
 fn sent_key(request: &common::stub::Seen) -> String {
@@ -3363,6 +3376,50 @@ fn assert_key_format(key: &str) {
     }
     assert_eq!(bytes[14], b'7', "{key}");
     assert!(b"89ab".contains(&bytes[19]), "{key}");
+}
+
+#[test]
+fn cloud_add_reads_the_real_server_row() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let bare = SERVER_ROW
+        .replace(r#""local_id":"15""#, r#""local_id":null"#)
+        .replace(r#""dir":"todo/2.15.fix-login""#, r#""dir":null"#);
+    let stub = Stub::start(vec![
+        post_add(Reply::Json {
+            status: 201,
+            headers: vec![],
+            body: format!(r#"{{"task":{SERVER_ROW},"notes":[]}}"#),
+        }),
+        post_add(Reply::Json {
+            status: 201,
+            headers: vec![],
+            body: format!(r#"{{"task":{bare},"notes":[]}}"#),
+        }),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["add", "Fix login"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "added 15  todo/2.15.fix-login\n");
+    assert_eq!(stderr(&out), "");
+
+    // A task created without a local id or a folder prints the uuid alone.
+    let bare_out = fx
+        .cloud(&plain, &stub)
+        .args(["add", "Fix login"])
+        .output()
+        .unwrap();
+    assert_eq!(bare_out.status.code(), Some(0), "{}", stderr(&bare_out));
+    assert_eq!(
+        stdout(&bare_out),
+        "added 0190f0a0-0000-7000-8000-000000000015\n"
+    );
+    assert_eq!(stderr(&bare_out), "");
 }
 
 #[test]
@@ -3432,7 +3489,7 @@ fn cloud_add_posts_the_task_and_prints_added() {
         status: 201,
         headers: vec![],
         body: concat!(
-            r#"{"task":{"local_id":"15","project_key":"LGT","dir":"todo/2.15.fix-login"},"#,
+            r#"{"task":{"local_id":"15","dir":"todo/2.15.fix-login"},"#,
             r#""notes":[{"level":"warning","code":"c","message":"m","tasks":[]}]}"#
         )
         .into(),
@@ -3493,8 +3550,8 @@ fn cloud_add_sections_creates_all_in_one_request() {
         status: 201,
         headers: vec![],
         body: concat!(
-            r#"{"tasks":[{"local_id":"15","project_key":"LGT","dir":"todo/5.15.first"},"#,
-            r#"{"local_id":"16","project_key":"LGT","dir":"todo/5.16.second"}]}"#
+            r#"{"tasks":[{"local_id":"15","dir":"todo/5.15.first"},"#,
+            r#"{"local_id":"16","dir":"todo/5.16.second"}]}"#
         )
         .into(),
     })]);

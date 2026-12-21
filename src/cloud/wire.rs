@@ -87,12 +87,34 @@ pub(super) struct NewTask {
     pub(super) waits_on: Vec<String>,
 }
 
-/// One created task in a write answer: the display id and the folder.
+/// One task in a write answer: the server's `TaskOut`, the list row
+/// (`server/src/model/task.rs`) plus `dir`. It carries no `project_key`, a
+/// local id may be absent, and so may the folder.
 #[derive(Deserialize)]
 pub(super) struct Created {
-    pub(super) local_id: String,
-    pub(super) project_key: String,
-    pub(super) dir: String,
+    /// The task uuid.
+    #[serde(default)]
+    pub(super) id: Option<String>,
+    #[serde(default)]
+    pub(super) local_id: Option<String>,
+    #[serde(default)]
+    pub(super) project_key: Option<String>,
+    #[serde(default)]
+    pub(super) dir: Option<String>,
+}
+
+impl Created {
+    /// The id as printed, `None` when the server sent no local id: the bare
+    /// local id in `project`, `<KEY>-<local id>` from another. An absent
+    /// `project_key` means the target project.
+    pub(super) fn shown_id(&self, project: &str) -> Option<String> {
+        let local_id = self.local_id.as_deref()?;
+        Some(display_id(
+            project,
+            self.project_key.as_deref().unwrap_or(project),
+            local_id,
+        ))
+    }
 }
 
 /// `201 {task, notes}` of one `add`.
@@ -536,6 +558,43 @@ mod tests {
             moved_note("9", "LGT", "OPS", "4"),
             Some("note: 9 moved to OPS-4".to_string())
         );
+    }
+
+    /// The `task` of a write answer: the server's `TaskOut`, every list-row
+    /// field of `server/src/model/task.rs` in order, plus `dir`, and no
+    /// `project_key`.
+    const CREATED: &str = r##"{"id":"0190f0a0-0000-7000-8000-000000000015",
+        "project_id":"0190f0a0-0000-7000-8000-000000000001",
+        "local_id":"15","title":"Fix login","status":"todo","category":"todo",
+        "priority":2,"assignee_id":null,"created_by":null,"assignee_raw":null,
+        "due":null,"type":"bug","tags":["ui"],"links":[],
+        "created_at":"2026-12-21T10:00:00Z","updated_at":"2026-12-21T10:00:00Z",
+        "closed_at":null,"comment_count":0,"attachment_count":0,"rev":1,
+        "pending":false,"parent_id":null,"blocked_by":[],
+        "estimate_minutes":null,"steps_total":0,"steps_closed":0,
+        "dir":"todo/2.15.fix-login"}"##;
+
+    #[test]
+    fn a_created_task_parses_the_server_row_and_names_its_id() {
+        let task: Created = serde_json::from_str(CREATED).unwrap();
+        assert_eq!(
+            task.id.as_deref(),
+            Some("0190f0a0-0000-7000-8000-000000000015")
+        );
+        assert_eq!(task.shown_id("LGT").as_deref(), Some("15"));
+
+        // A row that does carry a project key names the project it belongs to.
+        let other = CREATED.replace(
+            r#""title":"Fix login""#,
+            r#""project_key":"OPS","title":"Fix login""#,
+        );
+        let other: Created = serde_json::from_str(&other).unwrap();
+        assert_eq!(other.shown_id("LGT").as_deref(), Some("OPS-15"));
+
+        // A task without a local id has no display id.
+        let bare = CREATED.replace(r#""local_id":"15""#, r#""local_id":null"#);
+        let bare: Created = serde_json::from_str(&bare).unwrap();
+        assert_eq!(bare.shown_id("LGT"), None);
     }
 
     #[test]
