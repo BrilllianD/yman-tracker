@@ -16,8 +16,8 @@ use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum, ValueHint};
 stdout is data; errors, warnings and notes go to stderr.
 Exit codes: 0 ok, 1 error, 2 usage, 3 sync merge unresolved, 4 no such task, 5 cloud server down.
 start/done/move/cancel/reopen/prio take several ids and -m <comment>.
-Bodies without an editor: add -m <text> | --body-file <path|->,
-  set --body <text> | --body-file <path|->.
+Bodies without an editor: add -m <text>, set --body <text>, either --body-file <path|->.
+Cloud mode (.yman.toml, YMAN_TOKEN): init --cloud <URL> --project <KEY>, login, inbox [read].
 Scripts and agents:  yman guide"
 )]
 pub struct Cli {

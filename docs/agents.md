@@ -54,6 +54,13 @@ in `statuses.list`); `plan` shows `waits on <ids>`. Closing the last blocker pri
 no longer waits on anything open: yman move <id> todo` on stderr; run it. Close the epic last,
 when `plan` lists none (closing it earlier warns with the open ids).
 
+## Cloud mode
+
+`.yman.toml` (`backend = "cloud"`, `url`, `project`), or no file plus both `YMAN_URL` and `YMAN_PROJECT`, selects cloud; each variable overrides its key. The token is `YMAN_TOKEN`, else the one `yman login` stored; with neither: `no token for <url>; set YMAN_TOKEN or run: yman login`, exit 1.
+`login` reads a piped token (`printf %s "$TOKEN" | yman login`) and never prompts off a terminal; `login --logout` forgets it. Plain `init` checks the server and prints a summary, writing nothing; `init --cloud <URL> --project <KEY>` writes `.yman.toml`, to commit.
+`inbox [--all] [-n N] [--json]` lists notifications; `inbox read <id>... | --all` marks them read. Commands print what git mode prints, except `status`, `log` and the tag edits; `state` and `state set` go to the server.
+There is no `.yman`, no merge and no exit 3; `sync` sends nothing and exits 0. `path`, `git`, `decide`, `decisions` and `hooks install|remove` refuse, exit 1.
+
 ## Streams and exit codes
 
 stdout carries data only. Errors (`error: ...`), warnings and notes go to stderr.
@@ -61,7 +68,7 @@ stdout carries data only. Errors (`error: ...`), warnings and notes go to stderr
     0  ok
     1  error, stderr says what
     2  usage error, from the argument parser
-    3  a sync merge is unresolved; mutating commands exit 3 till then
+    3  git mode only: a sync merge is unresolved; mutating commands exit 3 till then
     4  no task has that id
     5  cloud only: server unreachable or 5xx; retry later, check an add or comment did not land before repeating
 
@@ -71,4 +78,4 @@ With none, delete the folder the message names (`duplicate task id`, `task <id> 
 ## Cost and attribution
 
 Plain output is cheapest; keep `--json` for `jq`. Cap with `-n` (`show <id> -n 0` drops the discussion); one verb with
-`-m` beats a verb then `comment`. `YMAN_ACTOR=<name>` names you on comments, attachments and decisions; git committer unchanged.
+`-m` beats a verb then `comment`. `YMAN_ACTOR=<name>` names you on comments, attachments and decisions; in cloud mode the token's user acts, and a value naming neither its handle nor an alias warns and is ignored; git committer unchanged.

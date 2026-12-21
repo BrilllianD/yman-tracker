@@ -1,6 +1,6 @@
 ---
 name: yman
-description: 'Drive the `yman` git-native task tracker non-interactively: list, claim, update, close, comment on, relate and sync tasks, read and rewrite the project state, exit codes, recovery from an unresolved sync merge (exit 3). Use when the repository has `.yman/`, when the user mentions a task, ticket, backlog or issue there, and when a prompt contains a `yman` command.'
+description: 'Drive the `yman` task tracker non-interactively, in git mode (`.yman/`) or cloud mode (`.yman.toml`): list, claim, update, close, comment on, relate and sync tasks, read and rewrite the project state, log in with `yman login`, read the server `inbox`, exit codes, recovery from an unresolved sync merge (exit 3). Use when the repository has `.yman/` or a `.yman.toml`, when the user mentions a task, ticket, backlog or issue there, and when a prompt contains a `yman` command.'
 ---
 
 # yman for agents
@@ -228,6 +228,41 @@ file, so carry over what still holds. It travels with `yman sync` like any task.
 Two clones that rewrite it at once conflict like any file: exit 3, remove the
 markers in `.yman/state.md`, `yman sync --continue`.
 
+## Cloud mode
+
+A `.yman.toml` at the repository root with `backend = "cloud"`, `url` and
+`project` selects cloud mode; without the file, both `YMAN_URL` and
+`YMAN_PROJECT` select it, and each variable overrides its key. There is no
+`.yman` work tree, no sync merge and no exit 3, and `sync` sends nothing and
+exits 0 (`sync --continue` and `--abort` answer `no merge in progress`). Do not
+run `yman git` or edit `.yman/state.md`: neither exists; `yman state` and
+`yman state set` go to the server.
+
+The token is `YMAN_TOKEN` when set, else the one `yman login` stored; with
+neither, every command fails with
+`no token for <url>; set YMAN_TOKEN or run: yman login`, exit 1. `yman login`
+reads the token from stdin to EOF when stdin is not a terminal, and prompts
+without echo on a terminal, so an agent pipes it:
+`printf %s "$TOKEN" | yman login`. `yman login --logout` forgets the stored
+token.
+
+Plain `yman init` checks the token and the project on the server, prints a
+short summary and writes nothing. In a new repository, `yman init --cloud
+<URL> --project <KEY>` runs the same checks and then writes `.yman.toml`;
+commit that file so every clone uses the same tracker. `yman inbox [--all]
+[-n N] [--json]` lists your notifications and `yman inbox read <id>...` (or
+`--all`) marks them read.
+
+`path`, `git`, `decide`, `decisions` and `hooks install` / `hooks remove`
+refuse with exit 1; there are no task folders, no local history and no hooks to
+manage. `status`, `log` and the tag edits (`tags rename`, `tags rm`) print the
+server's facts rather than git's.
+
+A yman built with `--no-default-features` has no cloud support and refuses with
+`this repository keeps its tasks at <url> (project <KEY>), and this yman was
+built without cloud support; reinstall without --no-default-features: cargo
+install yman-tracker`; reinstall it without that feature.
+
 ## Never do this
 
 | Do not | Why | Instead |
@@ -239,6 +274,7 @@ markers in `.yman/state.md`, `yman sync --continue`.
 | `yman rm <id>` without `-f` | prompts on a terminal | `yman rm <id> -f` |
 | `yman tags rm <tag>` without `-f` | prompts on a terminal | `yman tags rm <tag> -f` |
 | editing `.yman/state.md` and committing it by hand | skips the trim, the single `yman: state` commit and the merge-pending check | `yman state set --body-file -` |
+| `yman login` on a terminal | prompts for the token and waits | `YMAN_TOKEN=...`, or `printf %s "$TOKEN" \| yman login` |
 
 Off a terminal, a removal without `-f` fails fast with
 `refusing to remove without -f`, and an editor path with neither `$VISUAL` nor
@@ -265,8 +301,8 @@ go to stderr. There is no colour.
 
 Consequences worth planning for:
 
-- While a merge is unresolved, **every** mutating command exits 3, not just
-  `sync`. Reading still works.
+- In git mode, while a merge is unresolved, **every** mutating command exits
+  3, not just `sync`. Reading still works.
 - A multi-id verb that exits 4 stopped at the first missing id. The ids before
   it are already committed; do not re-run the whole list blindly.
 - Parallel writing calls on one clone queue instead of colliding. A waiting
@@ -327,6 +363,8 @@ changing command pushes (never merges) after it commits.
 
 Export `YMAN_ACTOR=<agent name>` and comments and attachments are recorded as
 yours. It does not change the git committer, which stays whatever git says it is.
+In cloud mode the token's user acts; a `YMAN_ACTOR` naming neither that handle
+nor one of its aliases warns and is ignored.
 
 ## Cost
 
@@ -336,10 +374,10 @@ use `show <id> -n 0` when you only need the header and body, and never run
 `ls` without `-n` or a filter on a large tracker. `show` reads every task once
 for `related by`; `plan <id>` costs the same and lists more.
 
-## If `.yman` does not exist
+## If there is no tracker yet
 
-Every command except `init`, `hooks`, `git`, `guide`, `completions` and `man` fails with
-`.yman is not initialized; run: yman init`. The common case is one command:
+In git mode, every command except `init`, `hooks`, `git`, `guide`, `completions` and `man`
+fails with `.yman is not initialized; run: yman init`. The common case is one command:
 
 ```sh
 yman init --remote <url>     # omit --remote when the repo already has an origin
@@ -347,7 +385,10 @@ yman init                    # no origin at all: a local-only tracker; sync refu
 ```
 
 If `origin` already carries a task history, `init` adopts it — there is no
-separate clone step. The full runbook is `docs/setup.md` in the yman-tracker
+separate clone step. For a cloud project, `yman init --cloud <URL> --project
+<KEY>` checks the server and writes `.yman.toml` to commit. A `.yman.toml`
+already present means cloud mode, where plain `yman init` checks the server and
+needs no `.yman`. The full runbook is `docs/setup.md` in the yman-tracker
 repository.
 
 `yman guide` prints a condensed version of this skill straight from the

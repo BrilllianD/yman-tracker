@@ -8736,7 +8736,7 @@ fn guide_needs_no_repository() {
         expected.contains("\n    5  cloud only: server unreachable or 5xx; "),
         "{expected}"
     );
-    assert!(expected.lines().count() <= 74, "agents.md must stay short");
+    assert!(expected.lines().count() <= 84, "agents.md must stay short");
 }
 
 /// The README and the skill repeat the exit codes and the advice that goes with

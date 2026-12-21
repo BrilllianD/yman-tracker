@@ -171,6 +171,7 @@ commit.
 | `t.md` unparsable after an edit | `t.md invalid after edit: <why>; fix the file then run: yman edit <id>` |
 | `t.md` unparsable after `add -e` | `t.md invalid after edit: <why>; task not added` — the new folder is removed |
 | cloud `add -e` text that does not parse after the editor | `t.md invalid after edit: <why>; task not added` — exit 1, the file is kept and named by the note |
+| cloud `add -e` or `edit` cannot read the temp `t.md` | `t.md invalid after edit: cannot read t.md: <why>` — exit 1; `add -e` appends `; task not added`, `edit` keeps the file |
 | invalid config | `invalid .yman/config.toml: <why>` (during a pending merge, only for commands other than `sync` and the read-only commands: `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, `cat`, and `state` and `tags` without an action) |
 | the history `init` checks out has no loadable `config.toml` | `<source> is not a yman history (missing or invalid config.toml): <why>` — `<source>` is `refs/tasks/main on origin` when `init` adopted origin's tasks, `refs/yman/local` when it found or repaired a local history; except a tombstone, which prints the moved line alone |
 | `sync` with no `origin` | `no "origin" remote; tasks are local only. Connect one: yman init --remote <url>` |
@@ -198,13 +199,14 @@ commit.
 | `.yman.toml` with an unknown `backend` value | `invalid <path>: unknown backend "<v>"; allowed: git, cloud` |
 | `.yman.toml` without `backend` | `invalid <path>: no backend; allowed: git, cloud` |
 | `.yman.toml` key that is not a string | `invalid <path>: <key> must be a string` — `<key>` is `backend`, `url` or `project` |
-| cloud file without `url` or `project` | `invalid <path>: backend "cloud" needs <key>` — an empty string counts as absent |
+| cloud file without `url` or `project` | `invalid <path>: backend "cloud" needs url` or `invalid <path>: backend "cloud" needs project` — an empty string counts as absent |
 | bad `url`, in `.yman.toml`, `YMAN_URL` or `init --cloud` | `invalid <source>: url "<v>" is not https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)` — `<source>` is the file path, `YMAN_URL` when the environment supplied the value, or `--cloud` for `init --cloud` |
 | a configured cloud `url` the client cannot parse when the proxy lookup needs it | `invalid cloud url <url>` — exit 1; `check_url` rejects such a value first, so the line is not reachable through the CLI |
 | `.yman.toml` that is not valid TOML | `invalid <path>: <first line of the TOML error>: <message>` — the parser's message trimmed and folded into one line with `; ` |
 | `.yman.toml` that cannot be read | `cannot read <path>: <io error>` |
 | both `YMAN_URL` and `YMAN_PROJECT` set, no `.yman.toml`, in a repository with `.yman` | `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in git (.yman); unset them, or add a .yman.toml` — exit 1 |
 | a cloud configuration in a build without the `cloud` feature (`--no-default-features`) | `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `init --cloud` refuses with the same line, built from its flags |
+| cloud `init --cloud` cannot determine the working directory | `cannot read the current directory: <why>` — exit 1, before any local check |
 | cloud `init --cloud` in a repository with a `.yman` entry | `.yman holds a git-mode tracker; it is converted on the server, not by init --cloud` — exit 1; any `.yman` entry counts, a plain file or one with no tasks included, and a linked work tree's main checkout is checked too |
 | cloud `init --cloud` with a different existing `.yman.toml` | `<path> already exists and selects another backend, url or project; edit or remove it first` — exit 1; `backend`, `url` and `project` must match exactly, and a file with other keys is fine |
 | cloud `edit` whose body changed on the server while the editor was open | `<id> changed on the server while you were editing` — exit 1; the server applies nothing, the user's edited text is kept in the temp file named by the preceding note |

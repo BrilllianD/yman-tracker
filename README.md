@@ -484,8 +484,8 @@ plus steps that `--relate` it (`add --type epic`), read from the epic with `yman
 waits sits in `blocked` and relates to what it waits on.
 
 Three refusals to expect. `rm` and `tags rm` need `-f` off a terminal, and
-without it fail with `refusing to remove without -f`. Exit 3 means a sync merge
-is unresolved, and every command that changes a task exits 3 until
+without it fail with `refusing to remove without -f`. In git mode, exit 3 means
+a sync merge is unresolved, and every command that changes a task exits 3 until
 `yman sync --continue` or `--abort` settles it; the guide and the skill give
 the recovery for each case. `cancel` exits 1 where `statuses.cancel` is unset
 (every version 1 config): close with `yman done <id> -m "cancelled: <why>"`
@@ -495,6 +495,19 @@ In cloud mode, exit 5 means the server gave no usable answer: it could not be
 reached, or it answered `5xx`. Retry later, and before repeating an `add` or a
 `comment`, check with `ls` or `show` whether the first try landed. Git mode
 never exits 5.
+
+A cloud tracker is a `.yman.toml` at the repository root (`backend = "cloud"`,
+`url`, `project`); without the file, both `YMAN_URL` and `YMAN_PROJECT` select
+it, and each variable overrides its key. The token comes from `YMAN_TOKEN`,
+else the one `yman login` stored — pipe it, because on a terminal `login`
+prompts without echo: `printf %s "$TOKEN" | yman login`; `login --logout`
+forgets it. In a new repository, `yman init --cloud <URL> --project <KEY>`
+checks the server and writes the file to commit; plain `init` only checks and
+prints a summary. `yman inbox` lists your notifications and `inbox read` marks
+them read. There is no `.yman`, no merge and no exit 3; `sync` prints and
+exits 0. `path`, `git`, `decide`, `decisions` and `hooks install|remove`
+refuse, exit 1. `yman guide` and [docs/commands.md](docs/commands.md) carry the
+rest.
 
 For a harness that loads skills, [skills/yman/](skills/yman/) is the fuller
 version of the same rules as a Claude Code skill — the task-list procedure,

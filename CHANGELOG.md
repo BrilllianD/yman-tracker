@@ -9,6 +9,9 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `yman guide`, the yman skill, the README and `yman --help` describe cloud mode: `.yman.toml`,
+  `YMAN_URL`/`YMAN_PROJECT`/`YMAN_TOKEN`, `login`, `init --cloud`, `inbox`, and what does not apply
+  (no sync merge, no exit 3).
 - `yman inbox` lists your cloud notifications (`--all`, `-n`, `--json`) and `yman inbox read
   <id>... | --all` marks them read; git mode refuses both.
 - `yman init` works in cloud mode: it checks the token and the project on the server and prints
