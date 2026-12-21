@@ -9,15 +9,16 @@ DeepSeek implementer per task, check-evidence gate, push, one reviewer per slice
 Second and third reviews are paused.
 
 - Slice 1 (`[mirror]` key) and slice 2 (tombstone, #115 done): committed, pushed, reviewed.
-- Slice 3 (`yman cat`): task 1 69298a9 and task 2 1a6b40f committed and pushed; both gates exit 0
-  (task 2 report redone 2026-12-21). Reviewer over 32f190f..1a6b40f running; findings go verbatim to
-  `2026-12-20-cloud-f-s3-findings.md`, then fix wave if needed.
-- Slice 4 (cat agent docs) and slice 5 (`.yman.toml` detection, closes #124) plans are ready:
-  `2026-12-20-cloud-f-s4-plan.md`, `2026-12-20-cloud-f-s5-plan.md`.
+- Slice 3 (`yman cat`): done. 69298a9, 1a6b40f; gates exit 0; review Approved
+  (`2026-12-20-cloud-f-s3-findings.md`, only F1 minor, accepted by the plan, no fix wave).
+- Slice 4 (cat agent docs): a16a9b0 committed and pushed, gate exit 0. Reviewer over
+  3a23380..a16a9b0 running; findings to `2026-12-20-cloud-f-s4-findings.md`.
+- Slice 5 (`.yman.toml` detection, closes #124): plan ready, `2026-12-20-cloud-f-s5-plan.md`.
+- Flaky: one unnamed `tests/cli.rs` failure in 1 of 10 full runs on 2026-12-21, not reproduced.
 
 ## Next
-1. Finish slice 3: review, fix wave, re-review.
-2. Slice 4 (one task), then slice 5 (two tasks; `yman done 124` after its review).
+1. Finish slice 4 review.
+2. Slice 5 (two tasks; `yman done 124` after its review).
 3. P2: scout and designer for slice 6 onwards (feature `cloud`, crates, CLAUDE.md amendment for
    U1/U3 loopback-only tests).
 4. Ask the user U4 (token storage) before slice 9, U8 (git-mode refusal wording for `login` and
