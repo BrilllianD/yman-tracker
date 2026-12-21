@@ -185,6 +185,15 @@ commit.
 | `man --dir` cannot write | `cannot create <dir>: <why>` / `cannot write man pages to <dir>: <why>` |
 | `state` or `state set` cannot access `.yman/state.md` | `cannot read <path>: <why>` / `cannot write <path>: <why>`, with the full path of the file |
 | `m.yml` merge driver could not fall back | `git merge-file failed`, with git's stderr printed above — reaches the user through git's own merge output |
+| `.yman.toml` with an unknown `backend` value | `invalid <path>: unknown backend "<v>"; allowed: git, cloud` |
+| `.yman.toml` without `backend` | `invalid <path>: no backend; allowed: git, cloud` |
+| `.yman.toml` key that is not a string | `invalid <path>: <key> must be a string` — `<key>` is `backend`, `url` or `project` |
+| cloud file without `url` or `project` | `invalid <path>: backend "cloud" needs <key>` — an empty string counts as absent |
+| bad `url`, in `.yman.toml` or `YMAN_URL` | `invalid <source>: url "<v>" is not https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)` — `<source>` is the file path, or `YMAN_URL` when the environment supplied the value |
+| `.yman.toml` that is not valid TOML | `invalid <path>: <first line of the TOML error>: <message>` — the parser's message trimmed and folded into one line with `; ` |
+| `.yman.toml` that cannot be read | `cannot read <path>: <io error>` |
+| both `YMAN_URL` and `YMAN_PROJECT` set, no `.yman.toml`, in a repository with `.yman` | `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in git (.yman); unset them, or add a .yman.toml` — exit 1 |
+| a cloud configuration in a build without cloud support | `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker` — exit 1, every command except `guide`, `completions`, `man` and `merge-driver` |
 
 ### Exit-code-3 messages
 
@@ -220,6 +229,10 @@ Never fatal, always stderr:
 | `warning: installing into core.hooksPath=<p>` | hooks redirected away from `.git/hooks` (a whitespace-only value included, untrimmed); `<p>` is the directory as git resolves it (`~/` expanded, a relative value joined onto the toplevel) |
 | `warning: cannot read <path>: <why>` | `hooks status` or `hooks remove` met a hook it cannot read; it reports the hook as `unreadable` and leaves it alone |
 | `warning: .yman/config.toml: unknown key <key> ignored` | a key `config.toml` does not define; one line per key, dotted and sorted, from every command that loads the config except `refresh --quiet` (so not `init`, `hooks`, `git`, `guide`, `completions`, `man` or `merge-driver`) |
+| `warning: .yman.toml: unknown key <key> ignored` | a key other than `backend`, `url` and `project`; one line per key, in table order |
+| `warning: .yman.toml selects the cloud backend; .yman is left over from git mode, remove it with: git worktree remove --force .yman` | cloud mode found `.yman` in the repository the walk reached; printed before every command except `refresh --quiet`, which prints nothing |
+| `note: YMAN_URL is set but YMAN_PROJECT is not; the cloud backend needs both` | git mode failed with `not inside a git repository`, no `.yman.toml` was found, and only `YMAN_URL` is set |
+| `note: YMAN_PROJECT is set but YMAN_URL is not; the cloud backend needs both` | the same, with only `YMAN_PROJECT` set |
 | `note: sync merge in progress; using config.toml as committed at HEAD` | a read-only command (`status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, `cat`, `state` or `tags` without an action) ran during a sync merge whose `config.toml` does not load |
 | `warning: git config yman.refresh "<v>" is not lazy or manual; using manual` | `yman.refresh` holds another value (matching is exact, so `Lazy` too); it acts as `manual`; from every command that reads the policy, `status` and the `init` summary included |
 | `warning: git config yman.autosync "<v>" is not off or push; using off` | `yman.autosync` holds another value (`Push` too); it acts as `off`; from `status` and after every mutating command |

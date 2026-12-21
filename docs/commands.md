@@ -5,7 +5,9 @@ Normative, as-built. Companion documents: [storage.md](storage.md),
 
 ## 1. What runs before a command body
 
-`main` does four things in order before the body, and one after it (`src/main.rs`):
+`main` does four things in order before the body, and one after it (`src/main.rs`). Before
+step 1, it selects the backend; in cloud mode none of the steps in this section run (see
+*Backend selection: .yman.toml* below).
 
 1. **Discover** the repository. Failure is `not inside a git repository`,
    followed by git's own reason.
@@ -81,6 +83,54 @@ documentation compiled into the binary and are answered before the repository
 is looked for, so they work from any directory. `merge-driver` skips all
 of them as well: git calls it from inside a merge with three temp files, and
 preflight would refuse on the `MERGE_HEAD` that is always present then.
+
+### Backend selection: .yman.toml
+
+Before discovery, `main` picks the backend from a `.yman.toml` at the root of the repository,
+or from two environment variables. This costs one directory walk and starts no git process.
+
+The file has three string keys:
+
+```toml
+backend = "cloud"                      # "cloud" or "git"; a missing file means git mode
+url     = "https://tracker.example.com"
+project = "LGT"
+```
+
+The walk starts at the physical current directory and climbs to the first directory that holds
+`.yman.toml`, stopping after the first directory that holds `.git` (a directory or a file, valid or
+not); a file above that point is never seen. A submodule is its own root. A linked work tree is
+followed to its main checkout through its `.git` file, the `commondir` file and the parent of the
+main `.git`, again without a git process.
+
+- `backend = "cloud"`: cloud mode. `YMAN_URL` and `YMAN_PROJECT` override the matching key, each on
+  its own; an unset, empty or non-UTF-8 variable counts as unset. `url` must be
+  `https://<host>[:<port>]`, with no path, query or trailing slash; `http` is accepted only for
+  `localhost` and `127.0.0.1`.
+- `backend = "git"`: git mode, whatever the environment says.
+- No file, and both `YMAN_URL` and `YMAN_PROJECT` set: cloud mode with those values, unless the
+  walk met a repository that holds `.yman` (the main checkout reached from a linked work tree
+  included). In a repository with a git-mode tracker this is refused with
+  `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in
+  git (.yman); unset them, or add a .yman.toml`, exit 1.
+- No file and at most one of the two variables: git mode. When git mode then fails with
+  `not inside a git repository`, a `note:` names the variable that is missing.
+
+Any other `backend` value is `invalid <path>: unknown backend "<v>"; allowed: git, cloud`. A
+cloud file without `url` or `project` is `invalid <path>: backend "cloud" needs <key>`; a key
+that is not a string is `invalid <path>: <key> must be a string`; a file that does not parse is
+`invalid <path>: <first line of the TOML error>: <message>`, folded into one line. A key other
+than the three is ignored and reported as `warning: .yman.toml: unknown key <key> ignored`.
+
+A `.yman` work tree left over from git mode prints
+`warning: .yman.toml selects the cloud backend; .yman is left over from git mode, remove it with:
+git worktree remove --force .yman` on stderr before the command, except under `refresh --quiet`.
+
+A build without cloud support refuses every cloud command with
+`this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud
+support; reinstall without --no-default-features: cargo install yman-tracker`, exit 1, except
+`guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
+silent and exits 0, a detection error included.
 
 ## 2. Commit messages
 

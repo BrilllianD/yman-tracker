@@ -1,6 +1,7 @@
 mod autosync;
 mod cli;
 mod closed;
+mod cloud;
 mod commands;
 mod config;
 mod decisions;
@@ -34,6 +35,9 @@ fn main() {
         Ok(()) => {}
         Err(err) => {
             eprintln!("error: {err:#}");
+            if let Some(note) = cloud::missing_var_note(&err) {
+                eprintln!("{note}");
+            }
             std::process::exit(errors::exit_code_for(&err));
         }
     }
@@ -64,6 +68,22 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     // The hooks run `refresh --quiet` in every checkout, including repos with
     // no tracker (a global `core.hooksPath`), and `--quiet` promises silence.
     let quiet_refresh = matches!(&cli.cmd, Cmd::Refresh(a) if a.quiet);
+
+    // The backend is chosen before any repository discovery (cloud §2.2), and
+    // detection reads `.yman.toml` and the git metadata itself: no git process
+    // starts before this fork.
+    let found = if quiet_refresh {
+        cloud::detect_quietly()
+    } else {
+        cloud::detect()
+    };
+    match found {
+        Ok(Some(target)) => return cloud::dispatch(&target, cli.cmd),
+        Ok(None) => {}
+        Err(_) if quiet_refresh => return Ok(()),
+        Err(err) => return Err(err),
+    }
+
     let mut ctx = match repo::discover() {
         Ok(ctx) => ctx,
         Err(_) if quiet_refresh => return Ok(()),

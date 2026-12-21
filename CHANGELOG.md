@@ -16,6 +16,9 @@ under [Releasing](README.md#releasing) in the README.
   pull the repository to get .yman.toml` instead of `unsupported version 0`.
 - `yman cat <id> <name>` writes an attachment's bytes to stdout unchanged; the name matches
   as in `detach`, ignoring case.
+- A `.yman.toml` with `backend = "cloud"`, or `YMAN_URL` and `YMAN_PROJECT` outside a git-mode
+  tracker, select the cloud backend; this build refuses it with exit 1 instead of falling back to
+  git mode.
 
 ## [0.12.0] - 2026-12-20
 

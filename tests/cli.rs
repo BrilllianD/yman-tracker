@@ -2764,6 +2764,279 @@ fn a_v2_config_with_a_stray_moved_to_still_loads() {
     );
 }
 
+/// The cloud refusal of a build without cloud support (cloud §2.4).
+fn unsupported_line(url: &str, project: &str) -> String {
+    format!(
+        "error: this repository keeps its tasks at {url} (project {project}), and this yman was \
+         built without cloud support; reinstall without --no-default-features: cargo install \
+         yman-tracker"
+    )
+}
+
+const LEFTOVER_LINE: &str = "warning: .yman.toml selects the cloud backend; .yman is left over \
+                             from git mode, remove it with: git worktree remove --force .yman";
+
+#[test]
+fn backend_unknown_backend_is_refused() {
+    let fx = Fx::new();
+    fx.write(&fx.a.join(".yman.toml"), "backend = \"svn\"\n");
+    let cfg = fx.a.join(".yman.toml");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: invalid {}: unknown backend \"svn\"; allowed: git, cloud\n",
+            cfg.display()
+        )
+    );
+}
+
+#[test]
+fn backend_file_without_a_backend_is_refused() {
+    let fx = Fx::new();
+    fx.write(
+        &fx.a.join(".yman.toml"),
+        "url = \"https://tracker.example.test\"\n",
+    );
+    let cfg = fx.a.join(".yman.toml");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: invalid {}: no backend; allowed: git, cloud\n",
+            cfg.display()
+        )
+    );
+}
+
+#[test]
+fn backend_non_string_value_is_refused() {
+    let fx = Fx::new();
+    fx.write(&fx.a.join(".yman.toml"), "backend = 1\n");
+    let cfg = fx.a.join(".yman.toml");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: invalid {}: backend must be a string\n",
+            cfg.display()
+        )
+    );
+}
+
+#[test]
+fn backend_cloud_file_without_project_is_refused() {
+    let fx = Fx::new();
+    fx.write(
+        &fx.a.join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\n",
+    );
+    let cfg = fx.a.join(".yman.toml");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: invalid {}: backend \"cloud\" needs project\n",
+            cfg.display()
+        )
+    );
+}
+
+#[test]
+fn backend_bad_file_url_is_refused() {
+    let fx = Fx::new();
+    fx.write(
+        &fx.a.join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"http://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+    let cfg = fx.a.join(".yman.toml");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: invalid {}: url \"http://tracker.example.test\" is not \
+             https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)\n",
+            cfg.display()
+        )
+    );
+}
+
+#[test]
+fn backend_bad_environment_url_is_refused() {
+    let fx = Fx::new();
+    fx.write(
+        &fx.a.join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+
+    let out = fx
+        .yman(&fx.a)
+        .env("YMAN_URL", "http://tracker.example.test")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: invalid YMAN_URL: url \"http://tracker.example.test\" is not \
+         https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)\n"
+    );
+}
+
+#[test]
+fn backend_invalid_toml_is_one_line() {
+    let fx = Fx::new();
+    fx.write(&fx.a.join(".yman.toml"), "backend = \"cloud\n");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    let err = stderr(&out);
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.starts_with("error: invalid "), "{err}");
+    assert!(err.contains("TOML parse error at line"), "{err}");
+}
+
+#[test]
+fn backend_git_file_with_unknown_key_warns() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Kept"]).assert().success();
+    fx.write(&fx.a.join(".yman.toml"), "backend = \"git\"\ncolor = 1\n");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stdout(&out).contains("Kept"), "{}", stdout(&out));
+    assert_eq!(
+        stderr(&out),
+        "warning: .yman.toml: unknown key color ignored\n"
+    );
+}
+
+#[test]
+fn backend_cloud_file_refuses_commands_in_a_plain_directory() {
+    let fx = Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    fx.write(
+        &plain.join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+    let refusal = unsupported_line("https://tracker.example.test", "LGT");
+
+    for args in [&["init"][..], &["ls"][..], &["refresh"][..]] {
+        let out = fx.yman(&plain).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "", "{args:?}");
+        assert_eq!(stderr(&out), format!("{refusal}\n"), "{args:?}");
+    }
+}
+
+#[test]
+fn backend_environment_inside_a_tracker_is_refused() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+
+    let out = fx
+        .yman(&fx.a)
+        .env("YMAN_URL", "https://tracker.example.test")
+        .env("YMAN_PROJECT", "LGT")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps \
+         its tasks in git (.yman); unset them, or add a .yman.toml\n"
+    );
+}
+
+#[test]
+fn backend_leftover_warning_precedes_the_refusal() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.write(
+        &fx.a.join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "{LEFTOVER_LINE}\n{}\n",
+            unsupported_line("https://tracker.example.test", "LGT")
+        )
+    );
+}
+
+#[test]
+fn backend_missing_variable_notes_name_the_missing_one() {
+    let fx = Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let url_only = "note: YMAN_URL is set but YMAN_PROJECT is not; the cloud backend needs both";
+    let project_only =
+        "note: YMAN_PROJECT is set but YMAN_URL is not; the cloud backend needs both";
+
+    let out = fx
+        .yman(&plain)
+        .env("YMAN_URL", "https://tracker.example.test")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).starts_with("error: not inside a git repository"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(stderr(&out).lines().last(), Some(url_only));
+
+    let out = fx
+        .yman(&plain)
+        .env("YMAN_PROJECT", "LGT")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stderr(&out).lines().last(), Some(project_only));
+
+    let out = fx.yman(&plain).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("note:"), "{}", stderr(&out));
+
+    let out = fx
+        .yman(&plain)
+        .env("YMAN_URL", "https://tracker.example.test")
+        .env("YMAN_PROJECT", "LGT")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("note:"), "{}", stderr(&out));
+}
+
 #[test]
 fn a_mirror_poke_url_is_not_warned() {
     let fx = Fx::new();

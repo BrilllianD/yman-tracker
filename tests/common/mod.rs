@@ -130,6 +130,9 @@ impl Fx {
             .env("PATH", self.path())
             .env_remove("YMAN_AUTHOR")
             .env_remove("YMAN_ACTOR")
+            .env_remove("YMAN_URL")
+            .env_remove("YMAN_PROJECT")
+            .env_remove("YMAN_TOKEN")
     }
 
     /// The `PATH` every sandboxed process sees: the directory of the built
