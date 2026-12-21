@@ -468,6 +468,188 @@ fn cloud_init_without_token() {
     assert!(stub.seen().is_empty(), "{:?}", stub.seen());
 }
 
+#[test]
+fn cloud_key_check_init_fails_closed_and_writes_nothing() {
+    // The cloud-mode key check: `init` reports success only after all three
+    // reads succeed, and no run, success or failure, touches the clone it runs
+    // in: refs, status, hooks, `.git/config` and `.yman.toml` stay byte for
+    // byte, and no `.yman` appears.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Snapshot {
+        refs: String,
+        status: String,
+        hooks: Vec<String>,
+        config: Vec<u8>,
+        toml: Vec<u8>,
+    }
+
+    let fx = common::Fx::new();
+    let toml_path = fx.a.join(".yman.toml");
+    let toml_text =
+        |url: &str| format!("backend = \"cloud\"\nurl = \"{url}\"\nproject = \"LGT\"\n");
+    let snapshot = || {
+        let mut hooks: Vec<String> = std::fs::read_dir(fx.a.join(".git/hooks"))
+            .expect("read .git/hooks")
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        hooks.sort();
+        Snapshot {
+            refs: fx.git(&fx.a, &["for-each-ref"]),
+            status: fx.git(&fx.a, &["status", "--porcelain", "--ignored"]),
+            hooks,
+            config: std::fs::read(fx.a.join(".git/config")).expect("read .git/config"),
+            toml: std::fs::read(&toml_path).expect("read .yman.toml"),
+        }
+    };
+    let unchanged = |before: &Snapshot| {
+        let after = snapshot();
+        assert_eq!(after, *before, "the clone changed");
+        assert!(!fx.a.join(".yman").exists(), ".yman was created");
+        assert!(
+            !after.refs.lines().any(|line| line.contains("refs/yman/")),
+            "{:?}",
+            after.refs
+        );
+    };
+    let paths = |stub: &Stub| -> Vec<String> {
+        stub.seen()
+            .iter()
+            .map(|request| request.path_and_query.clone())
+            .collect()
+    };
+
+    // (a) All three reads succeed: the summary is the only output, and it
+    // comes only once every check passed.
+    let stub = Stub::start(vec![meta_answer(), me_answer(), init_project_answer()]);
+    std::fs::write(&toml_path, toml_text(&stub.url())).unwrap();
+    let before = snapshot();
+    let out = fx.cloud(&fx.a, &stub).arg("init").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), init_text(&stub.url()));
+    assert_eq!(stderr(&out), "");
+    assert_eq!(
+        paths(&stub),
+        [
+            "/api/v1/meta",
+            "/api/v1/auth/me",
+            "/api/v1/projects/LGT?counts=true"
+        ],
+        "{:?}",
+        stub.seen()
+    );
+    for request in stub.seen() {
+        assert_eq!(request.method, "GET", "{request:?}");
+    }
+    unchanged(&before);
+
+    // (b) A 500 on `/auth/me`: exit 5 and an empty stdout, so no agent takes
+    // a dead tracker for a working one.
+    let stub = Stub::start(vec![
+        meta_answer(),
+        Exchange::new(
+            "GET",
+            "/api/v1/auth/me",
+            Reply::Json {
+                status: 500,
+                headers: vec![],
+                body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+            },
+        ),
+    ]);
+    std::fs::write(&toml_path, toml_text(&stub.url())).unwrap();
+    let before = snapshot();
+    let out = fx.cloud(&fx.a, &stub).arg("init").output().unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!("error: {} failed (500): boom\n", stub.url())
+    );
+    assert_eq!(
+        paths(&stub),
+        ["/api/v1/meta", "/api/v1/auth/me"],
+        "{:?}",
+        stub.seen()
+    );
+    unchanged(&before);
+
+    // (c) The project does not exist on this server.
+    let stub = Stub::start(vec![
+        meta_answer(),
+        me_answer(),
+        Exchange::new(
+            "GET",
+            "/api/v1/projects/LGT?counts=true",
+            Reply::Json {
+                status: 404,
+                headers: vec![],
+                body: r#"{"error":{"code":"project_not_found","message":"no project LGT","details":{}}}"#
+                    .into(),
+            },
+        ),
+    ]);
+    std::fs::write(&toml_path, toml_text(&stub.url())).unwrap();
+    let before = snapshot();
+    let out = fx.cloud(&fx.a, &stub).arg("init").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: no project LGT at {}; check .yman.toml\n",
+            stub.url()
+        )
+    );
+    assert_eq!(
+        paths(&stub),
+        [
+            "/api/v1/meta",
+            "/api/v1/auth/me",
+            "/api/v1/projects/LGT?counts=true"
+        ],
+        "{:?}",
+        stub.seen()
+    );
+    unchanged(&before);
+
+    // (d) The key belongs to a project mirrored from git.
+    let stub = Stub::start(vec![
+        meta_answer(),
+        me_answer(),
+        Exchange::new(
+            "GET",
+            "/api/v1/projects/LGT?counts=true",
+            Reply::Json {
+                status: 409,
+                headers: vec![],
+                body:
+                    r#"{"error":{"code":"git_project","message":"mirrored from git","details":{}}}"#
+                        .into(),
+            },
+        ),
+    ]);
+    std::fs::write(&toml_path, toml_text(&stub.url())).unwrap();
+    let before = snapshot();
+    let out = fx.cloud(&fx.a, &stub).arg("init").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: project LGT is mirrored from git; use git mode in its repository\n"
+    );
+    assert_eq!(
+        paths(&stub),
+        [
+            "/api/v1/meta",
+            "/api/v1/auth/me",
+            "/api/v1/projects/LGT?counts=true"
+        ],
+        "{:?}",
+        stub.seen()
+    );
+    unchanged(&before);
+}
+
 /// Write `<HOME>/.config/yman/credentials.toml` with `text` and `mode`.
 fn write_credentials(fx: &common::Fx, text: &str, mode: u32) {
     let dir = fx.home().join(".config").join("yman");
