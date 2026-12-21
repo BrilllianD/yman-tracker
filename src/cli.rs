@@ -77,6 +77,8 @@ pub enum Cmd {
     Log(LogArgs),
     /// Report the state of .yman and its remote
     Status(StatusArgs),
+    /// Store a cloud token for this server (cloud mode only)
+    Login(LoginArgs),
     /// Fast-forward .yman onto the already-fetched remote state
     Refresh(RefreshArgs),
     /// Manage the git hooks that refresh .yman automatically
@@ -619,6 +621,13 @@ pub struct StatusArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct LoginArgs {
+    /// Remove this server's token from the credentials file
+    #[arg(long)]
+    pub logout: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct SyncArgs {
     /// Finish a sync whose merge had conflicts
     #[arg(long = "continue", conflicts_with = "abort")]
@@ -702,6 +711,7 @@ impl Cmd {
             | Cmd::Log(_)
             | Cmd::Decisions(_)
             | Cmd::Status(_)
+            | Cmd::Login(_)
             | Cmd::Refresh(_)
             | Cmd::Hooks(_)
             | Cmd::Sync(_)

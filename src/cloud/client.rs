@@ -42,7 +42,12 @@ pub struct Client {
 
 impl Client {
     pub fn new(target: &Target) -> Result<Client> {
-        let token = token::read(&target.url)?;
+        Self::with_token(target, token::read(&target.url)?)
+    }
+
+    /// A client for a token that is not stored yet: `yman login` checks the
+    /// token with `/auth/me` before it writes the credentials file.
+    pub fn with_token(target: &Target, token: String) -> Result<Client> {
         let proxy = proxy_for(&target.url)?;
         let proxy_note = proxy.as_ref().map(|p| format!("{}:{}", p.host(), p.port()));
         let config = Agent::config_builder()

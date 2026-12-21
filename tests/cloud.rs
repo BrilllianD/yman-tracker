@@ -938,3 +938,243 @@ fn cloud_proxy_failure_names_the_proxy() {
         stderr(&out)
     );
 }
+
+#[test]
+fn cloud_login_reads_stdin_and_writes_0600() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![me_answer()]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .arg("login")
+        .write_stdin("ymc_new\n")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        format!("logged in to {} as claude\n", stub.url())
+    );
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[0].path_and_query, "/api/v1/auth/me");
+    assert_bearer(&stub, "ymc_new");
+
+    let path = credentials_path(&fx);
+    let table: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(table[&stub.url()]["token"].as_str(), Some("ymc_new"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
+
+#[test]
+fn cloud_login_keeps_other_servers() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![me_answer()]);
+    let other = "[\"http://other.example.test\"]\ntoken = \"ymc_other\"\n".to_string();
+    write_credentials(
+        &fx,
+        &format!("{other}\n[\"{}\"]\ntoken = \"ymc_old\"\n", stub.url()),
+        0o600,
+    );
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .arg("login")
+        .write_stdin("ymc_new\n")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let path = credentials_path(&fx);
+    let table: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let other_table: toml::Table = toml::from_str(&other).unwrap();
+    assert_eq!(
+        table["http://other.example.test"],
+        other_table["http://other.example.test"]
+    );
+    assert_eq!(table[&stub.url()]["token"].as_str(), Some("ymc_new"));
+}
+
+#[test]
+fn cloud_login_rejected_token_writes_nothing() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/auth/me",
+        Reply::Json {
+            status: 401,
+            headers: vec![],
+            body: r#"{"error":{"code":"unauthenticated","message":"no token","details":{}}}"#
+                .into(),
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .arg("login")
+        .write_stdin("ymc_new\n")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: not authenticated at {}; set YMAN_TOKEN or run: yman login\n",
+            stub.url()
+        )
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+    assert!(!std::path::Path::new(&credentials_path(&fx)).exists());
+}
+
+#[test]
+fn cloud_login_empty_stdin() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .arg("login")
+        .write_stdin("\n")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "error: empty token\n");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    assert!(!std::path::Path::new(&credentials_path(&fx)).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_login_refuses_an_insecure_file_first() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+    let path = credentials_path(&fx);
+    write_credentials(
+        &fx,
+        &format!("[\"{}\"]\ntoken = \"ymc_old\"\n", stub.url()),
+        0o644,
+    );
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .arg("login")
+        .write_stdin("ymc_new\n")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!("error: {path} is readable by others; run: chmod 600 {path}\n")
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_logout_removes_only_this_server() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+    write_credentials(
+        &fx,
+        &format!(
+            "[\"http://other.example.test\"]\ntoken = \"ymc_other\"\n\n[\"{}\"]\ntoken = \"ymc_old\"\n",
+            stub.url()
+        ),
+        0o600,
+    );
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["login", "--logout"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), format!("logged out of {}\n", stub.url()));
+    assert_eq!(stderr(&out), "");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    let path = credentials_path(&fx);
+    let table: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        table["http://other.example.test"]["token"].as_str(),
+        Some("ymc_other")
+    );
+    assert!(table.get(&stub.url()).is_none());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+}
+
+#[test]
+fn cloud_logout_without_a_file_creates_none() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["login", "--logout"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), format!("logged out of {}\n", stub.url()));
+    assert_eq!(stderr(&out), "");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    assert!(!std::path::Path::new(&credentials_path(&fx)).exists());
+}
+
+#[test]
+fn git_mode_login_refuses() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    for dir in [fx.a.clone(), plain] {
+        let out = fx.yman(&dir).arg("login").output().unwrap();
+        assert_eq!(
+            out.status.code(),
+            Some(1),
+            "{}: {}",
+            dir.display(),
+            stderr(&out)
+        );
+        assert_eq!(stdout(&out), "", "{}", dir.display());
+        assert_eq!(
+            stderr(&out),
+            "error: yman login needs cloud mode; git mode uses no token\n",
+            "{}",
+            dir.display()
+        );
+    }
+}

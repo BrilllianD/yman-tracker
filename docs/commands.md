@@ -155,8 +155,28 @@ Cloud commands send a token, taken from the first source that has one:
 With neither source the command fails before any request with
 `no token for <url>; set YMAN_TOKEN or run: yman login`, exit 1. On Unix the file must be private:
 any of the bits `0o077` set is refused with `<path> is readable by others; run: chmod 600 <path>`
-before the file is read; other platforms have no such check. `yman login` writes this file (a later
-slice).
+before the file is read; other platforms have no such check. `yman login` writes this file: it
+checks the token with the server, then stores it under the server's table with mode 0600.
+
+### `login`
+
+`yman login` stores the cloud token for the target server (cloud mode only). It reads the token
+from stdin to EOF when stdin is not a terminal; on a terminal it asks with a no-echo `token: `
+prompt. The token is trimmed, and an empty one is `empty token`, exit 1, before any request. The
+token is checked with `GET /auth/me` before anything is written; a rejected token keeps the usual
+`401` line and writes nothing.
+
+The credentials file is then rewritten atomically with the token in the server's table, keeping
+every other table; on Unix the file is created `0600` and a missing parent directory `0700`. The
+rewrite goes through a temp file and a rename, so a failed write leaves the old file alone. Hand
+edits and comments in the file are not kept. Success prints `logged in to <url> as <handle>`,
+where `<url>` is the configured target, exit 0.
+
+`yman login --logout` removes the server's table only, makes no request and creates no missing
+file; it prints `logged out of <url>` and exits 0, whether or not a token was stored.
+
+Git mode refuses either form with `yman login needs cloud mode; git mode uses no token`. A build
+without the `cloud` feature refuses it with the built-without-cloud-support line above.
 
 ## 2. Commit messages
 

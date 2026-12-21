@@ -12,6 +12,8 @@
 #[cfg(feature = "cloud")]
 mod client;
 #[cfg(feature = "cloud")]
+mod login;
+#[cfg(feature = "cloud")]
 mod status;
 #[cfg(feature = "cloud")]
 mod token;
@@ -352,6 +354,10 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         Cmd::Status(a) => status::run(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::Status(_) => Err(refuse(target, "status")),
+        #[cfg(feature = "cloud")]
+        Cmd::Login(a) => login::run(target, a),
+        #[cfg(not(feature = "cloud"))]
+        Cmd::Login(_) => Err(refuse(target, "login")),
         Cmd::Refresh(_) => Err(refuse(target, "refresh")),
         Cmd::Hooks(_) => Err(refuse(target, "hooks")),
         Cmd::Sync(_) => Err(refuse(target, "sync")),
@@ -777,7 +783,7 @@ mod tests {
         // Commands with a cloud arm: their names stay in the exhaustive set
         // below, but `dispatch` must not run (it would ask the network).
         #[cfg(feature = "cloud")]
-        const SERVED: &[&str] = &["status"];
+        const SERVED: &[&str] = &["status", "login"];
         #[cfg(not(feature = "cloud"))]
         const SERVED: &[&str] = &[];
 
@@ -824,6 +830,7 @@ mod tests {
             ("state", &["state"]),
             ("log", &["log"]),
             ("status", &["status"]),
+            ("login", &["login"]),
             ("refresh", &["refresh"]),
             ("hooks", &["hooks", "status"]),
             ("sync", &["sync"]),

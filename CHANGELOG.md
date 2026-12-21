@@ -29,6 +29,8 @@ under [Releasing](README.md#releasing) in the README.
 - Cloud mode reads the token from `YMAN_TOKEN`, else from `$XDG_CONFIG_HOME/yman/credentials.toml`
   (one table per server url); the file is refused when group or others can access it, and a
   missing token fails before any request.
+- `yman login` stores a cloud token for the server in the credentials file (mode 0600, other
+  servers kept) after checking it; `--logout` removes it; git mode refuses.
 
 ## [0.12.0] - 2026-12-20
 

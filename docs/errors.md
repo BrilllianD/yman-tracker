@@ -202,13 +202,17 @@ commit.
 | `.yman.toml` that cannot be read | `cannot read <path>: <io error>` |
 | both `YMAN_URL` and `YMAN_PROJECT` set, no `.yman.toml`, in a repository with `.yman` | `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in git (.yman); unset them, or add a .yman.toml` — exit 1 |
 | a cloud configuration in a build without the `cloud` feature (`--no-default-features`) | `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet` |
-| a cloud command this build does not carry yet (interim, until every command has its cloud arm) | `yman <cmd> is not supported in cloud mode by yman <version> yet` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver`, `refresh --quiet` and `status`; `<cmd>` is the subcommand, `<version>` the yman version |
+| a cloud command this build does not carry yet (interim, until every command has its cloud arm) | `yman <cmd> is not supported in cloud mode by yman <version> yet` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver`, `refresh --quiet`, `status` and `login`; `<cmd>` is the subcommand, `<version>` the yman version |
 | the cloud server cannot be reached: connection refused, reset or failed, host not found, or a timeout (after the one retry) | `cannot reach <url>: <why>` — exit 5; `<why>` is the transport reason, and names the proxy as `(proxy <host>:<port>)` when one is in use |
 | the cloud server answers `5xx` (never retried) | `<url> failed (<status>): <message>`, or `<url> failed (<status>)` when the body is not the error envelope (a proxy's HTML page is not printed) — exit 5 |
 | a TLS certificate or handshake failure | `cannot reach <url>: <why>` — exit 1 |
 | the cloud server answers `401` | `not authenticated at <url>; set YMAN_TOKEN or run: yman login` — exit 1 |
 | no token in `YMAN_TOKEN` or the credentials file | `no token for <url>; set YMAN_TOKEN or run: yman login` — exit 1, sent before any request |
 | the credentials file has a bit of `0o077` set | `<path> is readable by others; run: chmod 600 <path>` — exit 1; Unix only, any of the bits `0o077`, checked before the file is read |
+| `yman login` in git mode | `yman login needs cloud mode; git mode uses no token` — exit 1, `--logout` included |
+| `yman login` with a blank token on stdin | `empty token` — exit 1, before any request |
+| `yman login` cannot place the credentials file | `cannot locate the credentials file; set XDG_CONFIG_HOME or HOME` — exit 1, neither an absolute `XDG_CONFIG_HOME` nor `HOME` is set |
+| `yman login` cannot write the credentials file | `cannot write <path>: <io error>` — exit 1; `<path>` is the credentials file |
 | the credentials file cannot be read (metadata or read failure other than not-found) | `cannot read <path>: <io error>` — exit 1 |
 | the credentials file is not valid TOML | `invalid <path>: <first line of the TOML error>: <message>` — exit 1; the same folded line as `.yman.toml` |
 | a credentials entry for the url is not a table, or its `token` is not a string | `invalid <path>: token for <url> must be a string` — exit 1 |

@@ -20,17 +20,17 @@ struct Meta {
     server_version: String,
 }
 
-/// `GET /auth/me`.
+/// `GET /auth/me`. `pub(super)` for `login`, which needs only the handle.
 #[derive(Deserialize)]
-struct Me {
-    actor: Actor,
+pub(super) struct Me {
+    pub(super) actor: Actor,
     #[serde(default)]
     token: Option<TokenRec>,
 }
 
 #[derive(Deserialize)]
-struct Actor {
-    handle: String,
+pub(super) struct Actor {
+    pub(super) handle: String,
     kind: String,
 }
 

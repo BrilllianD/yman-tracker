@@ -84,6 +84,12 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Err(err) => return Err(err),
     }
 
+    // Git mode has no token file; `login` is a cloud-mode command. Refuse it
+    // before discovery, so the line shows outside a repository too.
+    if matches!(&cli.cmd, Cmd::Login(_)) {
+        anyhow::bail!("yman login needs cloud mode; git mode uses no token");
+    }
+
     let mut ctx = match repo::discover() {
         Ok(ctx) => ctx,
         Err(_) if quiet_refresh => return Ok(()),

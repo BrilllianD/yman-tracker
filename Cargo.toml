@@ -24,6 +24,7 @@ clap = { version = "4", features = ["derive"] }
 clap_complete = "4"
 clap_mangen = "0.3"
 rand = "0.9"
+rpassword = { version = "7", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1.0.157", optional = true }
 toml = "0.8"
@@ -31,7 +32,7 @@ ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "pl
 
 [features]
 default = ["cloud"]
-cloud = ["dep:ureq", "dep:serde_json"]
+cloud = ["dep:ureq", "dep:serde_json", "dep:rpassword"]
 
 [dev-dependencies]
 assert_cmd = "2"
