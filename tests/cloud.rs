@@ -3177,27 +3177,6 @@ type NoOp = (
     fn(&str) -> String,
 );
 
-fn tags_rename_refusal(_url: &str) -> String {
-    format!(
-        "error: yman tags rename is not supported in cloud mode by yman {} yet\n",
-        env!("CARGO_PKG_VERSION")
-    )
-}
-
-fn tags_rm_refusal(_url: &str) -> String {
-    format!(
-        "error: yman tags rm is not supported in cloud mode by yman {} yet\n",
-        env!("CARGO_PKG_VERSION")
-    )
-}
-
-fn state_set_refusal(_url: &str) -> String {
-    format!(
-        "error: yman state set is not supported in cloud mode by yman {} yet\n",
-        env!("CARGO_PKG_VERSION")
-    )
-}
-
 #[test]
 fn cloud_no_ops_send_no_request() {
     let fx = common::Fx::new();
@@ -3298,19 +3277,6 @@ fn cloud_no_ops_send_no_request() {
             1,
             |_| String::new(),
             |_| "error: yman decide is not available in cloud mode\n".to_string(),
-        ),
-        (
-            &["tags", "rename", "a", "b"],
-            1,
-            |_| String::new(),
-            tags_rename_refusal,
-        ),
-        (&["tags", "rm", "a"], 1, |_| String::new(), tags_rm_refusal),
-        (
-            &["state", "set", "-m", "x"],
-            1,
-            |_| String::new(),
-            state_set_refusal,
         ),
     ];
 
@@ -4810,6 +4776,46 @@ fn removed(notes: &str) -> Reply {
     }
 }
 
+/// One `POST /api/v1/projects/LGT/tags/rename` with `reply`.
+fn tags_rename_post(reply: Reply) -> Exchange {
+    Exchange::new("POST", "/api/v1/projects/LGT/tags/rename", reply)
+}
+
+/// One `POST /api/v1/projects/LGT/tags/remove` with `reply`.
+fn tags_remove_post(reply: Reply) -> Exchange {
+    Exchange::new("POST", "/api/v1/projects/LGT/tags/remove", reply)
+}
+
+/// One `GET /api/v1/projects/LGT/tags` with `reply`.
+fn tags_get(reply: Reply) -> Exchange {
+    Exchange::new("GET", "/api/v1/projects/LGT/tags", reply)
+}
+
+/// One `PUT /api/v1/projects/LGT/state` with `reply`.
+fn state_put(reply: Reply) -> Exchange {
+    Exchange::new("PUT", "/api/v1/projects/LGT/state", reply)
+}
+
+/// A `200 {tasks}` answer for a tag edit.
+fn tags_edited(n: usize) -> Reply {
+    Reply::Json {
+        status: 200,
+        headers: vec![],
+        body: format!(r#"{{"tasks":{n}}}"#),
+    }
+}
+
+/// A `200` state answer carrying `text`.
+fn state_view(text: &str) -> Reply {
+    Reply::Json {
+        status: 200,
+        headers: vec![],
+        body: format!(
+            r#"{{"state_md":"{text}","state_updated_at":"2026-12-21T10:00:00Z","state_updated_by":null}}"#
+        ),
+    }
+}
+
 /// A `200` detail answer for `body`.
 fn detail_reply(body: String) -> Reply {
     Reply::Json {
@@ -5312,4 +5318,317 @@ fn cloud_rm_empty_id_sends_nothing() {
         assert_eq!(stdout(&cloud), "", "{argv:?}");
         assert!(stub.seen().is_empty(), "{argv:?}: {:?}", stub.seen());
     }
+}
+
+#[test]
+fn cloud_tags_rename_prints_the_count() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        tags_rename_post(tags_edited(3)),
+        tags_rename_post(tags_edited(1)),
+        tags_rename_post(tags_edited(0)),
+    ]);
+
+    let many = fx
+        .cloud(&plain, &stub)
+        .args(["tags", "rename", "UI", "Frontend"])
+        .output()
+        .unwrap();
+    assert_eq!(many.status.code(), Some(0), "{}", stderr(&many));
+    assert_eq!(stdout(&many), "renamed tag ui to frontend on 3 tasks\n");
+    assert_eq!(stderr(&many), "");
+
+    let one = fx
+        .cloud(&plain, &stub)
+        .args(["tags", "rename", "UI", "Frontend"])
+        .output()
+        .unwrap();
+    assert_eq!(one.status.code(), Some(0), "{}", stderr(&one));
+    assert_eq!(stdout(&one), "renamed tag ui to frontend on 1 task\n");
+    assert_eq!(stderr(&one), "");
+
+    let none = fx
+        .cloud(&plain, &stub)
+        .args(["tags", "rename", "UI", "Frontend"])
+        .output()
+        .unwrap();
+    assert_eq!(none.status.code(), Some(0), "{}", stderr(&none));
+    assert_eq!(stdout(&none), "no changes\n");
+    assert_eq!(stderr(&none), "");
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    for request in &seen {
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.path_and_query, "/api/v1/projects/LGT/tags/rename");
+        assert_eq!(request.body, br#"{"from":"ui","to":"frontend"}"#.to_vec());
+    }
+    assert_key_format(&sent_key(&seen[0]));
+}
+
+#[test]
+fn cloud_tags_pure_refusals_send_nothing() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    for argv in [
+        &["tags", "rename", "UI", "ui"][..],
+        &["tags", "rename", "a b", "c"][..],
+        &["tags", "rm", ""][..],
+    ] {
+        let stub = Stub::start(vec![]);
+        let cloud = fx.cloud(&plain, &stub).args(argv).output().unwrap();
+        let git = fx.yman(&fx.a).args(argv).output().unwrap();
+        assert_eq!(
+            cloud.status.code(),
+            git.status.code(),
+            "{argv:?}: cloud {:?} vs git {:?}",
+            stderr(&cloud),
+            stderr(&git)
+        );
+        assert_eq!(stdout(&cloud), stdout(&git), "{argv:?}");
+        assert_eq!(stderr(&cloud), stderr(&git), "{argv:?}");
+        assert!(stub.seen().is_empty(), "{argv:?}: {:?}", stub.seen());
+    }
+
+    let stub = Stub::start(vec![]);
+    let equal = fx
+        .cloud(&plain, &stub)
+        .args(["tags", "rename", "UI", "ui"])
+        .output()
+        .unwrap();
+    assert_eq!(equal.status.code(), Some(0), "{}", stderr(&equal));
+    assert_eq!(stdout(&equal), "no changes\n");
+    assert_eq!(stderr(&equal), "");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_tags_rm_force_prints_the_count() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![tags_remove_post(tags_edited(2))]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["tags", "rm", "UI", "-f"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "removed tag ui from 2 tasks\n");
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tags/remove");
+    assert_eq!(seen[0].body, br#"{"tag":"ui"}"#.to_vec());
+    assert_key_format(&sent_key(&seen[0]));
+}
+
+#[test]
+fn cloud_tags_rm_without_force_off_a_terminal_refuses_after_the_read() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a)
+        .args(["add", "A", "-t", "ui"])
+        .assert()
+        .success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![tags_get(Reply::Json {
+        status: 200,
+        headers: vec![],
+        body: r#"[{"tag":"ui","tasks":1}]"#.into(),
+    })]);
+
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["tags", "rm", "ui"])
+        .write_stdin("")
+        .output()
+        .unwrap();
+    let git = fx
+        .yman(&fx.a)
+        .args(["tags", "rm", "ui"])
+        .write_stdin("")
+        .output()
+        .unwrap();
+
+    assert_eq!(cloud.status.code(), git.status.code(), "{}", stderr(&cloud));
+    assert_eq!(stdout(&cloud), "");
+    assert_eq!(stderr(&cloud), stderr(&git));
+    assert_eq!(stderr(&cloud), "error: refusing to remove without -f\n");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tags");
+}
+
+#[test]
+fn cloud_tags_rm_absent_tag_is_no_changes() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a)
+        .args(["add", "A", "-t", "api"])
+        .assert()
+        .success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![tags_get(Reply::Json {
+        status: 200,
+        headers: vec![],
+        body: r#"[{"tag":"api","tasks":2}]"#.into(),
+    })]);
+
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["tags", "rm", "ui"])
+        .write_stdin("")
+        .output()
+        .unwrap();
+    let git = fx
+        .yman(&fx.a)
+        .args(["tags", "rm", "ui"])
+        .write_stdin("")
+        .output()
+        .unwrap();
+
+    assert_eq!(cloud.status.code(), Some(0), "{}", stderr(&cloud));
+    assert_eq!(stdout(&cloud), stdout(&git));
+    assert_eq!(stdout(&cloud), "no changes\n");
+    assert_eq!(stderr(&cloud), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+}
+
+#[test]
+fn cloud_state_set_parity() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        state_put(state_view("x")),
+        state_put(state_view("from stdin")),
+    ]);
+
+    let git = fx
+        .yman(&fx.a)
+        .args(["state", "set", "-m", " x "])
+        .output()
+        .unwrap();
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["state", "set", "-m", " x "])
+        .output()
+        .unwrap();
+    assert_eq!(cloud.status.code(), Some(0), "{}", stderr(&cloud));
+    assert_eq!(stdout(&cloud), stdout(&git));
+    assert_eq!(stdout(&cloud), "state updated\n");
+    assert_eq!(stderr(&cloud), "");
+
+    let stdin = fx
+        .cloud(&plain, &stub)
+        .args(["state", "set", "--body-file", "-"])
+        .write_stdin("from stdin\n")
+        .output()
+        .unwrap();
+    assert_eq!(stdin.status.code(), Some(0), "{}", stderr(&stdin));
+    assert_eq!(stdout(&stdin), "state updated\n");
+    assert_eq!(stderr(&stdin), "");
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].method, "PUT");
+    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/state");
+    assert_eq!(seen[0].body, br#"{"state_md":"x"}"#.to_vec());
+    assert_eq!(seen[1].body, br#"{"state_md":"from stdin"}"#.to_vec());
+    assert_key_format(&sent_key(&seen[0]));
+}
+
+#[test]
+fn cloud_state_set_refusals() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let stub = Stub::start(vec![]);
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["state", "set", "-m", "  "])
+        .output()
+        .unwrap();
+    let git = fx
+        .yman(&fx.a)
+        .args(["state", "set", "-m", "  "])
+        .output()
+        .unwrap();
+    assert_eq!(cloud.status.code(), git.status.code(), "{}", stderr(&cloud));
+    assert_eq!(cloud.status.code(), Some(1));
+    assert_eq!(stdout(&cloud), "");
+    assert_eq!(stderr(&cloud), stderr(&git));
+    assert_eq!(stderr(&cloud), "error: empty state\n");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+
+    let stub = Stub::start(vec![state_put(Reply::Json {
+        status: 422,
+        headers: vec![],
+        body: r#"{"error":{"code":"validation_failed","message":"validation failed","details":{"fields":[{"field":"state_md","reason":"too_long"}]}}}"#.into(),
+    })]);
+    let long = fx
+        .cloud(&plain, &stub)
+        .args(["state", "set", "-m", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(long.status.code(), Some(1), "{}", stderr(&long));
+    assert_eq!(stdout(&long), "");
+    assert_eq!(stderr(&long), "error: validation failed\n");
+}
+
+#[test]
+fn cloud_tags_and_state_retry_and_exit_5() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let stub = Stub::start(vec![
+        tags_rename_post(Reply::Close),
+        tags_rename_post(tags_edited(1)),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["tags", "rename", "a", "b"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "renamed tag a to b on 1 task\n");
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    let first = sent_key(&seen[0]);
+    assert_key_format(&first);
+    assert_eq!(sent_key(&seen[1]), first);
+
+    let stub = Stub::start(vec![state_put(Reply::Json {
+        status: 503,
+        headers: vec![],
+        body: r#"{"error":{"code":"unavailable","message":"service unavailable","details":{}}}"#
+            .into(),
+    })]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["state", "set", "-m", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert!(stderr(&out).starts_with("error: "), "{}", stderr(&out));
 }

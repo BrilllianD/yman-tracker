@@ -483,7 +483,7 @@ There is no `--json`.
 In cloud mode `state` reads `state_md` from the server
 (`GET /api/v1/projects/<KEY>/state`) and prints it the same way: the text plus one newline
 when it does not end in one. Whitespace-only text counts as no state and prints the note
-above. `state set` is still refused.
+above. `state set` writes through the server, under [§4](#4-writing).
 
 ### `tags`
 
@@ -508,7 +508,7 @@ stderr; `ls` is the command that lists them properly.
 
 In cloud mode `tags` and `tags --json` read the server's folded, sorted counts
 (`GET /api/v1/projects/<KEY>/tags`) and print the same table or array, in the server's order.
-`tags rename` and `tags rm` are still refused.
+`tags rename` and `tags rm` write through the server, under [§4](#4-writing).
 
 ### `path`
 
@@ -905,6 +905,19 @@ that does not load cannot be rewritten either, so it is reported on stderr with
 the same `warning: skipped …` the listing prints rather than silently left out
 of the count.
 
+In cloud mode each edit is one `POST /api/v1/projects/<KEY>/tags/rename`
+(`{from, to}`) or `POST /api/v1/projects/<KEY>/tags/remove` (`{tag}`). The
+server answers only how many tasks it changed, so the command prints one
+summary line — `renamed tag <old> to <new> on <n> tasks`, or `removed tag
+<tag> from <n> tasks` (`1 task` for one) — instead of git mode's per-task
+lines, until the server reports the changed tasks. Zero is `no changes` and
+nothing was written. The pure checks — normalizing both tags, equal tags, an
+empty tag — run before any request, with git mode's errors. `tags rm` without
+`-f` reads `GET /api/v1/projects/<KEY>/tags` first, so the confirmation
+carries the known count; a tag nobody carries is `no changes` and sends no
+write. `-f` skips the read. The printed count is always the answer's, which
+another writer can make differ from the one the prompt showed.
+
 ### `state set`
 
 `state set -m <text>` or `state set --body-file <path|->` (`-` reads stdin to
@@ -913,6 +926,12 @@ trimmed and written, plus a final newline, over `.yman/state.md` — the whole
 file is replaced — and committed as `yman: state`. Blank text is
 `empty state`. The same text again stages nothing and is not an error. Prints
 `state updated`. Mutating: refused with exit 3 while a sync merge is unresolved.
+
+In cloud mode `state set` sends one `PUT /api/v1/projects/<KEY>/state` with
+the text as `{state_md}`; the trimmed text is sent without the newline that
+`state` prints back, so the output matches git mode. Blank text is `empty
+state` before any request. The server refuses text over 1 MiB with
+`validation failed`, exit 1.
 
 ### `rm`
 

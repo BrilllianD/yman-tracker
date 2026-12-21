@@ -9,6 +9,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `yman tags rename`, `tags rm` and `state set` work in cloud mode: one request per write; the
+  tag edits print one line with the number of tasks changed instead of git mode's per-task lines.
 - `yman comment` (`-m` or stdin) and `yman rm` work in cloud mode: one request per write, git
   mode's lines and confirmation rules; `comment -e` is not supported in cloud mode yet.
 - `yman set` works in cloud mode: one `PATCH` per call with its own `Idempotency-Key`, git mode's

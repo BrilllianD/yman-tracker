@@ -948,79 +948,79 @@ mod tests {
     }
 
     /// The interim line keeps naming the action for `add -e` and
-    /// `comment -e` (Slice 23) and the writes Slice 19 adds.
+    /// `comment -e`, both Slice 23.
     #[cfg(feature = "cloud")]
     const STILL_REFUSED: &[(&str, &[&str])] = &[
         ("add -e", &["add", "-e", "T"]),
         ("comment -e", &["comment", "1", "-e"]),
-        ("tags rename", &["tags", "rename", "a", "b"]),
-        ("tags rm", &["tags", "rm", "a"]),
-        ("state set", &["state", "set", "-m", "x"]),
+    ];
+
+    /// Commands with a cloud arm: their names stay in the exhaustive set
+    /// below, but `dispatch` must not run (it would ask the network).
+    #[cfg(feature = "cloud")]
+    const SERVED: &[&str] = &[
+        "status", "login", "ls", "plan", "show", "tags", "state", "add", "set", "start", "done",
+        "move", "cancel", "reopen", "prio", "rm", "comment",
+    ];
+    #[cfg(not(feature = "cloud"))]
+    const SERVED: &[&str] = &[];
+
+    /// One argv per command, so the exhaustive match in [`dispatch`] is
+    /// proven to decide every case.
+    const TABLE: &[(&str, &[&str])] = &[
+        ("init", &["init"]),
+        ("add", &["add", "T"]),
+        ("ls", &["ls"]),
+        ("show", &["show", "1"]),
+        ("plan", &["plan", "1"]),
+        ("edit", &["edit", "1"]),
+        ("set", &["set", "1", "--title", "x"]),
+        ("start", &["start", "1"]),
+        ("done", &["done", "1"]),
+        ("move", &["move", "1", "done"]),
+        ("cancel", &["cancel", "1"]),
+        ("reopen", &["reopen", "1"]),
+        ("prio", &["prio", "1", "5"]),
+        ("rm", &["rm", "1"]),
+        ("attach", &["attach", "1", "file"]),
+        ("detach", &["detach", "1", "name"]),
+        ("cat", &["cat", "1", "name"]),
+        ("comment", &["comment", "1"]),
+        (
+            "decide",
+            &[
+                "decide",
+                "1",
+                "-m",
+                "x",
+                "--why",
+                "y",
+                "--evidence",
+                "inferred: z",
+            ],
+        ),
+        ("decisions", &["decisions"]),
+        ("path", &["path", "1"]),
+        ("tags", &["tags"]),
+        ("state", &["state"]),
+        ("log", &["log"]),
+        ("status", &["status"]),
+        ("login", &["login"]),
+        ("refresh", &["refresh"]),
+        ("hooks", &["hooks", "status"]),
+        ("sync", &["sync"]),
+        ("git", &["git", "status"]),
     ];
 
     #[test]
     fn dispatch_refuses_every_command() {
-        // Commands with a cloud arm: their names stay in the exhaustive set
-        // below, but `dispatch` must not run (it would ask the network).
-        #[cfg(feature = "cloud")]
-        const SERVED: &[&str] = &[
-            "status", "login", "ls", "plan", "show", "tags", "state", "add", "set", "start",
-            "done", "move", "cancel", "reopen", "prio", "rm", "comment",
-        ];
-        #[cfg(not(feature = "cloud"))]
-        const SERVED: &[&str] = &[];
-
         let target = Target {
             url: "https://t.example.test".to_string(),
             project: "LGT".to_string(),
             leftover: false,
         };
-        let table: &[(&str, &[&str])] = &[
-            ("init", &["init"]),
-            ("add", &["add", "T"]),
-            ("ls", &["ls"]),
-            ("show", &["show", "1"]),
-            ("plan", &["plan", "1"]),
-            ("edit", &["edit", "1"]),
-            ("set", &["set", "1", "--title", "x"]),
-            ("start", &["start", "1"]),
-            ("done", &["done", "1"]),
-            ("move", &["move", "1", "done"]),
-            ("cancel", &["cancel", "1"]),
-            ("reopen", &["reopen", "1"]),
-            ("prio", &["prio", "1", "5"]),
-            ("rm", &["rm", "1"]),
-            ("attach", &["attach", "1", "file"]),
-            ("detach", &["detach", "1", "name"]),
-            ("cat", &["cat", "1", "name"]),
-            ("comment", &["comment", "1"]),
-            (
-                "decide",
-                &[
-                    "decide",
-                    "1",
-                    "-m",
-                    "x",
-                    "--why",
-                    "y",
-                    "--evidence",
-                    "inferred: z",
-                ],
-            ),
-            ("decisions", &["decisions"]),
-            ("path", &["path", "1"]),
-            ("tags", &["tags"]),
-            ("state", &["state"]),
-            ("log", &["log"]),
-            ("status", &["status"]),
-            ("login", &["login"]),
-            ("refresh", &["refresh"]),
-            ("hooks", &["hooks", "status"]),
-            ("sync", &["sync"]),
-            ("git", &["git", "status"]),
-        ];
 
-        for (name, argv) in table {
+        for (name, argv) in TABLE {
             let cli = Cli::try_parse_from(["yman"].iter().copied().chain(argv.iter().copied()))
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
             if SERVED.contains(name) {
@@ -1047,7 +1047,7 @@ mod tests {
             .map(|c| c.get_name())
             .filter(|n| !["guide", "completions", "man", "merge-driver"].contains(n))
             .collect();
-        let table_names: BTreeSet<&str> = table.iter().map(|(name, _)| *name).collect();
+        let table_names: BTreeSet<&str> = TABLE.iter().map(|(name, _)| *name).collect();
         assert_eq!(table_names, names);
 
         let quiet = Cli::try_parse_from(["yman", "refresh", "--quiet"]).unwrap();
@@ -1055,19 +1055,20 @@ mod tests {
     }
 
     /// `docs/errors.md` must name exactly the commands the default build still
-    /// refuses; otherwise the interim line drifts every slice.
+    /// refuses; otherwise the interim line drifts every slice. Both sides come
+    /// from `TABLE`, `SERVED` and `answer`, so serving or refusing a command
+    /// changes the expectation without a hand copy.
     #[cfg(feature = "cloud")]
     #[test]
     fn the_interim_line_names_every_refused_command() {
-        // Commands `dispatch` refuses with the interim line itself, not its
-        // own message (`path`, `git`, `hooks`, `decide`, `decisions`).
-        const PLAIN: &[&str] = &["init", "edit", "attach", "detach", "cat", "log"];
-
         let docs = include_str!("../../docs/errors.md");
         let line = docs
             .lines()
             .find(|line| line.contains("the remaining commands are"))
             .expect("docs/errors.md: the interim refusal row");
+        // Only the list itself: the clauses after the first `;` describe
+        // `<cmd>` and `<version>`, not the refused set.
+        let list = line.split(';').next().unwrap_or(line);
 
         let commands: BTreeSet<String> = Cli::command()
             .get_subcommands()
@@ -1077,7 +1078,7 @@ mod tests {
         // A backticked span that begins with a subcommand is a command name;
         // `cloud`, `<cmd>`, `<version>` and the prose stay out.
         let mut named: BTreeSet<String> = BTreeSet::new();
-        let mut rest = line;
+        let mut rest = list;
         while let Some(start) = rest.find('`') {
             let after = &rest[start + 1..];
             let Some(end) = after.find('`') else { break };
@@ -1092,11 +1093,19 @@ mod tests {
             rest = &after[end + 1..];
         }
 
+        // Every command `dispatch` refuses with the interim line: the plain
+        // arms (neither served nor answered by `answer`) plus `STILL_REFUSED`.
         let mut expected: BTreeSet<String> = STILL_REFUSED
             .iter()
             .map(|(name, _)| name.to_string())
             .collect();
-        expected.extend(PLAIN.iter().map(|name| name.to_string()));
+        expected.extend(
+            TABLE
+                .iter()
+                .map(|(name, _)| *name)
+                .filter(|name| !SERVED.contains(name) && answer(name).is_none())
+                .map(str::to_string),
+        );
 
         assert_eq!(named, expected, "docs/errors.md: the interim refusal row");
     }

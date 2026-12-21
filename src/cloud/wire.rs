@@ -206,6 +206,36 @@ pub(super) struct Removed {
     pub(super) notes: Vec<Note>,
 }
 
+/// The body of `POST /projects/<KEY>/tags/rename` (api §8): exactly
+/// `{"from":"<old>","to":"<new>"}`.
+#[derive(Serialize)]
+pub(super) struct TagRename {
+    pub(super) from: String,
+    pub(super) to: String,
+}
+
+/// The body of `POST /projects/<KEY>/tags/remove` (api §8): exactly
+/// `{"tag":"<tag>"}`.
+#[derive(Serialize)]
+pub(super) struct TagRemove {
+    pub(super) tag: String,
+}
+
+/// The answer of a tag edit (api §8): the number of tasks the server changed;
+/// `0` means it wrote nothing.
+#[derive(Deserialize)]
+pub(super) struct TagsEdited {
+    pub(super) tasks: usize,
+}
+
+/// The body of `PUT /projects/<KEY>/state` (api §8): exactly
+/// `{"state_md":"<text>"}`, the trimmed text with no newline added. The answer
+/// is read as `IgnoredAny`.
+#[derive(Serialize)]
+pub(super) struct NewState {
+    pub(super) state_md: String,
+}
+
 /// The body of `POST /projects/<KEY>/tasks/bulk` (api §8.4). Fields in the
 /// server's order; `atomic` is always written, because the server's default
 /// is `true`.
@@ -840,6 +870,42 @@ mod tests {
             })
             .unwrap(),
             r#"{"body_md":"x"}"#
+        );
+    }
+
+    #[test]
+    fn the_tag_bodies_are_exactly_the_server_fields() {
+        assert_eq!(
+            serde_json::to_string(&TagRename {
+                from: "ui".to_string(),
+                to: "frontend".to_string(),
+            })
+            .unwrap(),
+            r#"{"from":"ui","to":"frontend"}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&TagRemove {
+                tag: "ui".to_string(),
+            })
+            .unwrap(),
+            r#"{"tag":"ui"}"#
+        );
+    }
+
+    #[test]
+    fn a_tags_edited_answer_is_the_count() {
+        let answer: TagsEdited = serde_json::from_str(r#"{"tasks":3}"#).unwrap();
+        assert_eq!(answer.tasks, 3);
+    }
+
+    #[test]
+    fn a_new_state_body_is_exactly_the_text() {
+        assert_eq!(
+            serde_json::to_string(&NewState {
+                state_md: "x".to_string(),
+            })
+            .unwrap(),
+            r#"{"state_md":"x"}"#
         );
     }
 
