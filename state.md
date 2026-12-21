@@ -13,8 +13,10 @@ Second and third reviews are paused.
   (`2026-12-20-cloud-f-s3-findings.md`, only F1 minor, accepted by the plan, no fix wave).
 - Slice 4 (cat agent docs): done. a16a9b0 pushed, gate exit 0, review Approved, no findings
   (`2026-12-20-cloud-f-s4-findings.md`).
-- Slice 5 (`.yman.toml` detection, closes #124, claimed): task 1 implementer running, report
-  `2026-12-20-cloud-f-s5-task1-report.md`; then task 2, one reviewer, fix wave.
+- Slice 5 (`.yman.toml` detection, closes #124, claimed): task 1 70a5187 pushed, gate exit 0
+  (report redone once for evidence format). Open concern: E6 `cannot read <path>` has no test;
+  reviewer to weigh. Task 2 implementer running, report `2026-12-20-cloud-f-s5-task2-report.md`;
+  then one reviewer over a16a9b0..<task 2>, fix wave, `yman done 124`.
 - Flaky: one unnamed `tests/cli.rs` failure in 1 of 10 full runs on 2026-12-21, not reproduced.
 
 ## Next
