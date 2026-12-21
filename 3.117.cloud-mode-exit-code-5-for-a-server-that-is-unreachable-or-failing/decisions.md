@@ -14,3 +14,11 @@ why: token storage (U4) and the no-token message belong to Slice 9; this invents
 evidence: inferred: outline Slice 9 owns the no-token message; §7 401 line already names YMAN_TOKEN
 result: open
 
+## 2026-12-21T04:35:14Z — Bronnikov Aleksandr
+
+phase: -
+decision: Slice 8 keeps status response shapes in status.rs and the error envelope in client.rs; wire.rs is created by Slice 11
+why: with wire.rs the client task touches 9 files (W5) and the slice exceeds ΣW 5
+evidence: measured: file list of Task 1 in the slice 8 plan
+result: open
+
