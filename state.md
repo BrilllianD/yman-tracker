@@ -23,13 +23,11 @@ Second and third reviews are paused.
    `2026-12-21-cloud-f-s6-rereview.md`). Slice 7 (loopback stub) closed: 69f788f, aabadb1, a04d0d9 (F4 comment), re-reviewed.
    Slice 8 (client, exit 5, cloud status, #117 done) closed: 4fd7d73, 32474b2, 036e3f1, fix 870e2a0,
    re-review approved, all pushed. Slice 9 (token storage) closed: fd1e645 + fix e242979, re-review approved (F4 accepted).
-   Slices 10 and 10b CLOSED (607f657..46650ad; F4 login stdin hazard deferred to slice 26).
-   Slice 11 CLOSED (3a752f4, fix cc8ca3f; re-review clean). Progress comment on #125.
-   Slice 14 task 1 implementer running (plan `...-f-s14-plan.md`, report `...-f-s14-task1-report.md`);
-   task 2 (key check) next, then review.
-   Slice 15 plan ready (`...-f-s15-plan.md`, W3); implementer after slice 14 re-review.
-   Slice 12 designer writing `...-f-s12-plan.md` (told: no Row.id; use wire::common_query).
-   Outline: slice 13 gained task "cloud --json extras due/estimate_minutes/url" (gap, ΣW 5).
+   Slices 10, 10b, 11, 14 CLOSED (#116 done). Slice 15 (exit 5 docs): 50fd73f, fix 2d8ad55,
+   scoped re-review running (F1 accepted: slices 12/16/19 re-check the exit-5 advice).
+   Slice 12 (cloud show) implementer running (report `...-f-s12-task1-report.md`). User decision:
+   keep `/actors` lookup for handles; server task yman-tracker-server #101 filed.
+   Next: slice 13 (tags/state/no-ops + --json extras + key check) map and designer after slice 12.
    Slice 8 plan's 6 open questions ran on its assumptions; user may still override.
    Exit 5 docs land in slice 15: run it before merging to main.
    User answered U4 (0600 credentials.toml, no keyring), U5 (rpassword) and U8 (wording as written) on 2026-12-21.
