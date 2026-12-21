@@ -17,7 +17,8 @@ Second and third reviews are paused.
 
 ## Next
 1. P2: slice 6 plan `2026-12-21-cloud-f-s6-plan.md` ready (ureq =3.5.2, serde_json 1.0.157,
-   feature `cloud` default; 8-check gate). Task 1 implementer running. Then task 2, review, slice 7 onwards (feature `cloud`, crates, CLAUDE.md amendment for
+   feature `cloud` default; 8-check gate). Task 1 083aecc pushed (8-check gate green). Task 2 implementer running
+   (report `2026-12-21-cloud-f-s6-task2-report.md`). Then one reviewer 59b5662..<task 2>, slice 7 onwards (feature `cloud`, crates, CLAUDE.md amendment for
    U1/U3 loopback-only tests).
 2. Ask the user U4 (token storage) before slice 9, U8 (git-mode refusal wording for `login` and
    `init --cloud`) before slices 10 and 24, U9 (inbox subcommand `read`) before slice 25.
