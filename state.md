@@ -48,8 +48,9 @@ Second and third reviews are paused.
    folded into 23b Task 1. Findings `...-f-s21-findings.md`.
    Slice 23b closed: 2314eec, f969120; review approved, three minor doc findings (S23b-F1..F3)
    folded into 24a Task 1. Findings `...-f-s23b-findings.md`.
-   Slice 24a Task 1 (plain init in cloud mode, deletes interim refusal) implementer running
-   (report `...-f-s24a-task1-report.md`). 24b designer after 24a lands.
+   Slice 24a Task 1 pushed: 99699b1 (plain init in cloud mode, interim refusal deleted, S23b-F1..F3).
+   Task 2 (key check) running (report `...-f-s24a-task2-report.md`); then review over f969120..HEAD.
+   24b designer after 24a lands.
    Slice 24 split (ΣW 6, designer BLOCKED): 24a plain `init` in cloud mode (checks + summary,
    deletes the interim-refusal machinery), 24b `init --cloud --project` (flags, U8, write).
    24a plan written (`...-f-s24a-plan.md`, ΣW 5); runs after 23b's review. Slice 25 no longer
