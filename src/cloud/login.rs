@@ -51,11 +51,14 @@ pub fn run(target: &Target, a: LoginArgs) -> Result<()> {
 /// The token from stdin to EOF off a terminal, else a no-echo `token: `
 /// prompt. Surrounding whitespace is dropped; an empty answer is refused.
 fn read_token() -> Result<String> {
+    let cannot_read = |e: std::io::Error| anyhow!("cannot read the token: {e}");
     let raw = if std::io::stdin().is_terminal() {
-        rpassword::prompt_password("token: ")?
+        rpassword::prompt_password("token: ").map_err(cannot_read)?
     } else {
         let mut buf = String::new();
-        std::io::stdin().read_to_string(&mut buf)?;
+        std::io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(cannot_read)?;
         buf
     };
     let token = raw.trim();

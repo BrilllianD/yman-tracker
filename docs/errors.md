@@ -211,6 +211,7 @@ commit.
 | the credentials file has a bit of `0o077` set | `<path> is readable by others; run: chmod 600 <path>` — exit 1; Unix only, any of the bits `0o077`, checked before the file is read |
 | `yman login` in git mode | `yman login needs cloud mode; git mode uses no token` — exit 1, `--logout` included |
 | `yman login` with a blank token on stdin | `empty token` — exit 1, before any request |
+| `yman login` cannot read the token from stdin or the terminal prompt | `cannot read the token: <io error>` — exit 1, before any request; stdin that is not UTF-8 is the common case |
 | `yman login` cannot place the credentials file | `cannot locate the credentials file; set XDG_CONFIG_HOME or HOME` — exit 1, neither an absolute `XDG_CONFIG_HOME` nor `HOME` is set |
 | `yman login` cannot write the credentials file | `cannot write <path>: <io error>` — exit 1; `<path>` is the credentials file |
 | the credentials file cannot be read (metadata or read failure other than not-found) | `cannot read <path>: <io error>` — exit 1 |

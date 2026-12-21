@@ -1064,6 +1064,91 @@ fn cloud_login_empty_stdin() {
     assert!(!std::path::Path::new(&credentials_path(&fx)).exists());
 }
 
+#[test]
+fn cloud_login_reports_a_non_utf8_stdin() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .arg("login")
+        .write_stdin(vec![0xff, 0xfe])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: cannot read the token: stream did not contain valid UTF-8\n"
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    assert!(!std::path::Path::new(&credentials_path(&fx)).exists());
+}
+
+#[test]
+fn cloud_login_cannot_locate_the_credentials_file() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .arg("login")
+        .env("HOME", "")
+        .env("XDG_CONFIG_HOME", "")
+        .write_stdin("ymc_new\n")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: cannot locate the credentials file; set XDG_CONFIG_HOME or HOME\n"
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_login_write_failure_keeps_the_old_file() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![me_answer()]);
+    let old = format!("[\"{}\"]\ntoken = \"ymc_old\"\n", stub.url());
+    write_credentials(&fx, &old, 0o600);
+    // A directory where the temp file goes makes the write fail even as root,
+    // and the rename is never reached, so the old file must stay untouched.
+    std::fs::create_dir_all(
+        fx.home()
+            .join(".config")
+            .join("yman")
+            .join("credentials.toml.tmp"),
+    )
+    .unwrap();
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .arg("login")
+        .write_stdin("ymc_new\n")
+        .output()
+        .unwrap();
+
+    let path = credentials_path(&fx);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert!(
+        stderr(&out).starts_with(&format!("error: cannot write {path}: ")),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+}
+
 #[cfg(unix)]
 #[test]
 fn cloud_login_refuses_an_insecure_file_first() {
@@ -1160,21 +1245,24 @@ fn git_mode_login_refuses() {
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
 
+    let invocations: [&[&str]; 2] = [&["login"], &["login", "--logout"]];
     for dir in [fx.a.clone(), plain] {
-        let out = fx.yman(&dir).arg("login").output().unwrap();
-        assert_eq!(
-            out.status.code(),
-            Some(1),
-            "{}: {}",
-            dir.display(),
-            stderr(&out)
-        );
-        assert_eq!(stdout(&out), "", "{}", dir.display());
-        assert_eq!(
-            stderr(&out),
-            "error: yman login needs cloud mode; git mode uses no token\n",
-            "{}",
-            dir.display()
-        );
+        for args in invocations {
+            let out = fx.yman(&dir).args(args).output().unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(1),
+                "{}: {}",
+                dir.display(),
+                stderr(&out)
+            );
+            assert_eq!(stdout(&out), "", "{}", dir.display());
+            assert_eq!(
+                stderr(&out),
+                "error: yman login needs cloud mode; git mode uses no token\n",
+                "{}",
+                dir.display()
+            );
+        }
     }
 }
