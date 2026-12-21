@@ -4769,3 +4769,510 @@ fn cloud_verbs_pure_refusals_match_git_and_send_nothing() {
     assert_eq!(stderr(&out), "error: task  not found\n");
     assert!(stub.seen().is_empty(), "{:?}", stub.seen());
 }
+
+/// One `POST /api/v1/projects/LGT/tasks/<id>/comments` with `reply`.
+fn comment_post(id: &str, reply: Reply) -> Exchange {
+    Exchange::new(
+        "POST",
+        &format!("/api/v1/projects/LGT/tasks/{id}/comments"),
+        reply,
+    )
+}
+
+/// One `DELETE /api/v1/projects/LGT/tasks/<id>` with `reply`.
+fn task_delete(id: &str, reply: Reply) -> Exchange {
+    Exchange::new("DELETE", &format!("/api/v1/projects/LGT/tasks/{id}"), reply)
+}
+
+/// One `GET /api/v1/projects/LGT/tasks/<id>` with `reply`.
+fn task_get(id: &str, reply: Reply) -> Exchange {
+    Exchange::new("GET", &format!("/api/v1/projects/LGT/tasks/{id}"), reply)
+}
+
+/// A `201` comment answer: every field of `server/src/model/task.rs`'s
+/// `Comment`.
+fn comment_created(body: &str) -> Reply {
+    Reply::Json {
+        status: 201,
+        headers: vec![],
+        body: format!(
+            r#"{{"id":"0190f0a0-0000-7000-8000-0000000000cc","task_id":"0190f0a0-0000-7000-8000-000000000014","author_id":null,"author_raw":"alice","body_md":"{body}","created_at":"2026-12-21T10:00:00Z","edited_at":null}}"#
+        ),
+    }
+}
+
+/// A `200 {notes}` answer for one `DELETE`; `notes` is the array's contents.
+fn removed(notes: &str) -> Reply {
+    Reply::Json {
+        status: 200,
+        headers: vec![],
+        body: format!(r#"{{"notes":[{notes}]}}"#),
+    }
+}
+
+/// A `200` detail answer for `body`.
+fn detail_reply(body: String) -> Reply {
+    Reply::Json {
+        status: 200,
+        headers: vec![],
+        body,
+    }
+}
+
+#[test]
+fn cloud_comment_parity() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let git = fx
+        .yman(&fx.a)
+        .args(["comment", "1", "-m", " first "])
+        .output()
+        .unwrap();
+    let stub = Stub::start(vec![comment_post("1", comment_created("first"))]);
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["comment", "1", "-m", " first "])
+        .output()
+        .unwrap();
+
+    assert_eq!(cloud.status.code(), Some(0), "{}", stderr(&cloud));
+    assert_eq!(stdout(&cloud), stdout(&git));
+    assert_eq!(stdout(&cloud), "commented on 1\n");
+    assert_eq!(stderr(&cloud), stderr(&git));
+    assert_eq!(stderr(&cloud), "");
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(
+        seen[0].path_and_query,
+        "/api/v1/projects/LGT/tasks/1/comments"
+    );
+    assert_eq!(seen[0].body, br#"{"body_md":"first"}"#.to_vec());
+    assert_key_format(&sent_key(&seen[0]));
+}
+
+#[test]
+fn cloud_comment_reads_stdin() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![comment_post("14", comment_created("from stdin"))]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["comment", "14"])
+        .write_stdin("from stdin\n")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "commented on 14\n");
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].body, br#"{"body_md":"from stdin"}"#.to_vec());
+}
+
+#[test]
+fn cloud_comment_pure_refusals_send_nothing() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    for argv in [
+        &["comment", "1", "-m", "  "][..],
+        &["comment", "1"][..],
+        &["comment", "", "-m", "x"][..],
+    ] {
+        let stub = Stub::start(vec![]);
+        let cloud = fx
+            .cloud(&plain, &stub)
+            .args(argv)
+            .write_stdin("")
+            .output()
+            .unwrap();
+        let git = fx.yman(&fx.a).args(argv).write_stdin("").output().unwrap();
+        assert_eq!(
+            cloud.status.code(),
+            git.status.code(),
+            "{argv:?}: cloud {:?} vs git {:?}",
+            stderr(&cloud),
+            stderr(&git)
+        );
+        assert_eq!(stderr(&cloud), stderr(&git), "{argv:?}");
+        assert_eq!(stdout(&cloud), "", "{argv:?}");
+        assert!(stub.seen().is_empty(), "{argv:?}: {:?}", stub.seen());
+    }
+
+    // Cloud-only: `comment -e` stays refused until Slice 23.
+    let stub = Stub::start(vec![]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["comment", "1", "-e"])
+        .write_stdin("")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: yman comment -e is not supported in cloud mode by yman {} yet\n",
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_comment_server_refusals() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        comment_post("99", not_found("99")),
+        comment_post(
+            "14",
+            Reply::Json {
+                status: 422,
+                headers: vec![],
+                body: r#"{"error":{"code":"validation_failed","message":"comment is longer than 256 KB","details":{"fields":[{"field":"body_md","reason":"too_long"}]}}}"#
+                    .into(),
+            },
+        ),
+    ]);
+
+    let git = fx
+        .yman(&fx.a)
+        .args(["comment", "99", "-m", "x"])
+        .output()
+        .unwrap();
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["comment", "99", "-m", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(cloud.status.code(), git.status.code(), "{}", stderr(&cloud));
+    assert_eq!(stdout(&cloud), "");
+    assert_eq!(stderr(&cloud), stderr(&git));
+    assert_eq!(stderr(&cloud), "error: task 99 not found\n");
+
+    let long = fx
+        .cloud(&plain, &stub)
+        .args(["comment", "14", "-m", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(long.status.code(), Some(1), "{}", stderr(&long));
+    assert_eq!(stdout(&long), "");
+    assert_eq!(stderr(&long), "error: comment is longer than 256 KB\n");
+}
+
+#[test]
+fn cloud_comment_retry_and_exit_5() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let stub = Stub::start(vec![
+        comment_post("14", Reply::Close),
+        comment_post("14", comment_created("x")),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["comment", "14", "-m", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "commented on 14\n");
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    let first = sent_key(&seen[0]);
+    assert_key_format(&first);
+    assert_eq!(sent_key(&seen[1]), first);
+
+    let stub = Stub::start(vec![
+        comment_post("14", Reply::Close),
+        comment_post("14", Reply::Close),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["comment", "14", "-m", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert!(
+        stderr(&out).starts_with("error: cannot reach "),
+        "{}",
+        stderr(&out)
+    );
+
+    let stub = Stub::start(vec![comment_post(
+        "14",
+        Reply::Json {
+            status: 503,
+            headers: vec![],
+            body:
+                r#"{"error":{"code":"unavailable","message":"service unavailable","details":{}}}"#
+                    .into(),
+        },
+    )]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["comment", "14", "-m", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!("error: {} failed (503): service unavailable\n", stub.url())
+    );
+}
+
+#[test]
+fn cloud_rm_force_parity() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    fx.yman(&fx.a)
+        .args(["add", "B", "--relate", "1"])
+        .assert()
+        .success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let git = fx.yman(&fx.a).args(["rm", "1", "-f"]).output().unwrap();
+    let stub = Stub::start(vec![task_delete(
+        "1",
+        removed(&format!(
+            r#"{{"level":"note","code":"references_dropped","message":"dropped 1 reference(s) to 1","tasks":["{UUID_A}"]}}"#
+        )),
+    )]);
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["rm", "1", "-f"])
+        .output()
+        .unwrap();
+
+    assert_eq!(cloud.status.code(), Some(0), "{}", stderr(&cloud));
+    assert_eq!(stdout(&cloud), stdout(&git));
+    assert_eq!(stdout(&cloud), "removed 1\n");
+    assert_eq!(stderr(&cloud), stderr(&git));
+    assert_eq!(stderr(&cloud), "note: dropped 1 reference(s) to 1\n");
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "DELETE");
+    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks/1");
+    assert_eq!(seen[0].body, b"{}".to_vec());
+    assert_key_format(&sent_key(&seen[0]));
+}
+
+#[test]
+fn cloud_rm_missing_task_exits_4_like_git() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "T"]).assert().success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let git_read = fx.yman(&fx.a).args(["rm", "99"]).output().unwrap();
+    let git_force = fx.yman(&fx.a).args(["rm", "99", "-f"]).output().unwrap();
+    for git in [&git_read, &git_force] {
+        assert_eq!(git.status.code(), Some(4), "{}", stderr(git));
+        assert_eq!(stdout(git), "");
+        assert_eq!(stderr(git), "error: task 99 not found\n");
+    }
+
+    let stub = Stub::start(vec![
+        task_get("99", not_found("99")),
+        task_delete("99", not_found("99")),
+    ]);
+    let read = fx
+        .cloud(&plain, &stub)
+        .args(["rm", "99"])
+        .write_stdin("")
+        .output()
+        .unwrap();
+    assert_eq!(read.status.code(), Some(4), "{}", stderr(&read));
+    assert_eq!(stdout(&read), "");
+    assert_eq!(stderr(&read), stderr(&git_read));
+
+    let force = fx
+        .cloud(&plain, &stub)
+        .args(["rm", "99", "-f"])
+        .output()
+        .unwrap();
+    assert_eq!(force.status.code(), Some(4), "{}", stderr(&force));
+    assert_eq!(stdout(&force), "");
+    assert_eq!(stderr(&force), stderr(&git_force));
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[1].method, "DELETE");
+}
+
+#[test]
+fn cloud_rm_without_force_off_a_terminal_refuses_after_the_read() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let git = fx
+        .yman(&fx.a)
+        .args(["rm", "1"])
+        .write_stdin("")
+        .output()
+        .unwrap();
+    assert_eq!(git.status.code(), Some(1), "{}", stderr(&git));
+    assert_eq!(stderr(&git), "error: refusing to remove without -f\n");
+
+    let detail = detail_json(server_row(
+        "14",
+        "LGT",
+        "Fix login",
+        "todo",
+        2,
+        "bug",
+        "todo/2.14.fix-login",
+    ));
+    let stub = Stub::start(vec![task_get("14", detail_reply(detail))]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["rm", "14"])
+        .write_stdin("")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), git.status.code(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), stderr(&git));
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+}
+
+#[test]
+fn cloud_rm_names_a_moved_task() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let detail = detail_json(server_row(
+        "3",
+        "OPS",
+        "Fix login",
+        "todo",
+        2,
+        "bug",
+        "todo/2.3.t",
+    ));
+    let stub = Stub::start(vec![task_get("14", detail_reply(detail))]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["rm", "14"])
+        .write_stdin("")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "note: 14 moved to OPS-3\nerror: refusing to remove without -f\n"
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+}
+
+#[test]
+fn cloud_rm_retry_keeps_the_key() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let stub = Stub::start(vec![
+        task_delete("14", Reply::Close),
+        task_delete("14", removed("")),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["rm", "14", "-f"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "removed 14\n");
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    let first = sent_key(&seen[0]);
+    assert_key_format(&first);
+    assert_eq!(sent_key(&seen[1]), first);
+
+    let stub = Stub::start(vec![task_delete(
+        "14",
+        Reply::Json {
+            status: 503,
+            headers: vec![],
+            body:
+                r#"{"error":{"code":"unavailable","message":"service unavailable","details":{}}}"#
+                    .into(),
+        },
+    )]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["rm", "14", "-f"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!("error: {} failed (503): service unavailable\n", stub.url())
+    );
+}
+
+#[test]
+fn cloud_rm_empty_id_sends_nothing() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    for argv in [&["rm", ""][..], &["rm", "", "-f"][..]] {
+        let stub = Stub::start(vec![]);
+        let cloud = fx
+            .cloud(&plain, &stub)
+            .args(argv)
+            .write_stdin("")
+            .output()
+            .unwrap();
+        let git = fx.yman(&fx.a).args(argv).write_stdin("").output().unwrap();
+        assert_eq!(
+            cloud.status.code(),
+            git.status.code(),
+            "{argv:?}: cloud {:?} vs git {:?}",
+            stderr(&cloud),
+            stderr(&git)
+        );
+        assert_eq!(stderr(&cloud), stderr(&git), "{argv:?}");
+        assert_eq!(stderr(&cloud), "error: task  not found\n", "{argv:?}");
+        assert_eq!(stdout(&cloud), "", "{argv:?}");
+        assert!(stub.seen().is_empty(), "{argv:?}: {:?}", stub.seen());
+    }
+}

@@ -190,6 +190,22 @@ pub(super) struct VerbBody {
     pub(super) comment: Option<String>,
 }
 
+/// The body of `POST /projects/<KEY>/tasks/<id>/comments` (api §8.6): exactly
+/// `{"body_md":"<text>"}`. No id is sent; the `Idempotency-Key` covers the
+/// retry.
+#[derive(Serialize)]
+pub(super) struct NewComment {
+    pub(super) body_md: String,
+}
+
+/// The answer of `DELETE /projects/<KEY>/tasks/<id>` (api §8.7): the notes,
+/// nothing else.
+#[derive(Deserialize)]
+pub(super) struct Removed {
+    #[serde(default)]
+    pub(super) notes: Vec<Note>,
+}
+
 /// The body of `POST /projects/<KEY>/tasks/bulk` (api §8.4). Fields in the
 /// server's order; `atomic` is always written, because the server's default
 /// is `true`.
@@ -814,6 +830,32 @@ mod tests {
             .unwrap(),
             r#"{"comment":"x"}"#
         );
+    }
+
+    #[test]
+    fn a_new_comment_body_is_exactly_the_text() {
+        assert_eq!(
+            serde_json::to_string(&NewComment {
+                body_md: "x".to_string()
+            })
+            .unwrap(),
+            r#"{"body_md":"x"}"#
+        );
+    }
+
+    #[test]
+    fn a_removed_answer_carries_the_notes_or_none() {
+        let answer: Removed = serde_json::from_str(
+            r#"{"notes":[{"level":"note","code":"references_dropped",
+                "message":"dropped 1 reference(s) to 1",
+                "tasks":["0190f0a0-0000-7000-8000-0000000000aa"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(answer.notes.len(), 1);
+        assert_eq!(answer.notes[0].message, "dropped 1 reference(s) to 1");
+
+        let none: Removed = serde_json::from_str("{}").unwrap();
+        assert!(none.notes.is_empty());
     }
 
     /// `atomic` is always written: the server's default is `true`, so a

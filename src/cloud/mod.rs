@@ -16,11 +16,15 @@ mod client;
 #[cfg(feature = "cloud")]
 pub(crate) use client::poke;
 #[cfg(feature = "cloud")]
+mod comment;
+#[cfg(feature = "cloud")]
 mod login;
 #[cfg(feature = "cloud")]
 mod ls;
 #[cfg(feature = "cloud")]
 mod plan;
+#[cfg(feature = "cloud")]
+mod rm;
 #[cfg(feature = "cloud")]
 mod set;
 #[cfg(feature = "cloud")]
@@ -392,10 +396,16 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         Cmd::Prio(a) => verbs::run_prio(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::Prio(_) => Err(refuse(target, "prio")),
+        #[cfg(feature = "cloud")]
+        Cmd::Rm(a) => rm::run(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Rm(_) => Err(refuse(target, "rm")),
         Cmd::Attach(_) => Err(refuse(target, "attach")),
         Cmd::Detach(_) => Err(refuse(target, "detach")),
         Cmd::Cat(_) => Err(refuse(target, "cat")),
+        #[cfg(feature = "cloud")]
+        Cmd::Comment(a) => comment::run(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Comment(_) => Err(refuse(target, "comment")),
         #[cfg(feature = "cloud")]
         Cmd::Decide(_) => Err(anyhow!("yman decide is not available in cloud mode")),
@@ -937,11 +947,12 @@ mod tests {
         None
     }
 
-    /// The interim line keeps naming the action for `add -e` (Slice 23) and
-    /// the writes Slice 19 adds.
+    /// The interim line keeps naming the action for `add -e` and
+    /// `comment -e` (Slice 23) and the writes Slice 19 adds.
     #[cfg(feature = "cloud")]
     const STILL_REFUSED: &[(&str, &[&str])] = &[
         ("add -e", &["add", "-e", "T"]),
+        ("comment -e", &["comment", "1", "-e"]),
         ("tags rename", &["tags", "rename", "a", "b"]),
         ("tags rm", &["tags", "rm", "a"]),
         ("state set", &["state", "set", "-m", "x"]),
@@ -954,7 +965,7 @@ mod tests {
         #[cfg(feature = "cloud")]
         const SERVED: &[&str] = &[
             "status", "login", "ls", "plan", "show", "tags", "state", "add", "set", "start",
-            "done", "move", "cancel", "reopen", "prio",
+            "done", "move", "cancel", "reopen", "prio", "rm", "comment",
         ];
         #[cfg(not(feature = "cloud"))]
         const SERVED: &[&str] = &[];

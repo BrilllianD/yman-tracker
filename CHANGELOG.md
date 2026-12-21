@@ -9,6 +9,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `yman comment` (`-m` or stdin) and `yman rm` work in cloud mode: one request per write, git
+  mode's lines and confirmation rules; `comment -e` is not supported in cloud mode yet.
 - `yman set` works in cloud mode: one `PATCH` per call with its own `Idempotency-Key`, git mode's
   change lines, and the server's notes on stderr.
 - `yman start`, `done`, `cancel`, `reopen`, `move` and `prio` work in cloud mode: one request per

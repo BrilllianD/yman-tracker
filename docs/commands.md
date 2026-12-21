@@ -938,6 +938,14 @@ task or an epic frees nothing, as closing one does not. As with a close, if the
 tasks cannot be read back the same warning replaces the note and the exit code
 stays 0.
 
+In cloud mode `rm` sends one `DELETE /projects/<KEY>/tasks/<id>`; the answer's
+notes print on stderr as `<level>: <message>`, after `removed <id>`. With `-f`
+that is the only request. Without it the task is read first, so a missing id is
+`task <id> not found` (exit 4) before the terminal check, and a task the server
+moved prints `note: <id> moved to <KEY>-<id>`; the confirmation then runs as
+above, and `y` sends the one `DELETE`. `removed <id>` prints the id as given,
+even for a task the server moved.
+
 ### `attach` / `detach`
 
 Each source must be an existing, readable regular file. `--name` applies to a
@@ -1004,6 +1012,15 @@ characters in it become single spaces, so the author is always one line. This
 is the display name written into `d.md` only; the git committer is whatever git
 resolves. The id prefix of the `author` scheme resolves the other way round,
 config first; see [storage.md §8](storage.md).
+
+In cloud mode `comment` sends one `POST
+/projects/<KEY>/tasks/<id>/comments` with the trimmed text in
+`{"body_md": ...}`, then prints `commented on <id>`. The text comes from `-m` or
+from non-terminal stdin as above; blank text is `empty comment` before any
+request, so `comment 99 -m " "` is exit 1 even when task 99 does not exist. A
+task the server cannot find is `task <id> not found`, exit 4. A comment over
+256 KB is refused by the server (`comment is longer than 256 KB`, exit 1). `-e`
+is not supported in cloud mode yet.
 
 ### `decide`
 
