@@ -39,9 +39,11 @@ Second and third reviews are paused.
    Slice 19b CLOSED: b44225c (tags rename/rm, state set), 69f5505 (key check), fix 4fd839c;
    re-review approved. F2 (tasks(n) copy) and F3 (no pty test of tags rm prompt) ruled no change.
    #126 stays open: its Done when needs an agent loop run against a local server, and the release.
-   Slice 20 (attach, detach) plan written (`...-f-s20-plan.md`, 1 task, ΣW 5; designer assumptions
-   accepted: cloud skips the 5 MiB warning, new limit messages as in the plan). Implementer running
-   (report `...-f-s20-task1-report.md`).
+   Slice 20 CLOSED: 3a879db (cloud attach, detach), fix a0a8815; re-review approved.
+   Slice 22 (cloud log) implementer running: Task 1 (report `...-f-s22-task1-report.md`).
+   Slice 23 split (ΣW 6) into 23a (cloud edit, ΣW 5, Depends on 22) and 23b (add -e, comment -e,
+   ΣW 3); rulings in `...-f-s23-design-notes.md`; designer writing `...-f-s23a-plan.md`.
+   Slice 21 (cat) depends on 20: scout and designer still to run.
    Slice 22 (cloud log) plan written (`...-f-s22-plan.md`, 2 tasks, ΣW 5), runs after slice 20's
    review. Assumptions accepted: `log <id>` reads /tasks/<id>/log, `log` reads /events with paging;
    line = `<UTC at>  <actor>  <subject>`; one line per event (yman-cloud.md:221 example conflicts
