@@ -74,12 +74,14 @@ pub(super) fn run(target: &Target, a: AttachArgs) -> Result<()> {
         }
     }
 
-    let named: Vec<(String, Vec<u8>)> = files
+    // The body borrows the bytes already in `files`: one copy per file plus
+    // the body, never a third for a renamed tuple.
+    let parts: Vec<(&str, &[u8])> = files
         .iter()
-        .map(|(_, name, bytes)| (name.clone(), bytes.clone()))
+        .map(|(_, name, bytes)| (name.as_str(), bytes.as_slice()))
         .collect();
-    let boundary = boundary(&named, rand::random);
-    let body = multipart(&boundary, &named);
+    let boundary = boundary(&parts, rand::random);
+    let body = multipart(&boundary, &parts);
     let content_type = format!("multipart/form-data; boundary={boundary}");
 
     if body.len() > LIMIT_CHECK_ABOVE {
@@ -158,9 +160,9 @@ fn find(attachments: &[wire::Attachment], name: &str) -> Option<usize> {
 /// The multipart body (api §8), per file in argument order: one `file` part
 /// named by its `filename`, then the closing delimiter. No `name` field is
 /// ever sent; `--name` is the filename.
-fn multipart(boundary: &str, files: &[(String, Vec<u8>)]) -> Vec<u8> {
+fn multipart(boundary: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut body = Vec::new();
-    for (name, bytes) in files {
+    for &(name, bytes) in files {
         body.extend_from_slice(
             format!(
                 "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
@@ -177,7 +179,7 @@ fn multipart(boundary: &str, files: &[(String, Vec<u8>)]) -> Vec<u8> {
 /// A boundary no file contains: `yman-` and 32 lowercase hex, redrawn while
 /// `--<candidate>` occurs in any file. A client-chosen boundary the file
 /// holds would split the body in two.
-fn boundary(files: &[(String, Vec<u8>)], mut next: impl FnMut() -> [u8; 16]) -> String {
+fn boundary(files: &[(&str, &[u8])], mut next: impl FnMut() -> [u8; 16]) -> String {
     loop {
         let bytes = next();
         let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
@@ -185,7 +187,7 @@ fn boundary(files: &[(String, Vec<u8>)], mut next: impl FnMut() -> [u8; 16]) -> 
         let marker = format!("--{candidate}");
         if files
             .iter()
-            .all(|(_, body)| !contains(body, marker.as_bytes()))
+            .all(|&(_, body)| !contains(body, marker.as_bytes()))
         {
             return candidate;
         }
@@ -216,16 +218,13 @@ mod tests {
     /// files, one of them binary and ending in `\r\n`.
     #[test]
     fn multipart_keeps_every_byte() {
-        let files = vec![
-            (
-                "a.bin".to_string(),
-                b"one\r\n--rawnotaboundary\0\xff".to_vec(),
-            ),
-            ("b.txt".to_string(), b"tail\r\n".to_vec()),
+        let files: Vec<(&str, &[u8])> = vec![
+            ("a.bin", b"one\r\n--rawnotaboundary\0\xff".as_slice()),
+            ("b.txt", b"tail\r\n".as_slice()),
         ];
         let boundary = "yman-0123456789abcdef0123456789abcdef";
         let mut want = Vec::new();
-        for (name, bytes) in &files {
+        for &(name, bytes) in &files {
             want.extend_from_slice(
                 format!(
                     "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
@@ -242,7 +241,8 @@ mod tests {
     #[test]
     fn boundary_skips_one_a_file_holds() {
         let first = "yman-00000000000000000000000000000000";
-        let files = vec![("a.bin".to_string(), format!("x--{first}y").into_bytes())];
+        let bytes = format!("x--{first}y").into_bytes();
+        let files: Vec<(&str, &[u8])> = vec![("a.bin", &bytes)];
         let candidates = [[0u8; 16], [0xffu8; 16]];
         let mut i = 0;
         let got = boundary(&files, || {

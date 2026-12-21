@@ -6149,6 +6149,29 @@ fn cloud_attach_over_the_limit_is_refused_before_upload() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
 
+    // A file of exactly the limit is not over it: it passes the local check
+    // and goes up (its body stays within the server's slack).
+    std::fs::write(plain.join("exact.bin"), vec![b'x'; max as usize]).unwrap();
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&[])),
+        meta_limit(max),
+        attach_post("1", "", uploaded(&["exact.bin"], "")),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["attach", "1", "exact.bin"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "attached exact.bin -> 5.1.fix-login/f/exact.bin\n"
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    assert_eq!(seen[1].path_and_query, "/api/v1/meta");
+    assert_eq!(seen[2].method, "POST");
+
     // A small file never asks for the limit.
     std::fs::write(plain.join("tiny.txt"), b"tiny").unwrap();
     let stub = Stub::start(vec![
