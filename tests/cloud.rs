@@ -4266,6 +4266,10 @@ fn bulk_answer(tasks: &[String], changes: &[String], notes: &str, failed: Option
     }
 }
 
+/// The `changes` row the server sends for a task moved to `done`.
+const DONE_CHANGES: &str = r#"{"category":["open","done"],"closed_at":[null,"2026-12-21T10:00:00Z"],
+    "status":["todo","done"]}"#;
+
 /// The `notes` entry the server sends for a git folder note: git prints
 /// `note: <message>`, the server sends `{"level":"note",...,"message":<message>}`.
 fn folder_note(line: &str) -> String {
@@ -4434,11 +4438,9 @@ fn cloud_verbs_bulk_parity() {
 
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let done_changes = r#"{"category":["open","done"],"closed_at":[null,"2026-12-21T10:00:00Z"],
-        "status":["todo","done"]}"#;
     let stub = Stub::start(vec![bulk_post(bulk_answer(
         &[set_row("1"), set_row("2")],
-        &[done_changes.to_string(), done_changes.to_string()],
+        &[DONE_CHANGES.to_string(), DONE_CHANGES.to_string()],
         &notes.join(","),
         None,
     ))]);
@@ -4698,13 +4700,13 @@ fn cloud_verbs_bulk_failure_after_every_id_applied_is_refused() {
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     // A failure means at least one id was not processed, so `failed` with
-    // every id applied cannot happen.
-    let failed = r#"{"task":"2","error":{"code":"not_closed",
-        "message":"task status todo is not closed","details":{}}}"#;
-    let changes = r#"{"status":["todo","done"]}"#;
+    // every id applied cannot happen. The row is the server's real `InTask`
+    // shape for a `done` that could not find its task.
+    let failed = r#"{"task":"2","error":{"code":"task_not_found",
+        "message":"task 2 not found","details":{"ref":"2","task":"2"}}}"#;
     let stub = Stub::start(vec![bulk_post(bulk_answer(
         &[set_row("1"), set_row("2")],
-        &[changes.to_string(), changes.to_string()],
+        &[DONE_CHANGES.to_string(), DONE_CHANGES.to_string()],
         "",
         Some(failed),
     ))]);
