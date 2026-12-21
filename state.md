@@ -36,9 +36,12 @@ Second and third reviews are paused.
    the errors.md drift test -> folded into 19b Task 1).
    Slice 19b plan written (`...-f-s19b-plan.md`, ΣW 5; designer assumptions accepted: summary
    lines `renamed tag <old> to <new> on <n tasks>` / `removed tag <tag> from <n tasks>`).
-   Slice 19b Task 1 pushed: b44225c (cloud tags rename/rm, state set; F5 folded). Task 2 (key
-   check) implementer running (report `...-f-s19b-task2-report.md`); then review over 5419f77..HEAD.
-   Task 1 concern for the reviewer: `tags rm` without `-f` is GET then POST, so the count can move.
+   Slice 19b CLOSED: b44225c (tags rename/rm, state set), 69f5505 (key check), fix 4fd839c;
+   re-review approved. F2 (tasks(n) copy) and F3 (no pty test of tags rm prompt) ruled no change.
+   #126 stays open: its Done when needs an agent loop run against a local server, and the release.
+   Slice 20 (attach, detach) plan written (`...-f-s20-plan.md`, 1 task, ΣW 5; designer assumptions
+   accepted: cloud skips the 5 MiB warning, new limit messages as in the plan). Implementer running
+   (report `...-f-s20-task1-report.md`).
    Server yman #103 filed (tag ops return changed ids; until then cloud prints a count line).
    Constraints amended: Idempotency-Key per `send` call, not per Client (server 422 on reuse).
    Open server question: no `url` in CLI row; CLI builds `<url>/tasks/<KEY>-<n>`. Server #101 handles.
