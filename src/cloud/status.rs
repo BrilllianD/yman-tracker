@@ -165,6 +165,7 @@ mod tests {
                 actor: Actor {
                     handle: "claude".to_string(),
                     kind: "agent".to_string(),
+                    aliases: Vec::new(),
                 },
                 token: token.map(|name| TokenRec {
                     name: name.to_string(),
@@ -229,6 +230,7 @@ mod tests {
                 actor: Actor {
                     handle: "claude".to_string(),
                     kind: "agent".to_string(),
+                    aliases: Vec::new(),
                 },
                 token: None,
             },

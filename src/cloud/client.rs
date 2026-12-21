@@ -14,13 +14,17 @@
 
 use crate::cloud::Target;
 use crate::cloud::token;
+use crate::cloud::wire;
 use crate::errors::{NotFound, Unreachable};
 use anyhow::{Result, anyhow};
 use serde::Deserialize;
+use serde::Serialize;
 use serde::de::DeserializeOwned;
+use std::cell::Cell;
 use std::io::ErrorKind;
 use std::thread;
 use std::time::Duration;
+use ureq::http::Method;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 use ureq::{Agent, Proxy};
 
@@ -34,6 +38,18 @@ const POKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest `429` wait the client takes on itself, cloud §4.
 const MAX_RETRY_AFTER: u64 = 10;
 
+/// What one [`Client::call`] sends: a read with its query, or a write with its
+/// method, body and `Idempotency-Key`. The key lives here so every attempt of
+/// that call reuses it.
+enum Req<'a> {
+    Read(&'a [(&'a str, String)]),
+    Write {
+        method: &'a Method,
+        body: &'a [u8],
+        key: &'a str,
+    },
+}
+
 /// A cloud client for one target. No `Debug`: it holds the token.
 pub struct Client {
     agent: Agent,
@@ -43,6 +59,9 @@ pub struct Client {
     token: String,
     /// `<host>:<port>` of the proxy in use, for the transport-error suffix.
     proxy: Option<String>,
+    /// Whether the `YMAN_ACTOR` check has run: the warning is once per
+    /// invocation, however many writes follow.
+    actor_checked: Cell<bool>,
 }
 
 impl Client {
@@ -61,12 +80,13 @@ impl Client {
             project: target.project.clone(),
             token,
             proxy: proxy_note,
+            actor_checked: Cell::new(false),
         })
     }
 
     /// `GET <url>/api/v1<path>`, with `path` starting at the slash.
     pub fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
-        self.call(None, path, query)
+        self.call(None, path, Req::Read(query))
     }
 
     /// [`get`](Self::get) for a request about one id given on the command
@@ -78,7 +98,55 @@ impl Client {
         path: &str,
         query: &[(&str, String)],
     ) -> Result<T> {
-        self.call(Some(id), path, query)
+        self.call(Some(id), path, Req::Read(query))
+    }
+
+    /// A write: one request with `body`, and one `Idempotency-Key` for the
+    /// whole call, shared by both retries inside it (api §4). A second
+    /// [`send`](Self::send) on this client mints a new key, so it is never
+    /// answered with the first write's replay. On its first call this also
+    /// runs the once-per-invocation `YMAN_ACTOR` check.
+    pub fn send<B: Serialize, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &B,
+    ) -> Result<T> {
+        if !self.actor_checked.get() {
+            self.warn_actor()?;
+            self.actor_checked.set(true);
+        }
+        let key = idempotency_key();
+        let bytes = serde_json::to_vec(body)?;
+        self.call(
+            None,
+            path,
+            Req::Write {
+                method: &method,
+                body: &bytes,
+                key: &key,
+            },
+        )
+    }
+
+    /// `YMAN_ACTOR` cannot override the token's actor in cloud mode; when it
+    /// is set and names neither the handle nor an alias, say so once.
+    fn warn_actor(&self) -> Result<()> {
+        let Some(raw) = std::env::var_os("YMAN_ACTOR") else {
+            return Ok(());
+        };
+        let value = crate::task::one_line(&raw.to_string_lossy());
+        if value.is_empty() {
+            return Ok(());
+        }
+        let me: wire::Me = self.get("/auth/me", &[])?;
+        if actor_ignored(&value, &me.actor.handle, &me.actor.aliases) {
+            eprintln!(
+                "warning: YMAN_ACTOR \"{value}\" ignored in cloud mode; acting as {}",
+                me.actor.handle
+            );
+        }
+        Ok(())
     }
 
     /// `/projects/<KEY><rest>`, the key percent-encoded.
@@ -92,12 +160,12 @@ impl Client {
         &self,
         sent_id: Option<&str>,
         path: &str,
-        query: &[(&str, String)],
+        req: Req<'_>,
     ) -> Result<T> {
         let url = format!("{}/api/v1{path}", self.url);
         let mut attempt = 1;
         let (status, body) = loop {
-            let response = match self.send(&url, query) {
+            let response = match self.transmit(&url, &req) {
                 Ok(response) => response,
                 // A failure before any response is retried once.
                 Err(e) => match self.failure(&e) {
@@ -135,17 +203,34 @@ impl Client {
         }
     }
 
-    fn send(
+    fn transmit(
         &self,
         url: &str,
-        query: &[(&str, String)],
+        req: &Req<'_>,
     ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-        let mut request = self.agent.get(url);
-        for (key, value) in query {
-            request = request.query(*key, value);
+        match req {
+            Req::Read(query) => {
+                let mut request = self.agent.get(url);
+                for (key, value) in *query {
+                    request = request.query(*key, value);
+                }
+                request = request.header("Authorization", format!("Bearer {}", self.token));
+                request.call()
+            }
+            Req::Write { method, body, key } => {
+                let request = ureq::http::Request::builder()
+                    .method((*method).clone())
+                    .uri(url)
+                    .header("Authorization", format!("Bearer {}", self.token))
+                    .header("Content-Type", "application/json")
+                    .header("Idempotency-Key", *key)
+                    .body(*body);
+                match request {
+                    Ok(request) => self.agent.run(request),
+                    Err(e) => Err(ureq::Error::Http(e)),
+                }
+            }
         }
-        request = request.header("Authorization", format!("Bearer {}", self.token));
-        request.call()
     }
 
     /// `classify`, with the proxy named in the reason when one is in use.
@@ -168,6 +253,40 @@ impl Client {
             Failure::Fatal(why) => anyhow!("cannot reach {}: {why}", self.url),
         }
     }
+}
+
+/// Whether `YMAN_ACTOR` names nobody on the server: the handle and every alias
+/// compare case-insensitively.
+fn actor_ignored(value: &str, handle: &str, aliases: &[String]) -> bool {
+    let value = value.to_lowercase();
+    value != handle.to_lowercase() && !aliases.iter().any(|a| a.to_lowercase() == value)
+}
+
+/// The `Idempotency-Key` of one write (api §4): a UUID v7 minted per
+/// [`Client::send`] call, never stored on the client.
+fn idempotency_key() -> String {
+    let ms = chrono::Utc::now().timestamp_millis() as u64;
+    uuid_v7(ms, rand::random())
+}
+
+/// A UUID v7 (RFC 9562) from a millisecond timestamp and ten random bytes:
+/// 48-bit big-endian time, version 7 and the RFC variant.
+fn uuid_v7(ms: u64, random: [u8; 10]) -> String {
+    let mut bytes = [0u8; 16];
+    bytes[..6].copy_from_slice(&ms.to_be_bytes()[2..]);
+    bytes[6] = 0x70 | (random[0] & 0x0F);
+    bytes[7] = random[1];
+    bytes[8] = 0x80 | (random[2] & 0x3F);
+    bytes[9..].copy_from_slice(&random[3..]);
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
 }
 
 /// One `POST` to the mirroring server's poke URL: no credential, no body, one
@@ -587,5 +706,105 @@ mod tests {
         ] {
             assert!(matches!(classify(&e), Failure::Fatal(_)), "{e:?}");
         }
+    }
+
+    /// api §4: lowercase hex, 36 chars, version 7 and the RFC variant.
+    fn assert_key_format(key: &str) {
+        let bytes = key.as_bytes();
+        assert_eq!(bytes.len(), 36, "{key}");
+        for (i, b) in bytes.iter().enumerate() {
+            if [8, 13, 18, 23].contains(&i) {
+                assert_eq!(*b, b'-', "{key}");
+            } else {
+                assert!(b.is_ascii_digit() || (b'a'..=b'f').contains(b), "{key}");
+            }
+        }
+        assert_eq!(bytes[14], b'7', "{key}");
+        assert!(b"89ab".contains(&bytes[19]), "{key}");
+    }
+
+    #[test]
+    fn uuid_v7_sets_time_version_and_variant() {
+        assert_eq!(
+            uuid_v7(0x0189_7f2a_3b4c, [0xff; 10]),
+            "01897f2a-3b4c-7fff-bfff-ffffffffffff"
+        );
+        assert_eq!(
+            uuid_v7(0x0189_7f2a_3b4c, [0; 10]),
+            "01897f2a-3b4c-7000-8000-000000000000"
+        );
+        assert_ne!(idempotency_key(), idempotency_key());
+    }
+
+    #[test]
+    fn actor_ignored_folds_case_and_aliases() {
+        let aliases = vec!["cl".to_string()];
+        assert!(!actor_ignored("Claude", "claude", &aliases));
+        assert!(!actor_ignored("CL", "claude", &aliases));
+        assert!(actor_ignored("bob", "claude", &aliases));
+    }
+
+    /// Two writes mint two keys: one key on the `Client` would make the
+    /// server replay the first answer for the second write.
+    #[test]
+    fn two_sends_carry_two_keys() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let mut keys = Vec::new();
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut request_line = String::new();
+                reader.read_line(&mut request_line).unwrap();
+                assert!(request_line.starts_with("POST "), "{request_line}");
+                let mut key = None;
+                let mut len = 0;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    let line = line.trim_end();
+                    if line.is_empty() {
+                        break;
+                    }
+                    let (name, value) = line.split_once(':').unwrap();
+                    match name.trim().to_ascii_lowercase().as_str() {
+                        "idempotency-key" => key = Some(value.trim().to_string()),
+                        "content-length" => len = value.trim().parse().unwrap(),
+                        _ => {}
+                    }
+                }
+                let mut body = vec![0u8; len];
+                reader.read_exact(&mut body).unwrap();
+                keys.push(key.expect("Idempotency-Key"));
+                stream
+                    .write_all(
+                        b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\n\
+                          Content-Length: 2\r\nConnection: close\r\n\r\n{}",
+                    )
+                    .unwrap();
+            }
+            keys
+        });
+        let target = Target {
+            url: format!("http://{addr}"),
+            project: "LGT".to_string(),
+            leftover: false,
+        };
+        let client = Client::with_token(&target, "ymc_test".to_string()).unwrap();
+        let body = serde_json::json!({});
+        let method = Method::POST;
+        let first: serde_json::Value = client.send(method.clone(), "/x", &body).unwrap();
+        let second: serde_json::Value = client.send(method, "/x", &body).unwrap();
+        assert_eq!(first, serde_json::json!({}));
+        assert_eq!(second, serde_json::json!({}));
+        let keys = server.join().unwrap();
+        for key in &keys {
+            assert_key_format(key);
+        }
+        assert_ne!(keys[0], keys[1]);
     }
 }

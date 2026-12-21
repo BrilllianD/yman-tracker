@@ -9,6 +9,9 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `yman add` works in cloud mode: one `POST /projects/<KEY>/tasks` carrying a per-call
+  `Idempotency-Key`, the final id printed at once, `--sections` created all or none, server notes
+  on stderr, and one warning when `YMAN_ACTOR` cannot override the token's actor.
 - `yman sync` pokes `[mirror] poke_url` (the mirroring server's poke URL) once after a sync that
   pushed; a failed poke is a warning, never an exit code. Builds without the `cloud` feature read
   and ignore the key.

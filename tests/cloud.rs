@@ -3323,3 +3323,363 @@ fn cloud_no_ops_send_no_request() {
         assert!(stub.seen().is_empty(), "{argv:?}: {:?}", stub.seen());
     }
 }
+
+/// One `POST /api/v1/projects/LGT/tasks` with `reply`.
+fn post_add(reply: Reply) -> Exchange {
+    Exchange::new("POST", "/api/v1/projects/LGT/tasks", reply)
+}
+
+/// A `201 {task, notes}` answer carrying one created task.
+fn created(local_id: &str, dir: &str) -> Reply {
+    Reply::Json {
+        status: 201,
+        headers: vec![],
+        body: format!(
+            r#"{{"task":{{"local_id":"{local_id}","project_key":"LGT","dir":"{dir}"}}}}"#
+        ),
+    }
+}
+
+/// The `Idempotency-Key` the stub recorded for `request`.
+fn sent_key(request: &common::stub::Seen) -> String {
+    request
+        .headers
+        .iter()
+        .find(|(name, _)| name == "idempotency-key")
+        .map(|(_, value)| value.clone())
+        .expect("Idempotency-Key header")
+}
+
+/// api §4: lowercase hex, 36 chars, version 7 and the RFC variant.
+fn assert_key_format(key: &str) {
+    let bytes = key.as_bytes();
+    assert_eq!(bytes.len(), 36, "{key}");
+    for (i, b) in bytes.iter().enumerate() {
+        if [8, 13, 18, 23].contains(&i) {
+            assert_eq!(*b, b'-', "{key}");
+        } else {
+            assert!(b.is_ascii_digit() || (b'a'..=b'f').contains(b), "{key}");
+        }
+    }
+    assert_eq!(bytes[14], b'7', "{key}");
+    assert!(b"89ab".contains(&bytes[19]), "{key}");
+}
+
+#[test]
+fn cloud_add_retry_keeps_the_idempotency_key() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        post_add(Reply::Close),
+        post_add(created("15", "todo/2.15.fix-login")),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["add", "Fix login"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "added 15  todo/2.15.fix-login\n");
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    let first = sent_key(&seen[0]);
+    assert_key_format(&first);
+    assert_eq!(sent_key(&seen[1]), first);
+    assert_bearer(&stub, "ymc_test");
+}
+
+#[test]
+fn cloud_add_429_keeps_the_key() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        post_add(Reply::Json {
+            status: 429,
+            headers: vec![("Retry-After".into(), "0".into())],
+            body: r#"{"error":{"code":"rate_limited","message":"slow down","details":{"retry_after_secs":0}}}"#
+                .into(),
+        }),
+        post_add(created("15", "todo/5.15.fix-login")),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["add", "Fix login"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "added 15  todo/5.15.fix-login\n");
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    let first = sent_key(&seen[0]);
+    assert_key_format(&first);
+    assert_eq!(sent_key(&seen[1]), first);
+}
+
+#[test]
+fn cloud_add_posts_the_task_and_prints_added() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![post_add(Reply::Json {
+        status: 201,
+        headers: vec![],
+        body: concat!(
+            r#"{"task":{"local_id":"15","project_key":"LGT","dir":"todo/2.15.fix-login"},"#,
+            r#""notes":[{"level":"warning","code":"c","message":"m","tasks":[]}]}"#
+        )
+        .into(),
+    })]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args([
+            "add",
+            "Fix login",
+            "-p",
+            "2",
+            "-t",
+            "UI",
+            "--type",
+            "bug",
+            "-m",
+            "body",
+            "-a",
+            "bob",
+            "--link",
+            "https://x.example",
+            "--relate",
+            "3",
+        ])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "added 15  todo/2.15.fix-login\n");
+    assert_eq!(stderr(&out), "warning: m\n");
+    let seen = stub.seen();
+    // No YMAN_ACTOR: the one-entry script proves no `/auth/me` is sent.
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks");
+    assert_eq!(
+        String::from_utf8_lossy(&seen[0].body),
+        r#"{"title":"Fix login","body_md":"body","priority":2,"type":"bug","assignee":"bob","tags":["ui"],"links":["https://x.example"],"relate":["3"]}"#
+    );
+    assert!(
+        seen[0]
+            .headers
+            .contains(&("content-type".to_string(), "application/json".to_string())),
+        "{seen:?}"
+    );
+    assert_bearer(&stub, "ymc_test");
+}
+
+#[test]
+fn cloud_add_sections_creates_all_in_one_request() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let plan = fx.tmp.path().join("plan.md");
+    fx.write(&plan, "# First\nbody one\n\n# Second\nbody two\n");
+    let stub = Stub::start(vec![post_add(Reply::Json {
+        status: 201,
+        headers: vec![],
+        body: concat!(
+            r#"{"tasks":[{"local_id":"15","project_key":"LGT","dir":"todo/5.15.first"},"#,
+            r#"{"local_id":"16","project_key":"LGT","dir":"todo/5.16.second"}]}"#
+        )
+        .into(),
+    })]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["add", "--sections"])
+        .arg(&plan)
+        .args(["-t", "x"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "added 15  todo/5.15.first\nadded 16  todo/5.16.second\n"
+    );
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    let text = fx.read(&plan);
+    assert_eq!(
+        String::from_utf8_lossy(&seen[0].body),
+        format!(
+            r#"{{"sections":"{}","tags":["x"]}}"#,
+            text.replace('\n', "\\n")
+        )
+    );
+}
+
+#[test]
+fn cloud_add_pure_refusals_send_no_request() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let bad = fx.tmp.path().join("bad.md");
+    fx.write(&bad, "intro\n# One\n");
+    let stub = Stub::start(vec![]);
+
+    let tag = fx
+        .cloud(&plain, &stub)
+        .args(["add", "T", "-t", "a b"])
+        .output()
+        .unwrap();
+    assert_eq!(tag.status.code(), Some(1), "{}", stderr(&tag));
+    assert_eq!(stdout(&tag), "");
+    assert_eq!(
+        stderr(&tag),
+        "error: invalid tag \"a b\"; tags must not contain whitespace, commas or control characters\n"
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+
+    let sections = fx
+        .cloud(&plain, &stub)
+        .args(["add", "--sections"])
+        .arg(&bad)
+        .output()
+        .unwrap();
+    assert_eq!(sections.status.code(), Some(1), "{}", stderr(&sections));
+    assert_eq!(stdout(&sections), "");
+    assert_eq!(
+        stderr(&sections),
+        format!(
+            "error: {}: line 1: text before the first \"# \" heading\n",
+            bad.display()
+        )
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+
+    let edit = fx
+        .cloud(&plain, &stub)
+        .args(["add", "-e", "T"])
+        .output()
+        .unwrap();
+    assert_eq!(edit.status.code(), Some(1), "{}", stderr(&edit));
+    assert_eq!(stdout(&edit), "");
+    assert_eq!(
+        stderr(&edit),
+        format!(
+            "error: yman add -e is not supported in cloud mode by yman {} yet\n",
+            env!("CARGO_PKG_VERSION")
+        )
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
+
+/// `/auth/me` for `claude` with the alias `cl`.
+fn me_with_aliases() -> Exchange {
+    Exchange::new(
+        "GET",
+        "/api/v1/auth/me",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: concat!(
+                r#"{"actor":{"handle":"claude","kind":"agent","aliases":["cl"]},"#,
+                r#""auth":"token","token":{"name":"t"}}"#
+            )
+            .into(),
+        },
+    )
+}
+
+#[test]
+fn cloud_add_actor_warning_once() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let bob_stub = Stub::start(vec![
+        me_with_aliases(),
+        post_add(created("15", "todo/5.15.t")),
+    ]);
+    let bob = fx
+        .cloud(&plain, &bob_stub)
+        .env("YMAN_ACTOR", "bob")
+        .args(["add", "T"])
+        .output()
+        .unwrap();
+    assert_eq!(bob.status.code(), Some(0), "{}", stderr(&bob));
+    assert_eq!(
+        stderr(&bob),
+        "warning: YMAN_ACTOR \"bob\" ignored in cloud mode; acting as claude\n"
+    );
+    let seen = bob_stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].path_and_query, "/api/v1/auth/me");
+    assert_eq!(seen[1].path_and_query, "/api/v1/projects/LGT/tasks");
+
+    for who in ["Claude", "CL"] {
+        let stub = Stub::start(vec![
+            me_with_aliases(),
+            post_add(created("15", "todo/5.15.t")),
+        ]);
+        let out = fx
+            .cloud(&plain, &stub)
+            .env("YMAN_ACTOR", who)
+            .args(["add", "T"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{who}: {}", stderr(&out));
+        assert_eq!(stderr(&out), "", "{who}");
+        assert_eq!(stub.seen().len(), 2, "{who}: {:?}", stub.seen());
+    }
+}
+
+#[test]
+fn cloud_add_5xx_exits_5_and_prints_nothing() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![post_add(Reply::Json {
+        status: 503,
+        headers: vec![],
+        body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+    })]);
+
+    let out = fx.cloud(&plain, &stub).args(["add", "T"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!("error: {} failed (503): boom\n", stub.url())
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_add_unreachable_exits_5_after_one_retry() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![post_add(Reply::Close), post_add(Reply::Close)]);
+
+    let out = fx.cloud(&plain, &stub).args(["add", "T"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert!(
+        stderr(&out).starts_with(&format!("error: cannot reach {}: ", stub.url())),
+        "{}",
+        stderr(&out)
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(sent_key(&seen[0]), sent_key(&seen[1]));
+}

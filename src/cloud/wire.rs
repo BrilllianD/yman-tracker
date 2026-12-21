@@ -13,7 +13,7 @@
 
 use crate::commands::ls;
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// `GET /meta`.
 #[derive(Deserialize)]
@@ -33,11 +33,82 @@ pub(super) struct Me {
 pub(super) struct Actor {
     pub(super) handle: String,
     pub(super) kind: String,
+    /// Other names the same actor answers to; `YMAN_ACTOR` counts as one.
+    #[serde(default)]
+    pub(super) aliases: Vec<String>,
 }
 
 #[derive(Deserialize)]
 pub(super) struct TokenRec {
     pub(super) name: String,
+}
+
+/// One note of a write answer (`notes`, api §8): printed on stderr as
+/// `<level>: <message>`, in order. `code` and `tasks` are ignored.
+#[derive(Deserialize)]
+pub(super) struct Note {
+    pub(super) level: String,
+    pub(super) message: String,
+}
+
+/// Print each note on stderr, in the order the server sent it.
+pub(super) fn print_notes(notes: &[Note]) {
+    for note in notes {
+        eprintln!("{}: {}", note.level, note.message);
+    }
+}
+
+/// The body of `POST /projects/<KEY>/tasks` (api §8.1, §8.2). Each field is
+/// sent only when set, so the server applies its own defaults; `title` is
+/// absent in `--sections` mode and `sections` absent otherwise.
+#[derive(Serialize)]
+pub(super) struct NewTask {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) body_md: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) sections: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) priority: Option<u8>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub(super) kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) assignee: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) tags: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) links: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) relate: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) waits_on: Vec<String>,
+}
+
+/// One created task in a write answer: the display id and the folder.
+#[derive(Deserialize)]
+pub(super) struct Created {
+    pub(super) local_id: String,
+    pub(super) project_key: String,
+    pub(super) dir: String,
+}
+
+/// `201 {task, notes}` of one `add`.
+#[derive(Deserialize)]
+pub(super) struct Added {
+    pub(super) task: Created,
+    #[serde(default)]
+    pub(super) notes: Vec<Note>,
+}
+
+/// `201 {tasks, notes}` of an `add --sections`.
+#[derive(Deserialize)]
+pub(super) struct AddedAll {
+    pub(super) tasks: Vec<Created>,
+    #[serde(default)]
+    pub(super) notes: Vec<Note>,
 }
 
 /// `GET /projects/<KEY>?counts=true`.
@@ -475,5 +546,34 @@ mod tests {
             .map(|(key, value)| (key, value.to_string()))
             .collect();
         assert_eq!(common_query(true, Some(3), true), want);
+    }
+
+    /// An unset field is left out, never sent as `null`: `assignee: null` is
+    /// the server's "clear", not "leave the default".
+    #[test]
+    fn new_task_serialises_only_what_is_set() {
+        let bare = NewTask {
+            title: Some("T".to_string()),
+            body_md: None,
+            sections: None,
+            status: None,
+            priority: None,
+            kind: None,
+            assignee: None,
+            tags: Vec::new(),
+            links: Vec::new(),
+            relate: Vec::new(),
+            waits_on: Vec::new(),
+        };
+        assert_eq!(serde_json::to_string(&bare).unwrap(), r#"{"title":"T"}"#);
+        let full = NewTask {
+            kind: Some("bug"),
+            tags: vec!["ui".to_string()],
+            ..bare
+        };
+        assert_eq!(
+            serde_json::to_string(&full).unwrap(),
+            r#"{"title":"T","type":"bug","tags":["ui"]}"#
+        );
     }
 }

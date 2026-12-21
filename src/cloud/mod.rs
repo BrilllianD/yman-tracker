@@ -10,6 +10,8 @@
 //! command's cloud arm lands.
 
 #[cfg(feature = "cloud")]
+mod add;
+#[cfg(feature = "cloud")]
 mod client;
 #[cfg(feature = "cloud")]
 pub(crate) use client::poke;
@@ -341,6 +343,9 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
             unreachable!("main answers documentation commands and merge-driver before detection")
         }
         Cmd::Init(_) => Err(refuse(target, "init")),
+        #[cfg(feature = "cloud")]
+        Cmd::Add(a) => add::run(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Add(_) => Err(refuse(target, "add")),
         #[cfg(feature = "cloud")]
         Cmd::Ls(a) => ls::run(target, a),
@@ -907,9 +912,11 @@ mod tests {
         None
     }
 
-    /// The interim line keeps naming the action for the writes Slice 19 adds.
+    /// The interim line keeps naming the action for `add -e` (Slice 23) and
+    /// the writes Slice 19 adds.
     #[cfg(feature = "cloud")]
     const STILL_REFUSED: &[(&str, &[&str])] = &[
+        ("add -e", &["add", "-e", "T"]),
         ("tags rename", &["tags", "rename", "a", "b"]),
         ("tags rm", &["tags", "rm", "a"]),
         ("state set", &["state", "set", "-m", "x"]),
@@ -920,7 +927,9 @@ mod tests {
         // Commands with a cloud arm: their names stay in the exhaustive set
         // below, but `dispatch` must not run (it would ask the network).
         #[cfg(feature = "cloud")]
-        const SERVED: &[&str] = &["status", "login", "ls", "plan", "show", "tags", "state"];
+        const SERVED: &[&str] = &[
+            "status", "login", "ls", "plan", "show", "tags", "state", "add",
+        ];
         #[cfg(not(feature = "cloud"))]
         const SERVED: &[&str] = &[];
 

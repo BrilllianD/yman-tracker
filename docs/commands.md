@@ -703,6 +703,19 @@ stops the run with the tasks before it committed. Under the `seq` scheme ids
 follow file order, so a plan listed with equal priorities reads in that order;
 under the other schemes, order steps with `prio` afterwards.
 
+In cloud mode `add` sends one `POST /projects/<KEY>/tasks` and prints one
+`added <id>  <dir>` line per created task from the answer, so the id is final
+at once; a `--sections` file creates all of its tasks in that one request or
+none of them. The checks that need no project config — title, tags, links,
+assignee, related ids and the whole `--sections` file — run before the
+request, with the messages above; the status, whether `--waits-on` has a
+blocked role, and the ids `--relate`/`--waits-on` name the server answers.
+`-e` is not supported in cloud mode yet. When `YMAN_ACTOR` is set and names
+neither the token actor's handle nor one of its aliases, the first write
+prints `warning: YMAN_ACTOR "<v>" ignored in cloud mode; acting as <handle>`
+once. A note the server sends prints on stderr as `<level>: <message>`, in
+order, after the `added` lines.
+
 ### `edit`
 
 Opens `$VISUAL`, else `$EDITOR`, else `vi`, split on whitespace so
