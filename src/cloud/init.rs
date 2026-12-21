@@ -427,7 +427,10 @@ mod tests {
             assert_eq!(target.url, URL);
             assert_eq!(target.project, key);
             if key == KEY {
-                assert_eq!(fs::read_to_string(&path).unwrap(), file_text(URL, key));
+                assert_eq!(
+                    fs::read_to_string(&path).unwrap(),
+                    "backend = \"cloud\"\nurl = \"https://t.example.com\"\nproject = \"LGT\"\n"
+                );
             }
         }
     }

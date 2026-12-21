@@ -9245,3 +9245,126 @@ fn git_mode_inbox_refuses() {
         }
     }
 }
+
+/// The outcome a command has in cloud mode without a server answer.
+#[derive(Debug)]
+enum Want {
+    /// It reaches for the server: the refused URL gives exit 5 and the pinned
+    /// `cannot reach` line.
+    Reach,
+    /// It answers locally with this exit code.
+    Local(i32),
+}
+
+/// The key check: every subcommand `yman --help` lists either reaches for the
+/// server or gives its decided local outcome in cloud mode. No command may
+/// still refuse because cloud mode has not learned it yet.
+#[test]
+fn cloud_key_check_every_command_is_served() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let file = plain.join("note.txt");
+    std::fs::write(&file, "hello\n").unwrap();
+    let file = file.to_str().unwrap();
+    let url = common::stub::refused_url();
+
+    let help = fx.yman(&plain).arg("--help").output().unwrap();
+    assert_eq!(help.status.code(), Some(0), "{}", stderr(&help));
+    let help_text = stdout(&help);
+    let mut named: Vec<&str> = help_text
+        .lines()
+        .skip_while(|line| line.trim_end() != "Commands:")
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .map(|line| line.split_whitespace().next().expect("a command name"))
+        .filter(|name| !["guide", "completions", "man"].contains(name))
+        .collect();
+    named.sort_unstable();
+    named.dedup();
+
+    let table: &[(&str, &[&str], Want)] = &[
+        ("init", &["init"], Want::Reach),
+        ("add", &["add", "T"], Want::Reach),
+        ("ls", &["ls"], Want::Reach),
+        ("show", &["show", "1"], Want::Reach),
+        ("plan", &["plan", "1"], Want::Reach),
+        ("edit", &["edit", "1"], Want::Reach),
+        ("set", &["set", "1", "--title", "x"], Want::Reach),
+        ("start", &["start", "1"], Want::Reach),
+        ("done", &["done", "1"], Want::Reach),
+        ("move", &["move", "1", "done"], Want::Reach),
+        ("cancel", &["cancel", "1"], Want::Reach),
+        ("reopen", &["reopen", "1"], Want::Reach),
+        ("prio", &["prio", "1", "5"], Want::Reach),
+        ("rm", &["rm", "1"], Want::Reach),
+        ("attach", &["attach", "1", file], Want::Reach),
+        ("detach", &["detach", "1", "n"], Want::Reach),
+        ("cat", &["cat", "1", "n"], Want::Reach),
+        ("comment", &["comment", "1", "-m", "x"], Want::Reach),
+        ("tags", &["tags"], Want::Reach),
+        ("state", &["state"], Want::Reach),
+        ("log", &["log"], Want::Reach),
+        ("status", &["status"], Want::Reach),
+        ("login", &["login"], Want::Reach),
+        ("inbox", &["inbox"], Want::Reach),
+        ("inbox", &["inbox", "read", "--all"], Want::Reach),
+        ("inbox", &["inbox", "read", "n1"], Want::Reach),
+        (
+            "decide",
+            &[
+                "decide",
+                "1",
+                "-m",
+                "x",
+                "--why",
+                "y",
+                "--evidence",
+                "inferred: z",
+            ],
+            Want::Local(1),
+        ),
+        ("decisions", &["decisions"], Want::Local(1)),
+        ("path", &["path", "1"], Want::Local(1)),
+        ("git", &["git", "status"], Want::Local(1)),
+        ("hooks", &["hooks", "status"], Want::Local(0)),
+        ("sync", &["sync"], Want::Local(0)),
+        ("refresh", &["refresh"], Want::Local(0)),
+    ];
+
+    for (name, argv, want) in table {
+        let mut cmd = fx.yman(&plain);
+        cmd.env("YMAN_URL", &url)
+            .env("YMAN_PROJECT", "LGT")
+            .env("YMAN_TOKEN", "ymc_test")
+            .args(*argv);
+        if *name == "login" {
+            cmd.write_stdin("ymc_x\n");
+        }
+        let out = cmd.output().unwrap();
+        let err = stderr(&out);
+        match want {
+            Want::Reach => {
+                assert_eq!(out.status.code(), Some(5), "{name}: {err}");
+                assert_eq!(stdout(&out), "", "{name}");
+                assert!(
+                    err.starts_with(&format!("error: cannot reach {url}: ")),
+                    "{name}: {err}"
+                );
+            }
+            Want::Local(code) => {
+                assert_eq!(out.status.code(), Some(*code), "{name}: {err}");
+            }
+        }
+        assert!(
+            !err.contains("not supported in cloud mode"),
+            "{name}: {err}"
+        );
+        assert!(!err.contains("needs cloud mode"), "{name}: {err}");
+    }
+
+    let mut rows: Vec<&str> = table.iter().map(|(name, _, _)| *name).collect();
+    rows.sort_unstable();
+    rows.dedup();
+    assert_eq!(rows, named, "the table and `yman --help` disagree");
+}
