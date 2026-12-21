@@ -61,8 +61,10 @@ Second and third reviews are paused.
    Task 2). Task 1 pushed: ceb5896 (agent docs). Task 2 pushed: 8bc803e (drift key check,
    S25-F1/F2). Review: needs fixes (`...-f-s26-findings.md`, 1 important F7 scan blind spot, 8
    minor; F5 won't-fix). Fix wave pushed: 1d0dd5a (report `2026-12-22-cloud-f-s26-fix-report.md`).
-   Scoped re-review running over 8bc803e..1d0dd5a; then close #128, ask user about merge to main +
-   0.13.0.
+   Re-review approved (`2026-12-22-cloud-f-s26-rereview.md`). Follow-up F10-F13 (minor test
+   hardening, drop unwarranted CHANGELOG Fixed entry) running (report
+   `2026-12-22-cloud-f-s26-followup-report.md`); then gate, push, close #128, ask user about merge to
+   main + 0.13.0.
    Slice 24 split (ΣW 6, designer BLOCKED): 24a plain `init` in cloud mode (checks + summary,
    deletes the interim-refusal machinery), 24b `init --cloud --project` (flags, U8, write).
    24a plan written (`...-f-s24a-plan.md`, ΣW 5); runs after 23b's review. Slice 25 no longer
