@@ -9,55 +9,12 @@
 use crate::cli::StatusArgs;
 use crate::cloud::Target;
 use crate::cloud::client::Client;
+#[cfg(test)]
+use crate::cloud::wire::{Actor, StatusName, Statuses, TokenRec};
+use crate::cloud::wire::{Me, Meta, Project};
 use crate::json;
 use anyhow::{Result, anyhow};
-use serde::Deserialize;
 use std::collections::BTreeMap;
-
-/// `GET /meta`.
-#[derive(Deserialize)]
-struct Meta {
-    server_version: String,
-}
-
-/// `GET /auth/me`. `pub(super)` for `login`, which needs only the handle.
-#[derive(Deserialize)]
-pub(super) struct Me {
-    pub(super) actor: Actor,
-    #[serde(default)]
-    token: Option<TokenRec>,
-}
-
-#[derive(Deserialize)]
-pub(super) struct Actor {
-    pub(super) handle: String,
-    kind: String,
-}
-
-#[derive(Deserialize)]
-struct TokenRec {
-    name: String,
-}
-
-/// `GET /projects/<KEY>?counts=true`.
-#[derive(Deserialize)]
-struct Project {
-    key: String,
-    name: String,
-    statuses: Statuses,
-    #[serde(default)]
-    task_counts: Option<BTreeMap<String, i64>>,
-}
-
-#[derive(Deserialize)]
-struct Statuses {
-    list: Vec<StatusName>,
-}
-
-#[derive(Deserialize)]
-struct StatusName {
-    name: String,
-}
 
 /// Everything both output forms report.
 struct Report {

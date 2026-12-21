@@ -80,6 +80,18 @@ impl Client {
         self.call(None, path, query)
     }
 
+    /// [`get`](Self::get) for a request about one id given on the command
+    /// line: a `task_not_found` is worded `task <id> not found` from `id`,
+    /// never from the server's message.
+    pub fn get_task<T: DeserializeOwned>(
+        &self,
+        id: &str,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<T> {
+        self.call(Some(id), path, query)
+    }
+
     /// `/projects/<KEY><rest>`, the key percent-encoded.
     pub fn project(&self, rest: &str) -> String {
         format!("/projects/{}{rest}", encode(&self.project))

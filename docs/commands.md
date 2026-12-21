@@ -132,8 +132,9 @@ support; reinstall without --no-default-features: cargo install yman-tracker`, e
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
 silent and exits 0, a detection error included. The default build refuses the remaining commands
 with `yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
-exceptions; `<cmd>` is the subcommand and `<version>` the yman version. `status` is not refused:
-it answers from the server (see [`status`](#status)).
+exceptions; `<cmd>` is the subcommand and `<version>` the yman version. `status`, `login`, `ls`
+and `plan` are not refused: they answer from the server (see [`status`](#status),
+[`login`](#login), [`ls`](#ls) and [`plan`](#plan)).
 
 ### Token
 
@@ -301,6 +302,13 @@ does: invalid UTF-8 is counted with U+FFFD and a warning on stderr, an
 unreadable file counts as 0 with a warning, and only a missing `d.md` is
 silently 0.
 
+In cloud mode `ls` sends one `GET /projects/<KEY>/tasks` with the flags as query parameters
+(`status`, `tag`, `type`, `assignee`, `priority`, `related`, `q`, `all`, `limit`, `long`), and the
+server filters, sorts and limits (cloud §9.3). `-t` is still checked here first, so an invalid tag
+is the git-mode error before any request; an unknown `-s` status is the server's error text, since
+only the server knows the project's statuses. There are no broken-folder rows. Text and `--json`
+print through the git printers, with the same columns, keys and order.
+
 ### `show`
 
 `yman show <id>... [-n N] [--json]` takes several ids. Text prints each task
@@ -390,6 +398,13 @@ non-zero status to its number (`{}` when there are no steps) and `steps` is
 `[{id, priority, status, title, type, tags, assignee, waits_on, dir}]` in row order;
 `waits_on` is `[]` for a step that is not `blocked`, and `-l` adds `body`.
 An unknown id is exit 4, as everywhere.
+
+In cloud mode `plan` sends one `GET /projects/<KEY>/tasks/<id>/plan`, with `all`, `limit` and
+`long` when set; the server applies the rule above. `total` is the sum of the counts, so hiding a
+closed step does not shrink it. A step of another project prints as `<KEY>-<id>`. When the id
+given on the command line now lives in another project, the task prints under its new project and
+stderr carries `note: <id> moved to <KEY>-<local id>` before any output; an unknown id is
+`task <id> not found`, exit 4.
 
 ### `status`
 

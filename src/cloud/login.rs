@@ -10,8 +10,8 @@
 use crate::cli::LoginArgs;
 use crate::cloud::Target;
 use crate::cloud::client::Client;
-use crate::cloud::status::Me;
 use crate::cloud::token;
+use crate::cloud::wire::Me;
 use crate::cloud::{env_var, token::path as credentials_path};
 use anyhow::{Result, anyhow, bail};
 use std::io::{IsTerminal, Read, Write};

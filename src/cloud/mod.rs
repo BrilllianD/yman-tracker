@@ -14,9 +14,15 @@ mod client;
 #[cfg(feature = "cloud")]
 mod login;
 #[cfg(feature = "cloud")]
+mod ls;
+#[cfg(feature = "cloud")]
+mod plan;
+#[cfg(feature = "cloud")]
 mod status;
 #[cfg(feature = "cloud")]
 mod token;
+#[cfg(feature = "cloud")]
+mod wire;
 
 use crate::cli::Cmd;
 use anyhow::{Result, anyhow, bail};
@@ -328,8 +334,14 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         }
         Cmd::Init(_) => Err(refuse(target, "init")),
         Cmd::Add(_) => Err(refuse(target, "add")),
+        #[cfg(feature = "cloud")]
+        Cmd::Ls(a) => ls::run(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Ls(_) => Err(refuse(target, "ls")),
         Cmd::Show(_) => Err(refuse(target, "show")),
+        #[cfg(feature = "cloud")]
+        Cmd::Plan(a) => plan::run(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Plan(_) => Err(refuse(target, "plan")),
         Cmd::Edit(_) => Err(refuse(target, "edit")),
         Cmd::Set(_) => Err(refuse(target, "set")),
@@ -783,7 +795,7 @@ mod tests {
         // Commands with a cloud arm: their names stay in the exhaustive set
         // below, but `dispatch` must not run (it would ask the network).
         #[cfg(feature = "cloud")]
-        const SERVED: &[&str] = &["status", "login"];
+        const SERVED: &[&str] = &["status", "login", "ls", "plan"];
         #[cfg(not(feature = "cloud"))]
         const SERVED: &[&str] = &[];
 

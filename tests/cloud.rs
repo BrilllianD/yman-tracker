@@ -1430,3 +1430,414 @@ fn cloud_key_check_insecure_file_is_left_alone() {
     assert!(!err.contains("ymc_ours"), "{err}");
     assert!(!err.contains("ymc_other"), "{err}");
 }
+
+/// One CLI row (api §16.1) with the fields `wire::Row` reads, the rest left
+/// out as unknown fields.
+fn server_row(
+    local_id: &str,
+    project_key: &str,
+    title: &str,
+    status: &str,
+    priority: u8,
+    task_type: &str,
+    dir: &str,
+) -> String {
+    format!(
+        r#"{{"local_id":"{local_id}","project_key":"{project_key}","title":"{title}","status":"{status}","priority":{priority},"type":"{task_type}","assignee":null,"tags":[],"links":[],"related":[],"created_at":"2026-11-23T20:23:33Z","updated_at":"2026-11-23T20:23:33Z","closed_at":null,"comment_count":0,"attachment_count":0,"dir":"{dir}"}}"#
+    )
+}
+
+/// [`server_row`] with `extra` (a leading `,`) added inside the object, for
+/// `waits_on` and `body_md`.
+fn with_extra(mut row: String, extra: &str) -> String {
+    row.pop();
+    row.push_str(extra);
+    row.push('}');
+    row
+}
+
+fn tasks_answer(body: String) -> Exchange {
+    Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tasks",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body,
+        },
+    )
+}
+
+fn plan_exchange(path_and_query: &str, body: String) -> Exchange {
+    Exchange::new(
+        "GET",
+        path_and_query,
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body,
+        },
+    )
+}
+
+#[test]
+fn cloud_ls_prints_the_git_table() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![tasks_answer(
+        concat!(
+            r#"{"tasks":["#,
+            r#"{"local_id":"14","project_key":"LGT","title":"Fix login","status":"todo","#,
+            r#""priority":2,"type":"bug","assignee":null,"tags":["ui"],"#,
+            r#""links":[],"related":[],"#,
+            r#""created_at":"2026-11-23T20:23:33Z","updated_at":"2026-11-23T20:23:33Z","#,
+            r#""closed_at":null,"comment_count":2,"attachment_count":1,"#,
+            r#""dir":"2.14.fix-login"},"#,
+            r#"{"local_id":"15","project_key":"LGT","title":"Ship sync","status":"doing","#,
+            r#""priority":3,"type":"feature","assignee":null,"tags":[],"#,
+            r#""links":[],"related":[],"#,
+            r#""created_at":"2026-11-24T00:00:00Z","updated_at":"2026-11-24T00:00:00Z","#,
+            r#""closed_at":null,"comment_count":0,"attachment_count":0,"#,
+            r#""dir":"3.15.ship-sync"}"#,
+            r#"]}"#
+        )
+        .to_string(),
+    )]);
+
+    let out = fx.cloud(&plain, &stub).arg("ls").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    // No header: stdout is a pipe. Columns pad by character count, trailing
+    // empty columns are dropped, and no count prints as blank.
+    assert_eq!(
+        stdout(&out),
+        "2  14  todo   Fix login  ui  1  2\n\
+         3  15  doing  Ship sync\n"
+    );
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks");
+}
+
+#[test]
+fn cloud_ls_sends_every_filter() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        concat!(
+            "/api/v1/projects/LGT/tasks?status=todo&status=doing&tag=auth&type=bug",
+            "&assignee=claude&priority=2&related=7&q=login&all=true&limit=3&long=true"
+        ),
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: concat!(
+                r#"{"tasks":["#,
+                r#"{"local_id":"14","project_key":"LGT","title":"Fix login","#,
+                r#""status":"todo","priority":2,"type":"bug","assignee":null,"#,
+                r#""tags":["ui"],"links":[],"related":[],"#,
+                r#""created_at":"2026-11-23T20:23:33Z","updated_at":"2026-11-23T20:23:33Z","#,
+                r#""closed_at":null,"comment_count":2,"attachment_count":1,"#,
+                r#""dir":"2.14.fix-login","body_md":"line"}"#,
+                r#"]}"#
+            )
+            .into(),
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args([
+            "ls",
+            "-s",
+            "todo",
+            "-s",
+            "doing",
+            "-t",
+            "Auth",
+            "--type",
+            "bug",
+            "--assignee",
+            " claude ",
+            "-p",
+            "2",
+            "--related",
+            "7",
+            "-q",
+            "login",
+            "-a",
+            "-n",
+            "3",
+            "-l",
+        ])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "2  14  todo  Fix login  ui  1  2\n    line\n");
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+}
+
+#[test]
+fn cloud_ls_json_keeps_the_git_keys() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub =
+        Stub::start(vec![tasks_answer(concat!(
+        r#"{"tasks":["#,
+        r#"{"local_id":"14","project_key":"LGT","title":"Fix login","status":"todo","#,
+        r#""priority":2,"type":"bug","assignee":null,"tags":["ui"],"#,
+        r#""links":["bug/1"],"related":["7"],"#,
+        r#""created_at":"2026-11-23T20:23:33.5+03:00","#,
+        r#""updated_at":"2026-11-24T01:02:03Z","#,
+        r#""closed_at":null,"comment_count":2,"attachment_count":1,"#,
+        r#""dir":"2.14.fix-login","due":"2026-12-01","url":"https://t.example.test/14"},"#,
+        r#"{"local_id":"15","project_key":"LGT","title":"Ship sync","status":"done","#,
+        r#""priority":3,"type":"feature","assignee":"claude","tags":[],"#,
+        r#""links":[],"related":[],"#,
+        r#""created_at":"2026-11-24T00:00:00Z","updated_at":"2026-11-24T00:00:00Z","#,
+        r#""closed_at":"2026-11-25T00:00:00+02:00","comment_count":0,"attachment_count":0,"#,
+        r#""dir":"done/3.15.ship-sync"}"#,
+        r#"]}"#
+    )
+    .to_string())]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["ls", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    // git-mode keys in git-mode order: created and updated in Z form from the
+    // `+03:00` answer, closed_at from the server, and no cloud-only due/url.
+    assert_eq!(
+        stdout(&out),
+        concat!(
+            r#"[{"id":"14","priority":2,"status":"todo","title":"Fix login","type":"bug","#,
+            r#""tags":["ui"],"assignee":null,"links":["bug/1"],"related":["7"],"#,
+            r#""created":"2026-11-23T17:23:33Z","updated":"2026-11-24T01:02:03Z","#,
+            r#""closed_at":null,"attachments":1,"comments":2,"dir":"2.14.fix-login"},"#,
+            r#"{"id":"15","priority":3,"status":"done","title":"Ship sync","type":"feature","#,
+            r#""tags":[],"assignee":"claude","links":[],"related":[],"#,
+            r#""created":"2026-11-24T00:00:00Z","updated":"2026-11-24T00:00:00Z","#,
+            r#""closed_at":"2026-11-24T22:00:00Z","attachments":0,"comments":0,"#,
+            r#""dir":"done/3.15.ship-sync"}]"#,
+            "\n"
+        )
+    );
+    assert_eq!(stderr(&out), "");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_ls_unknown_status_is_the_servers_error() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tasks?status=nope",
+        Reply::Json {
+            status: 422,
+            headers: vec![],
+            body: r#"{"error":{"code":"invalid_status","message":"no status nope","details":{}}}"#
+                .into(),
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["ls", "-s", "nope"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "error: no status nope\n");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_plan_prints_steps_and_waits_on() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let body = format!(
+        r#"{{"task":{},"counts":[{{"status":"todo","tasks":1}},{{"status":"blocked","tasks":1}},{{"status":"done","tasks":1}}],"steps":[{},{}]}}"#,
+        server_row(
+            "9",
+            "LGT",
+            "Ship sync v2",
+            "doing",
+            1,
+            "feature",
+            "3.9.ship-sync-v2"
+        ),
+        with_extra(
+            server_row(
+                "7",
+                "LGT",
+                "Drop old ref",
+                "blocked",
+                2,
+                "bug",
+                "2.7.drop-old-ref"
+            ),
+            r#","waits_on":["7"]"#,
+        ),
+        with_extra(
+            server_row("3", "OPS", "Deploy", "todo", 3, "chore", "2.3.deploy"),
+            r#","waits_on":[]"#,
+        ),
+    );
+    let stub = Stub::start(vec![plan_exchange(
+        "/api/v1/projects/LGT/tasks/9/plan",
+        body,
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["plan", "9"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    // total is the sum of counts (3), not the number of rows (2); steps of
+    // another project print as `OPS-3`.
+    assert_eq!(
+        stdout(&out),
+        "9  Ship sync v2\n\
+         status: doing   steps: 3   todo 1, blocked 1, done 1\n\
+         2  7      blocked  Drop old ref  waits on 7\n\
+         3  OPS-3  todo     Deploy\n"
+    );
+    assert_eq!(stderr(&out), "");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_plan_json_sends_all_limit_long() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let body = format!(
+        r#"{{"task":{},"counts":[{{"status":"todo","tasks":1}},{{"status":"blocked","tasks":1}}],"steps":[{}]}}"#,
+        server_row(
+            "9",
+            "LGT",
+            "Ship sync v2",
+            "doing",
+            1,
+            "feature",
+            "3.9.ship-sync-v2"
+        ),
+        with_extra(
+            server_row(
+                "7",
+                "LGT",
+                "Drop old ref",
+                "blocked",
+                2,
+                "bug",
+                "2.7.drop-old-ref"
+            ),
+            r#","waits_on":["7"],"body_md":"body\n""#,
+        ),
+    );
+    let stub = Stub::start(vec![plan_exchange(
+        "/api/v1/projects/LGT/tasks/9/plan?all=true&limit=5&long=true",
+        body,
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["plan", "9", "--json", "-a", "-n", "5", "-l"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        concat!(
+            r#"{"id":"9","priority":1,"status":"doing","title":"Ship sync v2","#,
+            r#""counts":{"todo":1,"blocked":1},"#,
+            r#""steps":[{"id":"7","priority":2,"status":"blocked","title":"Drop old ref","#,
+            r#""type":"bug","tags":[],"assignee":null,"waits_on":["7"],"#,
+            r#""dir":"2.7.drop-old-ref","body":"body"}]}"#,
+            "\n"
+        )
+    );
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+}
+
+#[test]
+fn cloud_plan_moved_head_prints_the_note() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let body = format!(
+        r#"{{"task":{},"counts":[],"steps":[]}}"#,
+        server_row(
+            "4",
+            "OPS",
+            "Deployed elsewhere",
+            "doing",
+            1,
+            "feature",
+            "3.4.deployed-elsewhere",
+        ),
+    );
+    let stub = Stub::start(vec![plan_exchange(
+        "/api/v1/projects/LGT/tasks/9/plan",
+        body,
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["plan", "9"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "note: 9 moved to OPS-4\n");
+    assert!(stdout(&out).starts_with("OPS-4  "), "{}", stdout(&out));
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_plan_unknown_id_exits_4() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tasks/9/plan",
+        Reply::Json {
+            status: 404,
+            headers: vec![],
+            body: r#"{"error":{"code":"task_not_found","message":"no such task","details":{}}}"#
+                .into(),
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["plan", "9"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "error: task 9 not found\n");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}

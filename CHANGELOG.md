@@ -32,6 +32,9 @@ under [Releasing](README.md#releasing) in the README.
 - `yman login` stores a cloud token for the server in the credentials file (mode 0600, other
   servers kept) after checking it; `--logout` removes it; git mode refuses. A token it cannot
   read from stdin or the terminal prompt fails with `cannot read the token: <io error>`.
+- Cloud mode: `yman ls` and `yman plan` answer from the server in one request each, every flag
+  and `--json` included, printed as in git mode; a task moved to another project prints as
+  `<KEY>-<id>`, with `note: <id> moved to <KEY>-<id>` on stderr.
 
 ## [0.12.0] - 2026-12-20
 
