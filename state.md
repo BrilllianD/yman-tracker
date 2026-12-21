@@ -46,8 +46,8 @@ Second and third reviews are paused.
    "when the file still exists", stale TempFile comment) folded into the 23b plan.
    Slice 21 closed: 524717d, f34f42c; review approved, three minor client.rs tidy-ups (S21-F1..F3)
    folded into 23b Task 1. Findings `...-f-s21-findings.md`.
-   Slice 23b Task 1 pushed: 2314eec (add -e, comment -e + S21-F1..F3). Task 2 (key check) running
-   (report `...-f-s23b-task2-report.md`); then review over f34f42c..HEAD, then 24a.
+   Slice 23b pushed: 2314eec (add -e, comment -e + S21-F1..F3), f969120 (key check). Reviewer running
+   over f34f42c..f969120; then fix wave/re-review, then 24a implementer.
    Slice 24 split (ΣW 6, designer BLOCKED): 24a plain `init` in cloud mode (checks + summary,
    deletes the interim-refusal machinery), 24b `init --cloud --project` (flags, U8, write).
    24a plan written (`...-f-s24a-plan.md`, ΣW 5); runs after 23b's review. Slice 25 no longer
