@@ -454,6 +454,7 @@ otherwise parse those four lines.
 | `2` | usage error, from the argument parser |
 | `3` | a sync merge is waiting to be resolved |
 | `4` | no task has that id |
+| `5` | cloud mode only: the server could not be reached or answered `5xx` |
 
 Errors go to stderr prefixed `error: `, warnings `warning: `, notes `note: `.
 Everything a script would want to read goes to stdout.
@@ -489,6 +490,11 @@ is unresolved, and every command that changes a task exits 3 until
 the recovery for each case. `cancel` exits 1 where `statuses.cancel` is unset
 (every version 1 config): close with `yman done <id> -m "cancelled: <why>"`
 instead, and never edit `config.toml` to add a cancel status.
+
+In cloud mode, exit 5 means the server gave no usable answer: it could not be
+reached, or it answered `5xx`. Retry later, and before repeating an `add` or a
+`comment`, check with `ls` or `show` whether the first try landed. Git mode
+never exits 5.
 
 For a harness that loads skills, [skills/yman/](skills/yman/) is the fuller
 version of the same rules as a Claude Code skill — the task-list procedure,

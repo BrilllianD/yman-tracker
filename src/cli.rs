@@ -14,7 +14,7 @@ use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum, ValueHint};
     color = clap::ColorChoice::Never,
     after_help = "\
 stdout is data; errors, warnings and notes go to stderr.
-Exit codes: 0 ok, 1 error, 2 usage, 3 sync merge unresolved, 4 no such task.
+Exit codes: 0 ok, 1 error, 2 usage, 3 sync merge unresolved, 4 no such task, 5 cloud server down.
 start/done/move/cancel/reopen/prio take several ids and -m <comment>.
 Bodies without an editor: add -m <text> | --body-file <path|->,
   set --body <text> | --body-file <path|->.

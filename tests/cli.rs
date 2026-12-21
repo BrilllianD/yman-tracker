@@ -8670,6 +8670,10 @@ fn help_documents_flags_and_points_at_guide() {
     let top = stdout(&fx.yman(&fx.a).arg("--help").output().unwrap());
     assert!(top.contains("Scripts and agents:  yman guide"), "{top}");
     assert!(top.contains("4 no such task"), "{top}");
+    assert!(
+        top.contains("4 no such task, 5 cloud server down."),
+        "{top}"
+    );
 
     let set = stdout(&fx.yman(&fx.a).args(["set", "--help"]).output().unwrap());
     for (flag, doc) in [
@@ -8728,7 +8732,23 @@ fn guide_needs_no_repository() {
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/agents.md")).unwrap();
     assert_eq!(stdout(&out), expected);
     assert_eq!(stderr(&out), "");
+    assert!(
+        expected.contains("\n    5  cloud only: server unreachable or 5xx; "),
+        "{expected}"
+    );
     assert!(expected.lines().count() <= 74, "agents.md must stay short");
+}
+
+/// The README and the skill repeat the exit codes, and the repo CLAUDE.md rule
+/// moves an exit code on every agent surface; either file losing exit 5 fails.
+#[test]
+fn agent_surfaces_list_exit_5() {
+    let row = "| `5` | cloud mode only: the server could not be reached or answered `5xx` |";
+    for name in ["README.md", "skills/yman/SKILL.md"] {
+        let text =
+            std::fs::read_to_string(format!("{}/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        assert!(text.contains(row), "{name}");
+    }
 }
 
 /// The subcommands a `--help` page lists under `Commands:`, without `help`.

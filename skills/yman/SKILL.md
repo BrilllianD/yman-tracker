@@ -261,6 +261,7 @@ go to stderr. There is no colour.
 | `2` | usage error, from the argument parser, before anything ran |
 | `3` | a sync merge is unresolved |
 | `4` | no task has that id (`task <id> not found`) |
+| `5` | cloud mode only: the server could not be reached or answered `5xx` |
 
 Two consequences worth planning for:
 
@@ -271,6 +272,9 @@ Two consequences worth planning for:
 - Parallel writing calls on one clone queue instead of colliding. A waiting
   one prints `note: waiting for another yman command in this clone to finish`
   on stderr; reads never wait. An editor left open blocks other writers.
+- Exit 5 happens only in cloud mode: the server could not be reached or
+  answered `5xx`. Retry later. Before repeating an `add` or a `comment`, check
+  with `ls -q` or `show` that the first try did not land.
 
 ## Recovering from exit 3
 

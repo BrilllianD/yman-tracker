@@ -63,10 +63,10 @@ stdout carries data only. Errors (`error: ...`), warnings and notes go to stderr
     2  usage error, from the argument parser
     3  a sync merge is unresolved; mutating commands exit 3 till then
     4  no task has that id
+    5  cloud only: server unreachable or 5xx; retry later, check an add or comment did not land before repeating
 
-On 3: read stderr, the cause comes first. `yman status` names unmerged files: remove the markers. A no-marker file
-needs a side: `yman git checkout --ours|--theirs -- <file> && yman git add <file>`. With none, delete the folder the
-message names (`duplicate task id`, `task <id> is split`, `holds file(s)`), then `yman sync --continue` or `--abort`.
+On 3: read stderr, the cause comes first. `yman status` names unmerged files: remove the markers. A no-marker file needs a side: `yman git checkout --ours|--theirs -- <file> && yman git add <file>`.
+With none, delete the folder the message names (`duplicate task id`, `task <id> is split`, `holds file(s)`), then `yman sync --continue` or `--abort`.
 
 ## Cost and attribution
 
