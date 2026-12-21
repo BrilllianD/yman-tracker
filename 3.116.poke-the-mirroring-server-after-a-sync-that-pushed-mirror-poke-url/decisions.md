@@ -22,3 +22,11 @@ why: sync holds the lock while it pokes; 30 s on a dead mirror is too long for a
 evidence: inferred: api.md section 10 keyed poke always answers 202, git-mirror.md section 5 says one POST
 result: open
 
+## 2026-12-21T12:32:31Z — Bronnikov Aleksandr
+
+phase: -
+decision: A non-string [mirror] poke_url is a config error: invalid .yman/config.toml: mirror.poke_url must be a string; in both builds
+why: other mistyped keys already fail the load; a silently ignored typo would make the poke look broken
+evidence: inferred: Config::parse typed parse fails every other wrong type
+result: open
+
