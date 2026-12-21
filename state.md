@@ -13,14 +13,13 @@ Second and third reviews are paused.
 - F7 folded into slice 6 task 1 step 7: `check_url` rejects a bare IPv6 host `https://[::1]` since 59b5662;
   split a bracketed host before the port check, add it to the accept matrix.
 - Pre-existing: clippy warns `package.homepage` redundant (Cargo.toml:9); out of slice scope.
-- Flaky test filed as #134 (`ls_into_a_closed_pipe_exits_quietly`).
+- Flaky `ls_into_a_closed_pipe_exits_quietly` fixed in c5a85b7 (#134 done; fork race).
 - Slice 6 F3 accepted until slice 8: cargo warns unused deps `ureq`/`serde_json`; slice 8 also
   removes the `expect(dead_code)` on `Target.url`/`project`.
 
 ## Next
-1. P2: slice 6 tasks 083aecc, 9f88a04 pushed; review Approved (`2026-12-21-cloud-f-s6-findings.md`,
-   4 minor). Fix wave F1/F2/F4 (docs) running, report `...-f-s6-fix-report.md`; then gate, push,
-   scoped re-review, check CI. Then slice 7 (loopback stub): scout, designer, implementer.
+1. P2: slice 6 tasks 083aecc, 9f88a04, fix wave 13d6c72 pushed; CI green on 9f88a04. Scoped
+   re-review running (also over c5a85b7). Then slice 7 (loopback stub): scout, designer, implementer.
 2. Ask the user U4 (token storage) before slice 9, U8 (git-mode refusal wording for `login` and
    `init --cloud`) before slices 10 and 24, U9 (inbox subcommand `read`) before slice 25.
 3. At the end: a merge of feat/cloud into main approved by the user, then release 0.13.0.
