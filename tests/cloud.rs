@@ -4864,6 +4864,26 @@ fn temp_files(dir: &std::path::Path) -> Vec<String> {
     names
 }
 
+/// Check a failed cloud `edit` that must keep the user's text: stdout is
+/// empty, the one `yman-edit-` file in `dir` holds `text` byte for byte, and
+/// stderr is the note naming that file followed by one error line, which is
+/// returned.
+fn assert_kept_edit_text(dir: &std::path::Path, out: &std::process::Output, text: &str) -> String {
+    assert_eq!(stdout(out), "");
+    let kept = temp_files(dir);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let path = dir.join(&kept[0]);
+    assert_eq!(std::fs::read(&path).unwrap(), text.as_bytes());
+    let err = stderr(out);
+    let lines: Vec<&str> = err.lines().collect();
+    assert_eq!(lines.len(), 2, "{err:?}");
+    assert_eq!(
+        lines[0],
+        format!("note: your text is kept in {}", path.display())
+    );
+    lines[1].to_string()
+}
+
 /// One `GET /api/v1/projects/LGT/tasks/<id>/log?limit=<limit>` with `reply`.
 fn log_get(id: &str, limit: usize, reply: Reply) -> Exchange {
     Exchange::new(
@@ -7428,4 +7448,116 @@ fn cloud_edit_prints_notes_and_a_moved_id() {
         "/api/v1/projects/LGT/tasks/9"
     );
     assert!(temp_files(&tmpdir).is_empty());
+}
+
+#[test]
+fn cloud_key_check_edit_conflict_keeps_the_text() {
+    // The shared editor write scope's key check: a `409 body_conflict` and
+    // every other request failure of `edit` must leave the user's text on
+    // disk, byte for byte, in the file the note names; the 409 PATCH must
+    // carry the `base_rev` the edit read.
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let text = "# Fix login\n\nmy careful edit\n";
+    let editor = fx.editor_writing("ed-conflict-key", text);
+
+    // (a) the body changed on the server meanwhile: one PATCH, answered 409.
+    let tmpdir = fx.tmp.path().join("edit-conflict-a");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let stub = Stub::start(vec![
+        task_get("14", edit_detail("14", "Fix login", "old", 7)),
+        patch("14", body_conflict()),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["edit", "14"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(
+        assert_kept_edit_text(&tmpdir, &out, text),
+        "error: 14 changed on the server while you were editing"
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(
+        seen[1].body,
+        br#"{"body_md":"my careful edit","base_rev":7}"#.to_vec()
+    );
+
+    // (b) both attempts die before any answer: exit 5, one key for both.
+    let tmpdir = fx.tmp.path().join("edit-conflict-b");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let stub = Stub::start(vec![
+        task_get("14", edit_detail("14", "Fix login", "old", 7)),
+        patch("14", Reply::Close),
+        patch("14", Reply::Close),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["edit", "14"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    let second = assert_kept_edit_text(&tmpdir, &out, text);
+    assert!(
+        second.starts_with(&format!("error: cannot reach {}: ", stub.url())),
+        "{second}"
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    assert_eq!(sent_key(&seen[1]), sent_key(&seen[2]));
+
+    // (c) the task is gone by the time the PATCH arrives: exit 4.
+    let tmpdir = fx.tmp.path().join("edit-conflict-c");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let stub = Stub::start(vec![
+        task_get("14", edit_detail("14", "Fix login", "old", 7)),
+        patch("14", not_found("14")),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["edit", "14"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(
+        assert_kept_edit_text(&tmpdir, &out, text),
+        "error: task 14 not found"
+    );
+
+    // (d) the server fails: exit 5, never retried.
+    let tmpdir = fx.tmp.path().join("edit-conflict-d");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let stub = Stub::start(vec![
+        task_get("14", edit_detail("14", "Fix login", "old", 7)),
+        patch(
+            "14",
+            Reply::Json {
+                status: 500,
+                headers: vec![],
+                body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.to_string(),
+            },
+        ),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["edit", "14"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(
+        assert_kept_edit_text(&tmpdir, &out, text),
+        format!("error: {} failed (500): boom", stub.url())
+    );
+    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
 }
