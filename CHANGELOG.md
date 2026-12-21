@@ -9,6 +9,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `yman log` works in cloud mode: one line per event, newest first, with the time and the actor
+  where git mode prints the commit hash.
 - `yman attach` and `detach` work in cloud mode; files over the server's limit are refused
   before the upload.
 - `yman tags rename`, `tags rm` and `state set` work in cloud mode: one request per write; the

@@ -209,6 +209,67 @@ pub(super) struct Removed {
     pub(super) notes: Vec<Note>,
 }
 
+/// `GET /projects/<KEY>/tasks/<id>/log` (api §8.7): the task's events, newest
+/// first, and the git commits from before a conversion after them. There is
+/// no cursor: the route takes a `limit` and the caller re-reads.
+#[derive(Deserialize)]
+pub(super) struct LogPage {
+    pub(super) entries: Vec<LogEntry>,
+}
+
+/// One entry of [`LogPage`]. An event carries a `kind`; a commit entry has
+/// `commit` and `subject` and a null `kind` and `changes`. `source`, `seq` and
+/// the rest of the event shape are not read.
+#[derive(Deserialize)]
+pub(super) struct LogEntry {
+    #[serde(deserialize_with = "utc")]
+    pub(super) at: DateTime<Utc>,
+    pub(super) actor_id: Option<String>,
+    pub(super) actor_raw: Option<String>,
+    #[serde(default)]
+    pub(super) kind: Option<String>,
+    #[serde(default)]
+    pub(super) changes: serde_json::Value,
+    #[serde(default)]
+    pub(super) commit: Option<String>,
+    #[serde(default)]
+    pub(super) subject: Option<String>,
+}
+
+/// `GET /events` (api §7): one page of the feed, newest first, and the `seq`
+/// to pass as `before` for the next page, null at the end.
+#[derive(Deserialize)]
+pub(super) struct EventPage {
+    pub(super) events: Vec<Event>,
+    #[serde(default)]
+    pub(super) next: Option<i64>,
+}
+
+/// One feed event (sync-protocol §4.1). `kind` is always sent; `row` is the
+/// task's row after the event and null when the event has no row.
+#[derive(Deserialize)]
+pub(super) struct Event {
+    #[serde(deserialize_with = "utc")]
+    pub(super) at: DateTime<Utc>,
+    pub(super) actor_id: Option<String>,
+    pub(super) actor_raw: Option<String>,
+    pub(super) kind: String,
+    #[serde(default)]
+    pub(super) task_id: Option<String>,
+    #[serde(default)]
+    pub(super) changes: serde_json::Value,
+    #[serde(default)]
+    pub(super) row: Option<EventRow>,
+}
+
+/// The row of an [`Event`]: the feed prints the local id, and the title of a
+/// creation. Every other field is ignored.
+#[derive(Deserialize)]
+pub(super) struct EventRow {
+    pub(super) local_id: Option<String>,
+    pub(super) title: String,
+}
+
 /// The answer of one attachment upload (api §8): the stored attachments in
 /// request order, then the notes.
 #[derive(Deserialize)]
@@ -972,6 +1033,79 @@ mod tests {
 
         let none: Removed = serde_json::from_str("{}").unwrap();
         assert!(none.notes.is_empty());
+    }
+
+    /// api §8.7, every key the server sends for an event entry: a `+03:00`
+    /// time with a fraction parses to the UTC second `format_ts` prints.
+    #[test]
+    fn a_log_entry_parses_the_server_shape() {
+        let page: LogPage = serde_json::from_str(
+            r#"{"entries":[{"at":"2026-12-21T13:04:00.5+03:00",
+                "actor_id":"a1","actor_raw":null,"source":"cli",
+                "kind":"task.updated","changes":{"tags":[[],["ui"]]},
+                "seq":42,"commit":null,"subject":null}]}"#,
+        )
+        .unwrap();
+        let entry = &page.entries[0];
+        assert_eq!(format_ts(&entry.at), "2026-12-21T10:04:00Z");
+        assert_eq!(entry.actor_id.as_deref(), Some("a1"));
+        assert_eq!(entry.actor_raw, None);
+        assert_eq!(entry.kind.as_deref(), Some("task.updated"));
+        assert_eq!(entry.changes["tags"][1][0], "ui");
+        assert_eq!(entry.commit, None);
+        assert_eq!(entry.subject, None);
+    }
+
+    /// A commit entry has `kind`, `changes` and `seq` null and a 40-hex
+    /// `commit` with its git subject.
+    #[test]
+    fn a_log_commit_entry_leaves_kind_and_changes_null() {
+        let page: LogPage = serde_json::from_str(
+            r#"{"entries":[{"at":"2026-12-20T23:30:00-01:00",
+                "actor_id":null,"actor_raw":"alice","source":"git",
+                "kind":null,"changes":null,"seq":null,
+                "commit":"2ce4b20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "subject":"task(1): add \"X\""}]}"#,
+        )
+        .unwrap();
+        let entry = &page.entries[0];
+        assert_eq!(format_ts(&entry.at), "2026-12-21T00:30:00Z");
+        assert_eq!(entry.actor_raw.as_deref(), Some("alice"));
+        assert_eq!(entry.kind, None);
+        assert_eq!(entry.changes, serde_json::Value::Null);
+        assert_eq!(
+            entry.commit.as_deref(),
+            Some("2ce4b20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        );
+        assert_eq!(entry.subject.as_deref(), Some("task(1): add \"X\""));
+    }
+
+    /// A last page has `next: null`; an event whose kind has no task row
+    /// carries `row: null`.
+    #[test]
+    fn an_event_page_ends_with_a_null_next_and_takes_a_null_row() {
+        let page: EventPage = serde_json::from_str(
+            r#"{"events":[{"seq":41,"at":"2026-12-21T10:00:00Z",
+                "actor_id":"a1","actor_raw":null,"source":"cli",
+                "task_id":null,"kind":"project.state_updated","changes":{},
+                "row":null,"request_id":null}],"next":null}"#,
+        )
+        .unwrap();
+        assert_eq!(page.next, None);
+        assert_eq!(page.events[0].kind, "project.state_updated");
+        assert_eq!(page.events[0].task_id, None);
+        assert!(page.events[0].row.is_none());
+
+        let with_row: EventPage = serde_json::from_str(
+            r#"{"events":[{"at":"2026-12-21T10:00:00Z","actor_id":null,
+                "actor_raw":"alice","kind":"comment.added","changes":{},
+                "row":{"local_id":"1","title":"Fix login"}}],"next":40}"#,
+        )
+        .unwrap();
+        assert_eq!(with_row.next, Some(40));
+        let row = with_row.events[0].row.as_ref().unwrap();
+        assert_eq!(row.local_id.as_deref(), Some("1"));
+        assert_eq!(row.title, "Fix login");
     }
 
     /// `atomic` is always written: the server's default is `true`, so a

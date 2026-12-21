@@ -17,14 +17,18 @@ fn cloud_interim_refusal_sends_no_request() {
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![]);
 
-    let out = fx.cloud(&plain, &stub).arg("log").output().unwrap();
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["edit", "1"])
+        .output()
+        .unwrap();
 
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     assert_eq!(stdout(&out), "");
     assert_eq!(
         stderr(&out),
         format!(
-            "error: yman log is not supported in cloud mode by yman {} yet\n",
+            "error: yman edit is not supported in cloud mode by yman {} yet\n",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -4825,6 +4829,408 @@ fn detail_reply(body: String) -> Reply {
         headers: vec![],
         body,
     }
+}
+
+/// One `GET /api/v1/projects/LGT/tasks/<id>/log?limit=<limit>` with `reply`.
+fn log_get(id: &str, limit: usize, reply: Reply) -> Exchange {
+    Exchange::new(
+        "GET",
+        &format!("/api/v1/projects/LGT/tasks/{id}/log?limit={limit}"),
+        reply,
+    )
+}
+
+/// One `GET /api/v1/events?<query>` with `reply`.
+fn events_get(query: &str, reply: Reply) -> Exchange {
+    Exchange::new("GET", &format!("/api/v1/events?{query}"), reply)
+}
+
+/// A `200` JSON answer with `body`, for the log and feed routes.
+fn ok_json(body: String) -> Reply {
+    Reply::Json {
+        status: 200,
+        headers: vec![],
+        body,
+    }
+}
+
+/// One task-log entry with every server key: `actor_id` is the JSON value (a
+/// quoted uuid or `null`) and `actor_raw` is `null`.
+fn entry(at: &str, actor_id: &str, kind: &str, changes: &str) -> String {
+    entry_raw(at, actor_id, "null", kind, changes)
+}
+
+/// [`entry`] with an explicit `actor_raw` JSON value, for an entry the
+/// server kept by name.
+fn entry_raw(at: &str, actor_id: &str, actor_raw: &str, kind: &str, changes: &str) -> String {
+    format!(
+        r#"{{"at":"{at}","actor_id":{actor_id},"actor_raw":{actor_raw},"source":"cli","kind":{kind},"changes":{changes},"seq":7,"commit":null,"subject":null}}"#
+    )
+}
+
+/// One feed event with every server key; `row` is the row's JSON or `null`.
+fn event(seq: i64, at: &str, actor_id: &str, kind: &str, changes: &str, row: &str) -> String {
+    format!(
+        r#"{{"seq":{seq},"at":"{at}","actor_id":{actor_id},"actor_raw":null,"source":"cli","project_id":"p1","task_id":null,"kind":"{kind}","changes":{changes},"row":{row},"request_id":null}}"#
+    )
+}
+
+/// The `{"entries":[...]}` body of a task-log answer.
+fn log_body(entries: &[String]) -> String {
+    format!(r#"{{"entries":[{}]}}"#, entries.join(","))
+}
+
+/// The `{"events":[...],"next":...}` body of a feed answer.
+fn events_body(events: &[String], next: Option<i64>) -> String {
+    let next = next.map_or_else(|| "null".to_string(), |n| n.to_string());
+    format!(r#"{{"events":[{}],"next":{next}}}"#, events.join(","))
+}
+
+#[test]
+fn cloud_log_task_matches_git_subjects() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    fx.yman(&fx.a).args(["start", "1"]).assert().success();
+    fx.yman(&fx.a)
+        .args(["comment", "1", "-m", "hi"])
+        .assert()
+        .success();
+    fx.yman(&fx.a)
+        .args(["set", "1", "--title", "Fix logout"])
+        .assert()
+        .success();
+    fx.yman(&fx.a)
+        .args(["set", "1", "--tag", "ui"])
+        .assert()
+        .success();
+
+    let git = fx.yman(&fx.a).args(["log", "1"]).output().unwrap();
+    assert_eq!(git.status.code(), Some(0), "{}", stderr(&git));
+    let subjects: Vec<String> = stdout(&git)
+        .lines()
+        .map(|line| {
+            line.split_once(' ')
+                .expect("hash and subject")
+                .1
+                .to_string()
+        })
+        .collect();
+    assert_eq!(subjects.len(), 5, "{subjects:?}");
+
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let entries = [
+        entry(
+            "2026-12-21T10:04:00Z",
+            r#""a1""#,
+            r#""task.updated""#,
+            r#"{"tags":[[],["ui"]]}"#,
+        ),
+        entry(
+            "2026-12-21T10:03:00Z",
+            r#""a1""#,
+            r#""task.updated""#,
+            r#"{"title":["Fix login","Fix logout"]}"#,
+        ),
+        entry(
+            "2026-12-21T10:02:00Z",
+            r#""a1""#,
+            r#""comment.added""#,
+            "{}",
+        ),
+        entry(
+            "2026-12-21T10:01:00Z",
+            r#""a1""#,
+            r#""task.updated""#,
+            r#"{"status":["todo","doing"]}"#,
+        ),
+        entry("2026-12-21T10:00:00Z", r#""a1""#, r#""task.created""#, "{}"),
+    ];
+    let stub = Stub::start(vec![
+        log_get("1", 20, ok_json(log_body(&entries))),
+        actors_answer(),
+    ]);
+
+    let out = fx.cloud(&plain, &stub).args(["log", "1"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    let printed = stdout(&out);
+    let lines: Vec<&str> = printed.lines().collect();
+    assert_eq!(lines.len(), 5);
+    assert_eq!(
+        lines[0],
+        "2026-12-21T10:04:00Z  claude  task(1): set tags=+ui"
+    );
+    let cloud: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            line.splitn(3, "  ")
+                .nth(2)
+                .expect("time, actor and subject")
+                .to_string()
+        })
+        .collect();
+    assert_eq!(cloud, subjects);
+    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_log_reads_the_detail_for_an_unchanged_title() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let entries = [
+        entry_raw(
+            "2026-12-21T10:00:00Z",
+            "null",
+            r#""alice""#,
+            r#""comment.added""#,
+            "{}",
+        ),
+        entry_raw(
+            "2026-12-21T09:00:00Z",
+            "null",
+            r#""alice""#,
+            r#""task.created""#,
+            "{}",
+        ),
+    ];
+    let detail = detail_json(server_row(
+        "1",
+        "LGT",
+        "Fix login",
+        "todo",
+        2,
+        "bug",
+        "2.1.fix-login",
+    ));
+    let stub = Stub::start(vec![
+        log_get("1", 20, ok_json(log_body(&entries))),
+        task_get("1", detail_reply(detail)),
+    ]);
+
+    let out = fx.cloud(&plain, &stub).args(["log", "1"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    assert_eq!(
+        stdout(&out),
+        "2026-12-21T10:00:00Z  alice  task(1): comment\n\
+         2026-12-21T09:00:00Z  alice  task(1): add \"Fix login\"\n"
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[1].path_and_query, "/api/v1/projects/LGT/tasks/1");
+}
+
+#[test]
+fn cloud_log_unknown_task_exits_4() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![log_get("9", 20, not_found("9"))]);
+
+    let out = fx.cloud(&plain, &stub).args(["log", "9"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "error: task 9 not found\n");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_log_deleted_task_exits_0() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let entries = [
+        entry(
+            "2026-12-21T10:01:00Z",
+            "null",
+            r#""task.deleted""#,
+            r#"{"local_id":"3","title":"Gone"}"#,
+        ),
+        entry("2026-12-21T10:00:00Z", "null", r#""task.created""#, "{}"),
+    ];
+    let stub = Stub::start(vec![log_get("3", 20, ok_json(log_body(&entries)))]);
+
+    let out = fx.cloud(&plain, &stub).args(["log", "3"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    assert_eq!(
+        stdout(&out),
+        "2026-12-21T10:01:00Z  -  task(3): remove \"Gone\"\n\
+         2026-12-21T10:00:00Z  -  task(3): add \"Gone\"\n"
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_log_n_counts_printed_lines() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let derived = entry(
+        "2026-12-21T10:03:00Z",
+        "null",
+        r#""task.updated""#,
+        r#"{"steps_total":[0,1]}"#,
+    );
+    let status = entry(
+        "2026-12-21T10:02:00Z",
+        "null",
+        r#""task.updated""#,
+        r#"{"status":["todo","doing"]}"#,
+    );
+    let comment = entry("2026-12-21T10:01:00Z", "null", r#""comment.added""#, "{}");
+    let created = entry("2026-12-21T10:00:00Z", "null", r#""task.created""#, "{}");
+    let stub = Stub::start(vec![
+        log_get(
+            "1",
+            2,
+            ok_json(log_body(&[derived.clone(), status.clone()])),
+        ),
+        log_get(
+            "1",
+            4,
+            ok_json(log_body(&[derived, status, comment, created])),
+        ),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["log", "1", "-n", "2"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    assert_eq!(
+        stdout(&out),
+        "2026-12-21T10:02:00Z  -  task(1): set status=todo->doing\n\
+         2026-12-21T10:01:00Z  -  task(1): comment\n"
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(
+        seen[1].path_and_query,
+        "/api/v1/projects/LGT/tasks/1/log?limit=4"
+    );
+}
+
+#[test]
+fn cloud_log_project_pages_with_before() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let first = [
+        event(
+            45,
+            "2026-12-21T10:03:00Z",
+            "null",
+            "project.state_updated",
+            "{}",
+            "null",
+        ),
+        event(
+            44,
+            "2026-12-21T10:02:00Z",
+            "null",
+            "task.updated",
+            r#"{"steps_total":[0,1]}"#,
+            "null",
+        ),
+    ];
+    let comment = event(
+        40,
+        "2026-12-21T10:01:00Z",
+        "null",
+        "comment.added",
+        "{}",
+        r#"{"local_id":"1","title":"Fix login"}"#,
+    );
+    // The purge event names its task but carries no row.
+    let purged = event(
+        39,
+        "2026-12-21T10:00:00Z",
+        "null",
+        "history.purged",
+        r#"{"target":"body","comment_id":null,"seqs":[]}"#,
+        "null",
+    )
+    .replace(r#""task_id":null"#, r#""task_id":"t1""#);
+    let stub = Stub::start(vec![
+        events_get(
+            "project=LGT&limit=3",
+            ok_json(events_body(&first, Some(41))),
+        ),
+        events_get(
+            "project=LGT&limit=3&before=41",
+            ok_json(events_body(&[comment, purged], None)),
+        ),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["log", "-n", "3"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    assert_eq!(
+        stdout(&out),
+        "2026-12-21T10:03:00Z  -  yman: state\n\
+         2026-12-21T10:01:00Z  -  task(1): comment\n\
+         2026-12-21T10:00:00Z  -  task(-): history.purged\n"
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].path_and_query, "/api/v1/events?project=LGT&limit=3");
+    assert_eq!(
+        seen[1].path_and_query,
+        "/api/v1/events?project=LGT&limit=3&before=41"
+    );
+}
+
+#[test]
+fn cloud_log_project_zero_sends_nothing() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["log", "-n", "0"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_log_prints_a_commit_entry_like_git() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let commit_entry = r#"{"at":"2026-12-21T09:00:00Z","actor_id":null,"actor_raw":null,"source":"git","kind":null,"changes":null,"seq":null,"commit":"2ce4b20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","subject":"task(1): add \"X\""}"#;
+    let stub = Stub::start(vec![log_get(
+        "1",
+        20,
+        ok_json(log_body(&[commit_entry.to_string()])),
+    )]);
+
+    let out = fx.cloud(&plain, &stub).args(["log", "1"]).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    assert_eq!(stdout(&out), "2ce4b20 task(1): add \"X\"\n");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 }
 
 /// One `POST /api/v1/projects/LGT/tasks/<id>/attachments<query>` with `reply`.

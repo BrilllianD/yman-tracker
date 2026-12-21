@@ -99,11 +99,55 @@ pub(super) fn change_lines(
     commented: bool,
     actors: &HashMap<String, String>,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    for key in ["status", "type", "priority", "title"] {
+    walk(changes, commented, actors)
+        .into_iter()
+        .map(|(_, line)| line)
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// The tokens of git mode's `set` subject, in the same fixed order as
+/// [`change_lines`], so a cloud `log` subject and a git `set` commit cannot
+/// drift. `comment` has no token.
+pub(super) fn change_tokens(
+    changes: &serde_json::Map<String, Value>,
+    actors: &HashMap<String, String>,
+) -> Vec<String> {
+    walk(changes, false, actors)
+        .into_iter()
+        .map(|(token, _)| token)
+        .filter(|token| !token.is_empty())
+        .collect()
+}
+
+/// One walk over `changes` yielding each change's `set` subject token and
+/// printed line, in git's fixed order: the scalar fields, the bare `title`,
+/// the assignee, the three list fields (a `relations`-only change is the bare
+/// `related` token), the body and the comment. An empty token or an empty
+/// line marks what the other view does not print: `comment` appears only in
+/// the line, `related` only in the token. Every other key of `changes` —
+/// `category`, `closed_at`, `blocked_by` — has no git counterpart and is
+/// ignored.
+fn walk(
+    changes: &serde_json::Map<String, Value>,
+    commented: bool,
+    actors: &HashMap<String, String>,
+) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for key in ["status", "type", "priority"] {
         if let Some((old, new)) = pair(changes, key) {
-            lines.push(format!("{key} {} -> {}", scalar(old), scalar(new)));
+            let (old, new) = (scalar(old), scalar(new));
+            out.push((
+                format!("{key}={old}->{new}"),
+                format!("{key} {old} -> {new}"),
+            ));
         }
+    }
+    if let Some((old, new)) = pair(changes, "title") {
+        out.push((
+            "title".to_string(),
+            format!("title {} -> {}", scalar(old), scalar(new)),
+        ));
     }
     if changes.contains_key("assignee_id") || changes.contains_key("assignee_raw") {
         // An absent key counts as `null` on both sides, so a raw name that
@@ -115,7 +159,10 @@ pub(super) fn change_lines(
         let old = wire::actor_name(&old_id, &old_raw, actors).unwrap_or_else(|| "-".to_string());
         let new = wire::actor_name(&new_id, &new_raw, actors).unwrap_or_else(|| "-".to_string());
         if old != new {
-            lines.push(format!("assignee {old} -> {new}"));
+            out.push((
+                format!("assignee={old}->{new}"),
+                format!("assignee {old} -> {new}"),
+            ));
         }
     }
     for key in ["tags", "links", "related"] {
@@ -135,17 +182,25 @@ pub(super) fn change_lines(
                     .map(|v| format!("-{v}")),
             );
             if !parts.is_empty() {
-                lines.push(format!("{key} {}", parts.join(" ")));
+                out.push((
+                    format!("{key}={}", parts.join(",")),
+                    format!("{key} {}", parts.join(" ")),
+                ));
             }
         }
     }
+    // The server records typed relations as `{kind, to}` with uuid targets;
+    // there is no local id to print, so the subject gets the bare token.
+    if !changes.contains_key("related") && changes.contains_key("relations") {
+        out.push(("related".to_string(), String::new()));
+    }
     if changes.contains_key("body_md") {
-        lines.push("body updated".to_string());
+        out.push(("body".to_string(), "body updated".to_string()));
     }
     if commented {
-        lines.push("commented".to_string());
+        out.push((String::new(), "commented".to_string()));
     }
-    lines
+    out
 }
 
 /// `print_changes` under the task's id, then the moved note and the notes on
@@ -273,6 +328,45 @@ mod tests {
                 "body updated",
             ])
         );
+    }
+
+    /// The same fixed order and spellings as the `set` commit subject: the
+    /// title is bare, the assignee carries names, list fields `+added,-removed`
+    /// with commas, and the comment has no token.
+    #[test]
+    fn change_tokens_follow_git_order() {
+        let changes = map(
+            r#"{"body_md":[null,null],"category":["open","open"],"closed_at":[null,null],
+               "links":[[],["L"]],"priority":[2,1],"related":[[],["2"]],
+               "status":["todo","doing"],"tags":[["old"],["ui"]],"title":["Old","New"],
+               "type":["feature","bug"],
+               "assignee_id":["a","b"],"assignee_raw":[null,null]}"#,
+        );
+        let names = actors(&[("a", "alice"), ("b", "carol")]);
+        assert_eq!(
+            change_tokens(&changes, &names),
+            want(&[
+                "status=todo->doing",
+                "type=feature->bug",
+                "priority=2->1",
+                "title",
+                "assignee=alice->carol",
+                "tags=+ui,-old",
+                "links=+L",
+                "related=+2",
+                "body",
+            ])
+        );
+        assert!(change_tokens(&map("{}"), &HashMap::new()).is_empty());
+    }
+
+    /// A typed relation has uuid targets and no local id; the subject keeps
+    /// the bare `related` token and `change_lines` prints nothing for it.
+    #[test]
+    fn a_relations_only_change_is_the_bare_related_token() {
+        let changes = map(r#"{"relations":{"added":[{"kind":"relates","to":"u"}]}}"#);
+        assert_eq!(change_tokens(&changes, &HashMap::new()), want(&["related"]));
+        assert!(change_lines(&changes, false, &HashMap::new()).is_empty());
     }
 
     #[test]

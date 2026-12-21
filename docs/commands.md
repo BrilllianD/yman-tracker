@@ -131,10 +131,10 @@ A build without cloud support refuses every cloud command with
 support; reinstall without --no-default-features: cargo install yman-tracker`, exit 1, except
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
 silent and exits 0, a detection error included. The default build serves `status`, `login`, `ls`,
-`show`, `plan`, `tags`, `state`, `add`, `set`, `start`, `done`, `move`, `cancel`, `reopen`, `prio`,
-`rm`, `attach`, `detach`, `comment`, `tags rename`, `tags rm` and `state set` from the server (see
-their sections below; the tag edits, `state set`, `attach` and `detach` write through the server),
-and refuses `init`, `edit`, `cat`, `log`, `add -e` and `comment -e`
+`show`, `plan`, `log`, `tags`, `state`, `add`, `set`, `start`, `done`, `move`, `cancel`, `reopen`,
+`prio`, `rm`, `attach`, `detach`, `comment`, `tags rename`, `tags rm` and `state set` from the
+server (see their sections below; the tag edits, `state set`, `attach` and `detach` write through
+the server), and refuses `init`, `edit`, `cat`, `add -e` and `comment -e`
 with `yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
 exceptions; `<cmd>` is the subcommand or the flag form `add -e` and `comment -e`. `sync`,
 `refresh` and `hooks status` succeed without a request, and `path`, `git`, `hooks install`,
@@ -551,6 +551,27 @@ the commit subject (`yman: renumber 2->3, …`):
   ancestry: the moved task was not in the merge base, so all it did under the
   id is behind the renumber, and none of the kept task's history is. An
   excluded revision makes git walk the whole range before `-n` applies.
+
+In cloud mode `log` answers from the server: with an id, `GET
+/projects/<KEY>/tasks/<id>/log?limit=<n>`, which alone answers for a task
+removed with `rm` and carries the commits from before a conversion; without
+one, `GET /events?project=<KEY>&limit=<min(n, 200)>`, because there is no
+project log route. The feed pages with `before=<next>`; `-n 0` sends nothing.
+Each line is `<time>  <actor>  <subject>` (two spaces), the time in UTC at
+second precision and the actor `-` when the server names none; an entry that
+carries a git commit prints `<short hash> <subject>` as git mode does. `-n`
+counts printed lines, so the task log re-reads with a doubled `limit` and the
+feed reads further pages until `n` lines print or the feed ends. One event is
+one line (`set -m` prints a `set` line and a `comment` line), and an event with
+no git counterpart (`blocked_by`, the step counts, `parent_id`, `category`,
+`closed_at`) prints nothing. The subject follows the commit grammar above, with
+the cloud-only rows: a deletion is `remove "<title>"`, an attachment is
+`attach <name>` or `detach <name>`, a relations-only change contributes the
+bare `related` token, any other kind of a task event is `task(<id>): <kind>`
+(the row's local id, `-` when the event names none and the id it was read under
+for the task log), and any other kind without a task is `yman: <kind>`. The
+actor list is read only for the uuids a printed line names. An id the server
+answered with neither the task nor events is `task <id> not found` (exit 4).
 
 ### `decisions`
 

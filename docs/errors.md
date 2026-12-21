@@ -67,9 +67,10 @@ fails, a `git commit` that fails), ends
 `; the merge is still in progress; fix that, then: yman sync --continue  (or: yman sync --abort)`.
 
 Code 4 is only `task <id> not found`; `log <id>` gives it only when git has no
-history for the id either, and a removed task's log exits 0. A folder that
-exists but is broken or duplicated is a repository problem, not a missing task,
-and stays at code 1.
+history for the id either, and a removed task's log exits 0. In cloud mode it
+gives it only when the server has neither the task nor events for the id. A
+folder that exists but is broken or duplicated is a repository problem, not a
+missing task, and stays at code 1.
 A verb given several ids exits 4 at the first missing one, with the tasks
 before it already committed (and, under `yman.autosync = push`, pushed).
 
@@ -203,7 +204,7 @@ commit.
 | `.yman.toml` that cannot be read | `cannot read <path>: <io error>` |
 | both `YMAN_URL` and `YMAN_PROJECT` set, no `.yman.toml`, in a repository with `.yman` | `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in git (.yman); unset them, or add a .yman.toml` — exit 1 |
 | a cloud configuration in a build without the `cloud` feature (`--no-default-features`) | `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet` |
-| a cloud command this build does not carry yet (interim, until every command has its cloud arm) | `yman <cmd> is not supported in cloud mode by yman <version> yet` — exit 1. With the `cloud` feature the remaining commands are `init`, `add -e`, `comment -e`, `edit`, `cat` and `log`; `<cmd>` is the subcommand or the flag form, and `<version>` the yman version. A build without the feature refuses every command with the row above instead |
+| a cloud command this build does not carry yet (interim, until every command has its cloud arm) | `yman <cmd> is not supported in cloud mode by yman <version> yet` — exit 1. With the `cloud` feature the remaining commands are `init`, `add -e`, `comment -e`, `edit` and `cat`; `<cmd>` is the subcommand or the flag form, and `<version>` the yman version. A build without the feature refuses every command with the row above instead |
 | cloud `path <id>` | `no task folder in cloud mode (<full> is at <url>/tasks/<full>)` — exit 1; `<full>` is `<KEY>-<id>` when the id is all ASCII digits and the id as given otherwise |
 | cloud `git <args>` | `no task history in git in cloud mode` — exit 1 |
 | cloud `hooks install` or `hooks remove` | `hooks are not used in cloud mode` — exit 1 |

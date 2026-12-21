@@ -20,6 +20,8 @@ pub(crate) use client::poke;
 #[cfg(feature = "cloud")]
 mod comment;
 #[cfg(feature = "cloud")]
+mod log;
+#[cfg(feature = "cloud")]
 mod login;
 #[cfg(feature = "cloud")]
 mod ls;
@@ -435,6 +437,9 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         Cmd::State(a) => state::run(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::State(_) => Err(refuse(target, "state")),
+        #[cfg(feature = "cloud")]
+        Cmd::Log(a) => log::run(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Log(_) => Err(refuse(target, "log")),
         #[cfg(feature = "cloud")]
         Cmd::Status(a) => status::run(target, a),
@@ -968,7 +973,7 @@ mod tests {
     #[cfg(feature = "cloud")]
     const SERVED: &[&str] = &[
         "status", "login", "ls", "plan", "show", "tags", "state", "add", "set", "start", "done",
-        "move", "cancel", "reopen", "prio", "rm", "attach", "detach", "comment",
+        "move", "cancel", "reopen", "prio", "rm", "attach", "detach", "comment", "log",
     ];
     #[cfg(not(feature = "cloud"))]
     const SERVED: &[&str] = &[];
