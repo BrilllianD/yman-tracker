@@ -3841,8 +3841,8 @@ fn actors_alice() -> Exchange {
 
 /// The answer's `changes` for the parity run: the same pairs in alphabetical
 /// key order, plus keys git mode has no line for.
-const PARITY_CHANGES: &str = r#"{"body_md":[null,null],"category":["open","open"],
-    "closed_at":[null,null],"links":[[],["L"]],"priority":[2,1],"related":[[],["2"]],
+const PARITY_CHANGES: &str = r#"{"body_md":[null,null],"category":["open","started"],
+    "links":[[],["L"]],"priority":[2,1],"related":[[],["2"]],"related_raw":[[],["2"]],
     "status":["todo","doing"],"tags":[["old"],["ui"]],"title":["Old","New"],
     "type":["feature","bug"]}"#;
 
@@ -4114,7 +4114,7 @@ fn not_found(reference: &str) -> Reply {
         status: 404,
         headers: vec![],
         body: format!(
-            r#"{{"error":{{"code":"task_not_found","message":"task {reference} not found","details":{{}}}}}}"#
+            r#"{{"error":{{"code":"task_not_found","message":"task {reference} not found","details":{{"ref":"{reference}"}}}}}}"#
         ),
     }
 }
@@ -4136,9 +4136,12 @@ fn cloud_set_not_found_exits_4_like_git() {
 
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![patch_14(not_found("99")), patch_14(not_found("99"))]);
+    let stub = Stub::start(vec![
+        patch("99", not_found("99")),
+        patch_14(not_found("99")),
+    ]);
     for argv in [
-        &["set", "14", "--title", "x"][..],
+        &["set", "99", "--title", "x"][..],
         &["set", "14", "--relate", "99"][..],
     ] {
         let out = fx.cloud(&plain, &stub).args(argv).output().unwrap();
