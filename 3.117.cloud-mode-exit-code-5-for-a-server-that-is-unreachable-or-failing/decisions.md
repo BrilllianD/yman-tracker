@@ -22,3 +22,11 @@ why: with wire.rs the client task touches 9 files (W5) and the slice exceeds ΣW
 evidence: measured: file list of Task 1 in the slice 8 plan
 result: open
 
+## 2026-12-21T04:35:14Z — Bronnikov Aleksandr
+
+phase: -
+decision: A ureq Io error of kind InvalidData is classed as a TLS failure (exit 1, not retried)
+why: rustls reports handshake and certificate failures as io::Error InvalidData; avoids a direct rustls dependency for a downcast
+evidence: inferred: ureq-3.5.2 src/error.rs From<io::Error>; rustls conn io wrapping
+result: open
+
