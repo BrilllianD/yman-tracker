@@ -24,9 +24,10 @@ Second and third reviews are paused.
    Slice 8 (client, exit 5, cloud status, #117 done) closed: 4fd7d73, 32474b2, 036e3f1, fix 870e2a0,
    re-review approved, all pushed. Slice 9 (token storage) closed: fd1e645 + fix e242979, re-review approved (F4 accepted).
    Outline split slice 10 (recount W6): slice 10 = `yman login` W5, slice 10b = credentials key check W1
-   (closes token half of #125). Slice 10: 607f657 pushed, gates green, reviewer running
-   (findings `...-f-s10-findings.md`). Slice 10b designer writing `...-f-s10b-plan.md`.
-   Slice 11 (cloud ls/plan, depends on 8 only) designer writing `...-f-s11-plan.md`.
+   (closes token half of #125). Slice 10 CLOSED: 607f657, fix bc37f10, re-review fixes 222bab4 (F4
+   deferred to slice 26). Slice 10b implementer running (report `...-f-s10b-task1-report.md`).
+   Slice 11 plan ready (`...-f-s11-plan.md`, W5); implementer after 10b re-review.
+   Outline: slice 13 gained task "cloud --json extras due/estimate_minutes/url" (gap, ΣW 5).
    Slice 8 plan's 6 open questions ran on its assumptions; user may still override.
    Exit 5 docs land in slice 15: run it before merging to main.
    User answered U4 (0600 credentials.toml, no keyring), U5 (rpassword) and U8 (wording as written) on 2026-12-21.
