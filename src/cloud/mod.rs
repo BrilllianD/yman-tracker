@@ -12,6 +12,8 @@
 #[cfg(feature = "cloud")]
 mod add;
 #[cfg(feature = "cloud")]
+mod attach;
+#[cfg(feature = "cloud")]
 mod client;
 #[cfg(feature = "cloud")]
 pub(crate) use client::poke;
@@ -400,7 +402,13 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         Cmd::Rm(a) => rm::run(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::Rm(_) => Err(refuse(target, "rm")),
+        #[cfg(feature = "cloud")]
+        Cmd::Attach(a) => attach::run(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Attach(_) => Err(refuse(target, "attach")),
+        #[cfg(feature = "cloud")]
+        Cmd::Detach(a) => attach::run_detach(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Detach(_) => Err(refuse(target, "detach")),
         Cmd::Cat(_) => Err(refuse(target, "cat")),
         #[cfg(feature = "cloud")]
@@ -960,7 +968,7 @@ mod tests {
     #[cfg(feature = "cloud")]
     const SERVED: &[&str] = &[
         "status", "login", "ls", "plan", "show", "tags", "state", "add", "set", "start", "done",
-        "move", "cancel", "reopen", "prio", "rm", "comment",
+        "move", "cancel", "reopen", "prio", "rm", "attach", "detach", "comment",
     ];
     #[cfg(not(feature = "cloud"))]
     const SERVED: &[&str] = &[];

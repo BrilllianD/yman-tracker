@@ -160,6 +160,7 @@ mod tests {
             "https://tracker.example.com",
             Meta {
                 server_version: "0.4.0".to_string(),
+                max_upload_bytes: None,
             },
             Me {
                 actor: Actor {
@@ -225,6 +226,7 @@ mod tests {
             "https://tracker.example.com",
             Meta {
                 server_version: "0.4.0".to_string(),
+                max_upload_bytes: None,
             },
             Me {
                 actor: Actor {

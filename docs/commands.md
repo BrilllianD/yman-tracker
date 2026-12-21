@@ -132,9 +132,9 @@ support; reinstall without --no-default-features: cargo install yman-tracker`, e
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
 silent and exits 0, a detection error included. The default build serves `status`, `login`, `ls`,
 `show`, `plan`, `tags`, `state`, `add`, `set`, `start`, `done`, `move`, `cancel`, `reopen`, `prio`,
-`rm`, `comment`, `tags rename`, `tags rm` and `state set` from the server (see their sections
-below; the tag edits and `state set` write through the server), and refuses `init`, `edit`,
-`attach`, `detach`, `cat`, `log`, `add -e` and `comment -e`
+`rm`, `attach`, `detach`, `comment`, `tags rename`, `tags rm` and `state set` from the server (see
+their sections below; the tag edits, `state set`, `attach` and `detach` write through the server),
+and refuses `init`, `edit`, `cat`, `log`, `add -e` and `comment -e`
 with `yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
 exceptions; `<cmd>` is the subcommand or the flag form `add -e` and `comment -e`. `sync`,
 `refresh` and `hooks status` succeed without a request, and `path`, `git`, `hooks install`,
@@ -998,6 +998,23 @@ name matching `.yman/.gitignore` (`*.swp`, `*~`, `.#*`, `*.orig`) is committed
 like any other: naming a file to attach overrides the ignore rule. The
 `attached <name> -> <path>` lines are printed only after the commit succeeded; a
 failed commit puts back `m.yml` and the files and prints nothing on stdout.
+
+In cloud mode the same checks run before any request, then the task is read
+once (`GET /projects/<KEY>/tasks/<id>`) for the moved note, the folder and the
+names already taken; without `--force` an existing name is refused before any
+upload. The files go up in one multipart `POST /projects/<KEY>/tasks/<id>/attachments`
+(`--force` adds `?replace=true`), one `file` part per source, in argument
+order, named by its `filename`. Each `attached` line names the attachment the
+server answered with and the task's folder; a task the server sends without
+one prints `attached <name>`. A body over 1 MiB is checked against the
+server's advertised `max_upload_bytes` first, so a file over the limit, or a
+set whose body is more than 64 KiB over it, is refused without an upload (the
+server may still answer `413` for a request a proxy cut short). There is no
+5 MiB warning: a git-mirrored project's server sends its own note instead,
+printed like any other. An upload may take up to 10 minutes. `detach` reads the
+task, resolves the name as above (exact spelling first, then case-folded) and
+sends one `DELETE /projects/<KEY>/tasks/<id>/attachments/<stored name>`, then
+prints `detached <stored name>`.
 
 ### `comment`
 

@@ -20,6 +20,9 @@ use std::collections::HashMap;
 #[derive(Deserialize)]
 pub(super) struct Meta {
     pub(super) server_version: String,
+    /// The largest upload the server accepts, when it names one.
+    #[serde(default)]
+    pub(super) max_upload_bytes: Option<u64>,
 }
 
 /// `GET /auth/me`. `pub(super)` for `login`, which needs only the handle.
@@ -202,6 +205,15 @@ pub(super) struct NewComment {
 /// nothing else.
 #[derive(Deserialize)]
 pub(super) struct Removed {
+    #[serde(default)]
+    pub(super) notes: Vec<Note>,
+}
+
+/// The answer of one attachment upload (api §8): the stored attachments in
+/// request order, then the notes.
+#[derive(Deserialize)]
+pub(super) struct Uploaded {
+    pub(super) attachments: Vec<Attachment>,
     #[serde(default)]
     pub(super) notes: Vec<Note>,
 }
@@ -676,6 +688,44 @@ mod tests {
         );
         assert_eq!(d.attachments[0].added_by.as_deref(), Some("a"));
         assert_eq!(d.attachments[0].name, "f.png");
+    }
+
+    #[test]
+    fn a_meta_answer_carries_the_upload_limit_when_one_is_sent() {
+        let with: Meta =
+            serde_json::from_str(r#"{"server_version":"0.4.0","max_upload_bytes":1048576}"#)
+                .unwrap();
+        assert_eq!(with.server_version, "0.4.0");
+        assert_eq!(with.max_upload_bytes, Some(1_048_576));
+
+        let without: Meta = serde_json::from_str(r#"{"server_version":"0.4.0"}"#).unwrap();
+        assert_eq!(without.max_upload_bytes, None);
+    }
+
+    #[test]
+    fn an_upload_answer_keeps_the_attachment_order() {
+        let answer: Uploaded = serde_json::from_str(
+            r#"{"attachments":[
+                {"id":"a1","task_id":"t","name":"one.bin","size":3,
+                 "mime":"application/octet-stream","sha256":"00",
+                 "added_at":"2026-11-24T09:00:00Z","added_by":null,
+                 "added_by_raw":"alice"},
+                {"id":"a2","task_id":"t","name":"two.txt","size":4,
+                 "mime":"text/plain","sha256":"11",
+                 "added_at":"2026-11-24T09:01:00Z","added_by":"a",
+                 "added_by_raw":null}],
+                "notes":[{"level":"warning","message":"m"}]}"#,
+        )
+        .unwrap();
+        let names: Vec<&str> = answer.attachments.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["one.bin", "two.txt"]);
+        assert_eq!(
+            format_ts(&answer.attachments[0].added_at),
+            "2026-11-24T09:00:00Z"
+        );
+        assert_eq!(answer.attachments[0].added_by_raw.as_deref(), Some("alice"));
+        assert_eq!(answer.notes.len(), 1);
+        assert_eq!(answer.notes[0].message, "m");
     }
 
     #[test]

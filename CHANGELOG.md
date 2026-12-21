@@ -9,6 +9,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `yman attach` and `detach` work in cloud mode; files over the server's limit are refused
+  before the upload.
 - `yman tags rename`, `tags rm` and `state set` work in cloud mode: one request per write; the
   tag edits print one line with the number of tasks changed instead of git mode's per-task lines.
 - `yman comment` (`-m` or stdin) and `yman rm` work in cloud mode: one request per write, git

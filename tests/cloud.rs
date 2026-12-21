@@ -4827,6 +4827,135 @@ fn detail_reply(body: String) -> Reply {
     }
 }
 
+/// One `POST /api/v1/projects/LGT/tasks/<id>/attachments<query>` with `reply`.
+fn attach_post(id: &str, query: &str, reply: Reply) -> Exchange {
+    Exchange::new(
+        "POST",
+        &format!("/api/v1/projects/LGT/tasks/{id}/attachments{query}"),
+        reply,
+    )
+}
+
+/// One `DELETE /api/v1/projects/LGT/tasks/<id>/attachments/<encoded>` with
+/// `reply`.
+fn attachment_delete(id: &str, encoded: &str, reply: Reply) -> Exchange {
+    Exchange::new(
+        "DELETE",
+        &format!("/api/v1/projects/LGT/tasks/{id}/attachments/{encoded}"),
+        reply,
+    )
+}
+
+/// A `201 {attachments, notes}` answer: one full attachment object per name,
+/// in that order; `notes` is the array's contents.
+fn uploaded(names: &[&str], notes: &str) -> Reply {
+    let attachments: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            format!(
+                r#"{{"id":"0190f0a0-0000-7000-8000-0000000000{i:02}","task_id":"0190f0a0-0000-7000-8000-000000000001","name":"{name}","size":1,"mime":"application/octet-stream","sha256":"00","added_at":"2026-12-21T10:00:00Z","added_by":null,"added_by_raw":null}}"#
+            )
+        })
+        .collect();
+    Reply::Json {
+        status: 201,
+        headers: vec![],
+        body: format!(
+            r#"{{"attachments":[{}],"notes":[{notes}]}}"#,
+            attachments.join(",")
+        ),
+    }
+}
+
+/// A `204` answer with no body.
+fn no_content() -> Reply {
+    Reply::Bytes {
+        status: 204,
+        headers: vec![],
+        body: Vec::new(),
+    }
+}
+
+/// `GET /api/v1/meta` naming the server's upload limit.
+fn meta_limit(max: u64) -> Exchange {
+    Exchange::new(
+        "GET",
+        "/api/v1/meta",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: format!(r#"{{"server_version":"0.4.0","max_upload_bytes":{max}}}"#),
+        },
+    )
+}
+
+/// A `200` detail for task 1 `Fix login` in folder `5.1.fix-login`, holding
+/// `names` as its attachments in that order.
+fn detail_with(names: &[&str]) -> Reply {
+    let row = server_row(
+        "1",
+        "LGT",
+        "Fix login",
+        "todo",
+        5,
+        "feature",
+        "5.1.fix-login",
+    );
+    let mut body = detail_json(row);
+    if !names.is_empty() {
+        let attachments: Vec<String> = names
+            .iter()
+            .map(|name| {
+                format!(
+                    r#"{{"id":"a1","task_id":"t","name":"{name}","size":1,"mime":"application/octet-stream","sha256":"00","added_at":"2026-12-21T10:00:00Z","added_by":null,"added_by_raw":null}}"#
+                )
+            })
+            .collect();
+        body = body.replace(
+            r#""attachments":[]"#,
+            &format!(r#""attachments":[{}]"#, attachments.join(",")),
+        );
+    }
+    detail_reply(body)
+}
+
+/// The multipart body the client must send, written independently of
+/// `src/cloud/attach.rs`.
+fn expected_multipart(boundary: &str, files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, bytes) in files {
+        out.extend_from_slice(b"--");
+        out.extend_from_slice(boundary.as_bytes());
+        out.extend_from_slice(b"\r\nContent-Disposition: form-data; name=\"file\"; filename=\"");
+        out.extend_from_slice(name.as_bytes());
+        out.extend_from_slice(b"\"\r\nContent-Type: application/octet-stream\r\n\r\n");
+        out.extend_from_slice(bytes);
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(b"--");
+    out.extend_from_slice(boundary.as_bytes());
+    out.extend_from_slice(b"--\r\n");
+    out
+}
+
+/// The `boundary=` parameter of a multipart `Content-Type` header.
+fn multipart_boundary(content_type: &str) -> &str {
+    content_type
+        .strip_prefix("multipart/form-data; boundary=")
+        .unwrap_or_else(|| panic!("content type {content_type}"))
+}
+
+/// The `content-type` header the stub recorded.
+fn sent_content_type(request: &common::stub::Seen) -> String {
+    request
+        .headers
+        .iter()
+        .find(|(name, _)| name == "content-type")
+        .map(|(_, value)| value.clone())
+        .expect("Content-Type header")
+}
+
 #[test]
 fn cloud_comment_parity() {
     let fx = common::Fx::new();
@@ -5644,26 +5773,31 @@ fn cloud_key_check_every_write_keeps_one_key_per_call() {
     // before any response is retried once with the same Idempotency-Key, so
     // the server sees one logical write; a second call mints a new key, so a
     // replay is never answered with the previous write. Every cloud write of
-    // slices 16-19b is a row; `attach` (slice 20) adds its own.
+    // slices 16-20 is a row; a row's reads run once, before the write.
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("shot.png"), b"png\n").unwrap();
     let bulk_changes = [DONE_CHANGES.to_string(), DONE_CHANGES.to_string()];
-    let rows: Vec<(&[&str], Exchange)> = vec![
+    let rows: Vec<(&[&str], Vec<Exchange>, Exchange)> = vec![
         (
             &["add", "T"],
+            vec![],
             post_add(created("15", "todo/2.15.fix-login")),
         ),
         (
             &["set", "14", "--title", "x"],
+            vec![],
             patch_14(patched(r#"{"title":["Old","x"]}"#, false, "")),
         ),
         (
             &["done", "14"],
+            vec![],
             verb_post("14", "done", patched(DONE_CHANGES, false, "")),
         ),
         (
             &["done", "14", "15"],
+            vec![],
             bulk_post(bulk_answer(
                 &[set_row("14"), set_row("15")],
                 &bulk_changes,
@@ -5673,34 +5807,63 @@ fn cloud_key_check_every_write_keeps_one_key_per_call() {
         ),
         (
             &["comment", "14", "-m", "x"],
+            vec![],
             comment_post("14", comment_created("x")),
         ),
-        (&["rm", "14", "-f"], task_delete("14", removed(""))),
+        (&["rm", "14", "-f"], vec![], task_delete("14", removed(""))),
         (
             &["tags", "rename", "a", "b"],
+            vec![],
             tags_rename_post(tags_edited(1)),
         ),
-        (&["tags", "rm", "a", "-f"], tags_remove_post(tags_edited(2))),
-        (&["state", "set", "-m", "x"], state_put(state_view("x"))),
+        (
+            &["tags", "rm", "a", "-f"],
+            vec![],
+            tags_remove_post(tags_edited(2)),
+        ),
+        (
+            &["state", "set", "-m", "x"],
+            vec![],
+            state_put(state_view("x")),
+        ),
+        (
+            &["attach", "14", "shot.png"],
+            vec![task_get("14", detail_with(&[]))],
+            attach_post("14", "", uploaded(&["shot.png"], "")),
+        ),
+        (
+            &["detach", "14", "a.png"],
+            vec![task_get("14", detail_with(&["a.png"]))],
+            attachment_delete("14", "a.png", no_content()),
+        ),
     ];
 
     let mut first_keys = Vec::new();
-    for (argv, success) in rows {
+    for (argv, reads, success) in rows {
         // The first attempt is read and dropped without an answer: the retry
         // case. The second stub answers the same write once.
+        let reads_len = reads.len();
         let mut reset = success.clone();
         reset.reply = Reply::Close;
-        let retried = Stub::start(vec![reset, success.clone()]);
-        let once = Stub::start(vec![success]);
+        let mut retried_script = reads.clone();
+        retried_script.push(reset);
+        retried_script.push(success.clone());
+        let retried = Stub::start(retried_script);
+        let mut once_script = reads;
+        once_script.push(success);
+        let once = Stub::start(once_script);
 
         let out = fx.cloud(&plain, &retried).args(argv).output().unwrap();
         assert_eq!(out.status.code(), Some(0), "{argv:?}: {}", stderr(&out));
         assert_eq!(stderr(&out), "", "{argv:?}");
         let seen = retried.seen();
-        assert_eq!(seen.len(), 2, "{argv:?}: {seen:?}");
-        let first = sent_key(&seen[0]);
+        assert_eq!(seen.len(), reads_len + 2, "{argv:?}: {seen:?}");
+        let first = sent_key(&seen[reads_len]);
         assert_key_format(&first);
-        assert_eq!(sent_key(&seen[1]), first, "{argv:?}");
+        assert_eq!(sent_key(&seen[reads_len + 1]), first, "{argv:?}");
+        // The retry resends the very same bytes: a rebuilt body (a fresh
+        // multipart boundary, say) would be a different write under one key.
+        assert_eq!(seen[reads_len].body, seen[reads_len + 1].body, "{argv:?}");
         first_keys.push(first);
 
         let plain_out = fx.cloud(&plain, &once).args(argv).output().unwrap();
@@ -5719,4 +5882,481 @@ fn cloud_key_check_every_write_keeps_one_key_per_call() {
             assert_ne!(key, other, "{key}");
         }
     }
+}
+
+#[test]
+fn cloud_attach_parity() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    std::fs::write(fx.a.join("shot.png"), b"png\n").unwrap();
+
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("shot.png"), b"png\n").unwrap();
+
+    let git = fx
+        .yman(&fx.a)
+        .args(["attach", "1", "shot.png"])
+        .output()
+        .unwrap();
+    assert_eq!(git.status.code(), Some(0), "{}", stderr(&git));
+    assert_eq!(stderr(&git), "");
+
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&[])),
+        attach_post("1", "", uploaded(&["shot.png"], "")),
+    ]);
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["attach", "1", "shot.png"])
+        .output()
+        .unwrap();
+
+    assert_eq!(cloud.status.code(), Some(0), "{}", stderr(&cloud));
+    assert_eq!(stdout(&cloud), stdout(&git));
+    assert_eq!(
+        stdout(&cloud),
+        "attached shot.png -> 5.1.fix-login/f/shot.png\n"
+    );
+    assert_eq!(stderr(&cloud), "");
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[1].method, "POST");
+    assert_eq!(
+        seen[1].path_and_query,
+        "/api/v1/projects/LGT/tasks/1/attachments"
+    );
+}
+
+#[test]
+fn cloud_attach_sends_the_exact_bytes() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let binary: &[u8] = b"start\r\n--not-a-boundary\0\xff\r\n";
+    let text: &[u8] = b"line one\nline two\n";
+    std::fs::write(plain.join("shot.bin"), binary).unwrap();
+    std::fs::write(plain.join("note.txt"), text).unwrap();
+
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&[])),
+        attach_post("1", "", uploaded(&["shot.bin", "note.txt"], "")),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["attach", "1", "shot.bin", "note.txt"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "attached shot.bin -> 5.1.fix-login/f/shot.bin\n\
+         attached note.txt -> 5.1.fix-login/f/note.txt\n"
+    );
+    assert_eq!(stderr(&out), "");
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    let content_type = sent_content_type(&seen[1]);
+    let boundary = multipart_boundary(&content_type);
+    assert_eq!(boundary.len(), 5 + 32, "{boundary}");
+    assert!(
+        boundary.starts_with("yman-")
+            && boundary[5..]
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "{boundary}"
+    );
+    assert_eq!(
+        seen[1].body,
+        expected_multipart(boundary, &[("shot.bin", binary), ("note.txt", text)])
+    );
+    assert_key_format(&sent_key(&seen[1]));
+}
+
+#[test]
+fn cloud_attach_force_and_name() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("src.bin"), b"new").unwrap();
+
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&["x.png"])),
+        attach_post("1", "?replace=true", uploaded(&["x.png"], "")),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["attach", "1", "src.bin", "--name", "x.png", "--force"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "attached x.png -> 5.1.fix-login/f/x.png\n");
+    assert_eq!(stderr(&out), "");
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(
+        seen[1].path_and_query,
+        "/api/v1/projects/LGT/tasks/1/attachments?replace=true"
+    );
+    let body = String::from_utf8_lossy(&seen[1].body);
+    assert!(body.contains(r#"filename="x.png""#), "{body}");
+    assert!(!body.contains(r#"name="name""#), "{body}");
+}
+
+#[test]
+fn cloud_attach_pure_refusals_send_nothing() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    for dir in [&fx.a, &plain] {
+        std::fs::write(dir.join("shot.png"), b"png\n").unwrap();
+        std::fs::write(dir.join("note.txt"), b"note\n").unwrap();
+        std::fs::create_dir(dir.join("a-directory")).unwrap();
+    }
+
+    let rows: &[&[&str]] = &[
+        &["attach", "1", "missing.png"],
+        &["attach", "1", "a-directory"],
+        &["attach", "1", "shot.png", "--name", "a/b"],
+        &["attach", "1", "shot.png", "--name", "CON.txt"],
+        &["attach", "1", "shot.png", "shot.png"],
+        &["attach", "1", "shot.png", "note.txt", "--name", "x.png"],
+    ];
+    for argv in rows {
+        let stub = Stub::start(vec![]);
+        let cloud = fx
+            .cloud(&plain, &stub)
+            .args(*argv)
+            .write_stdin("")
+            .output()
+            .unwrap();
+        let git = fx.yman(&fx.a).args(*argv).write_stdin("").output().unwrap();
+        assert_eq!(
+            cloud.status.code(),
+            git.status.code(),
+            "{argv:?}: cloud {:?} vs git {:?}",
+            stderr(&cloud),
+            stderr(&git)
+        );
+        assert_eq!(stderr(&cloud), stderr(&git), "{argv:?}");
+        assert_eq!(stdout(&cloud), "", "{argv:?}");
+        assert!(stub.seen().is_empty(), "{argv:?}: {:?}", stub.seen());
+    }
+}
+
+#[test]
+fn cloud_attach_taken_name_needs_force() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("a.png"), b"png\n").unwrap();
+
+    let stub = Stub::start(vec![task_get("1", detail_with(&["A.png"]))]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["attach", "1", "a.png"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: attachment \"a.png\" already exists on task 1; use --force\n"
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+}
+
+#[test]
+fn cloud_attach_missing_task_exits_4() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("shot.png"), b"png\n").unwrap();
+
+    let stub = Stub::start(vec![task_get("1", not_found("1"))]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["attach", "1", "shot.png"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "error: task 1 not found\n");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+}
+
+#[test]
+fn cloud_attach_over_the_limit_is_refused_before_upload() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let max: u64 = 1_048_576;
+
+    // One file over the limit is named, and nothing is uploaded.
+    std::fs::write(plain.join("big.bin"), vec![b'x'; max as usize + 1]).unwrap();
+    let stub = Stub::start(vec![task_get("1", detail_with(&[])), meta_limit(max)]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["attach", "1", "big.bin"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: cannot attach big.bin: {} bytes is over the server's limit of {max} bytes\n",
+            max + 1
+        )
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[1].path_and_query, "/api/v1/meta");
+
+    // Each file fits, but the whole body is over the limit plus its slack.
+    std::fs::write(plain.join("one.bin"), vec![b'x'; 600 * 1024]).unwrap();
+    std::fs::write(plain.join("two.bin"), vec![b'x'; 600 * 1024]).unwrap();
+    let stub = Stub::start(vec![task_get("1", detail_with(&[])), meta_limit(max)]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["attach", "1", "one.bin", "two.bin"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: cannot attach these files together: they exceed the server's limit of {max} bytes; attach them one at a time\n"
+        )
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+
+    // A small file never asks for the limit.
+    std::fs::write(plain.join("tiny.txt"), b"tiny").unwrap();
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&[])),
+        attach_post("1", "", uploaded(&["tiny.txt"], "")),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["attach", "1", "tiny.txt"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(
+        seen.iter().all(|s| s.path_and_query != "/api/v1/meta"),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn cloud_attach_server_413() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("tiny.txt"), b"tiny").unwrap();
+
+    // The envelope keeps the server's message.
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&[])),
+        attach_post(
+            "1",
+            "",
+            Reply::Json {
+                status: 413,
+                headers: vec![],
+                body: r#"{"error":{"code":"payload_too_large","message":"payload too large, at most 1048576 bytes","details":{}}}"#
+                    .into(),
+            },
+        ),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["attach", "1", "tiny.txt"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: payload too large, at most 1048576 bytes\n"
+    );
+
+    // A page that is not the envelope gets the client's own line.
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&[])),
+        attach_post(
+            "1",
+            "",
+            Reply::Json {
+                status: 413,
+                headers: vec![],
+                body: "<html>too large</html>".into(),
+            },
+        ),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["attach", "1", "tiny.txt"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: {} refused the request as too large (413)\n",
+            stub.url()
+        )
+    );
+}
+
+#[test]
+fn cloud_attach_prints_notes_before_the_lines() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    std::fs::write(plain.join("tiny.txt"), b"tiny").unwrap();
+
+    let note = r#"{"level":"warning","code":"large_attachment","message":"m"}"#;
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&[])),
+        attach_post("1", "", uploaded(&["tiny.txt"], note)),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["attach", "1", "tiny.txt"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "attached tiny.txt -> 5.1.fix-login/f/tiny.txt\n"
+    );
+    assert_eq!(stderr(&out), "warning: m\n");
+}
+
+#[test]
+fn cloud_detach_parity() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    std::fs::write(fx.a.join("a.png"), b"png\n").unwrap();
+    fx.yman(&fx.a)
+        .args(["attach", "1", "a.png"])
+        .assert()
+        .success();
+    let git = fx
+        .yman(&fx.a)
+        .args(["detach", "1", "A.PNG"])
+        .output()
+        .unwrap();
+    assert_eq!(git.status.code(), Some(0), "{}", stderr(&git));
+    assert_eq!(stdout(&git), "detached a.png\n");
+
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&["a.png"])),
+        attachment_delete("1", "a.png", no_content()),
+    ]);
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["detach", "1", "A.PNG"])
+        .output()
+        .unwrap();
+    assert_eq!(cloud.status.code(), Some(0), "{}", stderr(&cloud));
+    assert_eq!(stdout(&cloud), stdout(&git));
+    assert_eq!(stdout(&cloud), "detached a.png\n");
+    assert_eq!(stderr(&cloud), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[1].method, "DELETE");
+    assert_eq!(
+        seen[1].path_and_query,
+        "/api/v1/projects/LGT/tasks/1/attachments/a.png"
+    );
+
+    // A space in the stored name is percent-encoded in the path.
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&["my shot.png"])),
+        attachment_delete("1", "my%20shot.png", no_content()),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["detach", "1", "my shot.png"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "detached my shot.png\n");
+    assert_eq!(stderr(&out), "");
+}
+
+#[test]
+fn cloud_detach_unknown_name_matches_git() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    std::fs::write(fx.a.join("a.png"), b"png\n").unwrap();
+    fx.yman(&fx.a)
+        .args(["attach", "1", "a.png"])
+        .assert()
+        .success();
+    let git = fx
+        .yman(&fx.a)
+        .args(["detach", "1", "nope.png"])
+        .output()
+        .unwrap();
+    assert_eq!(git.status.code(), Some(1), "{}", stderr(&git));
+
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![task_get("1", detail_with(&["a.png"]))]);
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["detach", "1", "nope.png"])
+        .output()
+        .unwrap();
+    assert_eq!(cloud.status.code(), git.status.code());
+    assert_eq!(stderr(&cloud), stderr(&git));
+    assert_eq!(
+        stderr(&cloud),
+        "error: no attachment \"nope.png\" on task 1\n"
+    );
+    assert_eq!(stdout(&cloud), "");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+
+    // A missing task is exit 4, from the one read.
+    let stub = Stub::start(vec![task_get("1", not_found("1"))]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["detach", "1", "a.png"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "error: task 1 not found\n");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 }

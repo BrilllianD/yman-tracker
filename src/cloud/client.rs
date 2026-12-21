@@ -32,6 +32,9 @@ use ureq::{Agent, Proxy};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Whole-request timeout, cloud §4.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Whole-request timeout for an attachment transfer: an upload may take up
+/// to 10 minutes (cloud §4).
+const TRANSFER_TIMEOUT: Duration = Duration::from_secs(600);
 /// Whole-request timeout for a mirror poke: an unreachable mirror may delay
 /// `sync` by this much, never fail it (git-mirror §5).
 const POKE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -39,15 +42,29 @@ const POKE_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_RETRY_AFTER: u64 = 10;
 
 /// What one [`Client::call`] sends: a read with its query, or a write with its
-/// method, body and `Idempotency-Key`. The key lives here so every attempt of
-/// that call reuses it.
+/// method, body, content type and `Idempotency-Key`. The key lives here so
+/// every attempt of that call reuses it.
 enum Req<'a> {
     Read(&'a [(&'a str, String)]),
     Write {
         method: &'a Method,
         body: &'a [u8],
         key: &'a str,
+        content_type: &'a str,
+        /// An attachment transfer gets the 10-minute timeout, everything
+        /// else the ordinary one.
+        transfer: bool,
     },
+}
+
+impl Req<'_> {
+    fn timeout(&self) -> Duration {
+        match self {
+            Req::Read(_) => REQUEST_TIMEOUT,
+            Req::Write { transfer: true, .. } => TRANSFER_TIMEOUT,
+            Req::Write { .. } => REQUEST_TIMEOUT,
+        }
+    }
 }
 
 /// A cloud client for one target. No `Debug`: it holds the token.
@@ -112,10 +129,7 @@ impl Client {
         path: &str,
         body: &B,
     ) -> Result<T> {
-        if !self.actor_checked.get() {
-            self.warn_actor()?;
-            self.actor_checked.set(true);
-        }
+        self.check_actor_once()?;
         let key = idempotency_key();
         let bytes = serde_json::to_vec(body)?;
         self.call(
@@ -125,8 +139,45 @@ impl Client {
                 method: &method,
                 body: &bytes,
                 key: &key,
+                content_type: "application/json",
+                transfer: false,
             },
         )
+    }
+
+    /// An attachment upload: one `POST` with a hand-built body and its own
+    /// content type. It shares [`send`](Self::send)'s key rule (one key per
+    /// call, reused by the retry) and gets the transfer timeout.
+    pub fn upload<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        content_type: &str,
+        body: &[u8],
+    ) -> Result<T> {
+        self.check_actor_once()?;
+        let key = idempotency_key();
+        let method = Method::POST;
+        self.call(
+            None,
+            path,
+            Req::Write {
+                method: &method,
+                body,
+                key: &key,
+                content_type,
+                transfer: true,
+            },
+        )
+    }
+
+    /// The `YMAN_ACTOR` check runs once per invocation, however many writes
+    /// follow.
+    fn check_actor_once(&self) -> Result<()> {
+        if !self.actor_checked.get() {
+            self.warn_actor()?;
+            self.actor_checked.set(true);
+        }
+        Ok(())
     }
 
     /// `YMAN_ACTOR` cannot override the token's actor in cloud mode; when it
@@ -194,7 +245,10 @@ impl Client {
             break (status, body);
         };
         if (200..300).contains(&status) {
-            serde_json::from_str::<T>(&body).map_err(|_| unexpected(&self.url))
+            // A `204` has no body; a caller that reads nothing (`IgnoredAny`)
+            // still expects JSON.
+            let body: &str = if status == 204 { "null" } else { &body };
+            serde_json::from_str::<T>(body).map_err(|_| unexpected(&self.url))
         } else if (300..400).contains(&status) {
             // A redirect is never followed, so its body is not an answer.
             Err(unexpected(&self.url))
@@ -217,16 +271,31 @@ impl Client {
                 request = request.header("Authorization", format!("Bearer {}", self.token));
                 request.call()
             }
-            Req::Write { method, body, key } => {
+            Req::Write {
+                method,
+                body,
+                key,
+                content_type,
+                ..
+            } => {
                 let request = ureq::http::Request::builder()
                     .method((*method).clone())
                     .uri(url)
                     .header("Authorization", format!("Bearer {}", self.token))
-                    .header("Content-Type", "application/json")
+                    .header("Content-Type", *content_type)
                     .header("Idempotency-Key", *key)
                     .body(*body);
                 match request {
-                    Ok(request) => self.agent.run(request),
+                    // A transfer gets its longer timeout per request; the
+                    // agent's default stays at the ordinary one.
+                    Ok(request) => {
+                        let request = self
+                            .agent
+                            .configure_request(request)
+                            .timeout_global(Some(req.timeout()))
+                            .build();
+                        self.agent.run(request)
+                    }
                     Err(e) => Err(ureq::Error::Http(e)),
                 }
             }
@@ -453,6 +522,11 @@ pub fn error_for(
         if status >= 500 {
             return Unreachable::new(format!("{url} failed ({status})")).into();
         }
+        // A proxy or a server that cuts an over-large upload before it can
+        // read the body answers `413` with a page, not the envelope.
+        if status == 413 {
+            return anyhow!("{url} refused the request as too large (413)");
+        }
         return anyhow!("unexpected answer from {url}; the server may be newer than this yman");
     };
     let error = envelope.error;
@@ -613,6 +687,24 @@ mod tests {
                 exit::ERROR,
             ),
             (
+                413,
+                envelope(
+                    "payload_too_large",
+                    "payload too large, at most 1048576 bytes",
+                    "{}",
+                ),
+                None,
+                "payload too large, at most 1048576 bytes".to_string(),
+                exit::ERROR,
+            ),
+            (
+                413,
+                html.to_string(),
+                None,
+                "https://t.example.test refused the request as too large (413)".to_string(),
+                exit::ERROR,
+            ),
+            (
                 418,
                 html.to_string(),
                 None,
@@ -648,6 +740,33 @@ mod tests {
             assert_eq!(err.to_string(), want_message, "{status} {body}");
             assert_eq!(exit_code_for(&err), want_exit, "{status} {body}");
         }
+    }
+
+    /// Only an attachment transfer gets the 10-minute budget: an ordinary write
+    /// that took 30 s would otherwise be retried and fail as exit 5.
+    #[test]
+    fn a_transfer_write_gets_the_long_timeout() {
+        let read = Req::Read(&[]);
+        assert_eq!(read.timeout(), Duration::from_secs(30));
+
+        let method = Method::POST;
+        let write = Req::Write {
+            method: &method,
+            body: b"{}",
+            key: "k",
+            content_type: "application/json",
+            transfer: false,
+        };
+        assert_eq!(write.timeout(), Duration::from_secs(30));
+
+        let transfer = Req::Write {
+            method: &method,
+            body: b"{}",
+            key: "k",
+            content_type: "multipart/form-data; boundary=b",
+            transfer: true,
+        };
+        assert_eq!(transfer.timeout(), Duration::from_secs(600));
     }
 
     /// `check_url` rejects a bad URL before the client exists, so this line is

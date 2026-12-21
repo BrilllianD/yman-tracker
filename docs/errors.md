@@ -203,7 +203,7 @@ commit.
 | `.yman.toml` that cannot be read | `cannot read <path>: <io error>` |
 | both `YMAN_URL` and `YMAN_PROJECT` set, no `.yman.toml`, in a repository with `.yman` | `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in git (.yman); unset them, or add a .yman.toml` — exit 1 |
 | a cloud configuration in a build without the `cloud` feature (`--no-default-features`) | `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet` |
-| a cloud command this build does not carry yet (interim, until every command has its cloud arm) | `yman <cmd> is not supported in cloud mode by yman <version> yet` — exit 1. With the `cloud` feature the remaining commands are `init`, `add -e`, `comment -e`, `edit`, `attach`, `detach`, `cat` and `log`; `<cmd>` is the subcommand or the flag form, and `<version>` the yman version. A build without the feature refuses every command with the row above instead |
+| a cloud command this build does not carry yet (interim, until every command has its cloud arm) | `yman <cmd> is not supported in cloud mode by yman <version> yet` — exit 1. With the `cloud` feature the remaining commands are `init`, `add -e`, `comment -e`, `edit`, `cat` and `log`; `<cmd>` is the subcommand or the flag form, and `<version>` the yman version. A build without the feature refuses every command with the row above instead |
 | cloud `path <id>` | `no task folder in cloud mode (<full> is at <url>/tasks/<full>)` — exit 1; `<full>` is `<KEY>-<id>` when the id is all ASCII digits and the id as given otherwise |
 | cloud `git <args>` | `no task history in git in cloud mode` — exit 1 |
 | cloud `hooks install` or `hooks remove` | `hooks are not used in cloud mode` — exit 1 |
@@ -211,6 +211,9 @@ commit.
 | cloud `decide` | `yman decide is not available in cloud mode` — exit 1 |
 | the cloud server cannot be reached: connection refused, reset or failed, host not found, or a timeout (after the one retry) | `cannot reach <url>: <why>` — exit 5; `<why>` is the transport reason, and names the proxy as `(proxy <host>:<port>)` when one is in use |
 | the cloud server answers `5xx` (never retried) | `<url> failed (<status>): <message>`, or `<url> failed (<status>)` when the body is not the error envelope (a proxy's HTML page is not printed) — exit 5 |
+| the cloud server answers `413` with a body that is not the error envelope | `<url> refused the request as too large (413)` — exit 1; with the envelope the server's own `payload too large, at most <n> bytes` is printed instead |
+| cloud `attach` with a body over 1 MiB and a file over the server's limit | `cannot attach <path>: <len> bytes is over the server's limit of <max> bytes` — exit 1, before any upload; the first such file in argument order is named |
+| cloud `attach` with a body more than 64 KiB over the server's limit | `cannot attach these files together: they exceed the server's limit of <max> bytes; attach them one at a time` — exit 1, before any upload |
 | a TLS certificate or handshake failure | `cannot reach <url>: <why>` — exit 1 |
 | the cloud server answers `401` | `not authenticated at <url>; set YMAN_TOKEN or run: yman login` — exit 1 |
 | no token in `YMAN_TOKEN` or the credentials file | `no token for <url>; set YMAN_TOKEN or run: yman login` — exit 1, sent before any request |
