@@ -31,8 +31,13 @@ Second and third reviews are paused.
    one PATCH); review approved, minor test F1/F2 folded into slice 18. Server bug filed: server yman
    #102 (write row lacks project_key; moved note never prints until fixed).
    Slice 18: dc39780 (tests), 8fda286 (cloud verbs/move/prio/bulk), fix d5bd5a8; CLOSED, re-review approved (F6 stub realism -> 19a),
-   Slice 19 split (ΣW 6) into 19a (comment, rm; designer writing
-   `...-f-s19a-plan.md`) and 19b (tags/state writes + key check); rulings in `...-f-s19-design-notes.md`.
+   Slice 19 split (ΣW 6) into 19a and 19b; rulings in `...-f-s19-design-notes.md`.
+   Slice 19a: 72fd280 (tests), 34d2ec8 (cloud comment, rm) pushed; review approved, 4 minor
+   findings (`...-f-s19a-findings.md`); fix wave running (report `...-f-s19a-fix-report.md`),
+   then gate, push, scoped re-review.
+   Slice 19b plan written (`...-f-s19b-plan.md`, ΣW 5; designer assumptions accepted: summary
+   lines `renamed tag <old> to <new> on <n tasks>` / `removed tag <tag> from <n tasks>`).
+   Implementers of 19b start after the 19a re-review.
    Server yman #103 filed (tag ops return changed ids; until then cloud prints a count line).
    Constraints amended: Idempotency-Key per `send` call, not per Client (server 422 on reuse).
    Open server question: no `url` in CLI row; CLI builds `<url>/tasks/<KEY>-<n>`. Server #101 handles.
