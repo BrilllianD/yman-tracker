@@ -12,8 +12,9 @@ use super::editor::{resolve_editor, run_editor};
 
 /// The file `comment -e` and the cloud editor paths hand the editor, removed
 /// when dropped so that success, a failed editor and an empty comment all
-/// clean up alike. Only a failed read keeps it, as the editor's text may exist
-/// nowhere else.
+/// clean up alike. Callers keep it with `keep` where the text may exist
+/// nowhere else: `comment -e` on a failed read, and the cloud editor paths
+/// through `cloud::edit::kept`.
 pub(crate) struct TempFile(Option<PathBuf>);
 
 impl TempFile {

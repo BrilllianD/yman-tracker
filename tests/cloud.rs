@@ -3604,8 +3604,13 @@ fn cloud_add_pure_refusals_send_no_request() {
     );
     assert!(stub.seen().is_empty(), "{:?}", stub.seen());
 
+    let tmpdir = fx.tmp.path().join("add-refusal-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
     let edit = fx
         .cloud(&plain, &stub)
+        .env("VISUAL", "")
+        .env("EDITOR", "")
+        .env("TMPDIR", &tmpdir)
         .args(["add", "-e", "T"])
         .output()
         .unwrap();
@@ -3613,9 +3618,137 @@ fn cloud_add_pure_refusals_send_no_request() {
     assert_eq!(stdout(&edit), "");
     assert_eq!(
         stderr(&edit),
+        "error: no terminal for vi; set $EDITOR, or use -m / --body-file\n"
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    assert!(temp_files(&tmpdir).is_empty());
+}
+
+#[test]
+fn cloud_add_edit_posts_the_edited_text() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("add-edit-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let editor = fx.editor_writing("add-edit", "# Fix logout\n\nnew body\n");
+    let stub = Stub::start(vec![post_add(created("15", "todo/2.15.fix-logout"))]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["add", "-e", "T", "-t", "ui", "-p", "2"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "added 15  todo/2.15.fix-logout\n");
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks");
+    assert_eq!(
+        seen[0].body,
+        br#"{"title":"Fix logout","body_md":"new body","priority":2,"tags":["ui"]}"#.to_vec()
+    );
+    assert!(temp_files(&tmpdir).is_empty());
+}
+
+#[test]
+fn cloud_add_edit_keeps_title_and_message() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("add-message-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let stub = Stub::start(vec![post_add(created("15", "todo/2.15.t"))]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", "true")
+        .env("TMPDIR", &tmpdir)
+        .args(["add", "-e", "T", "-m", "body"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "added 15  todo/2.15.t\n");
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].body, br#"{"title":"T","body_md":"body"}"#.to_vec());
+    assert!(temp_files(&tmpdir).is_empty());
+}
+
+#[test]
+fn cloud_add_edit_editor_failure_matches_git() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("add-editor-fail-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let stub = Stub::start(vec![]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", "false")
+        .env("TMPDIR", &tmpdir)
+        .args(["add", "-e", "T"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: editor exited with status 1; task not added\n"
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    assert!(temp_files(&tmpdir).is_empty());
+
+    fx.yman(&fx.a).arg("init").assert().success();
+    let git = fx
+        .yman(&fx.a)
+        .env("EDITOR", "false")
+        .args(["add", "-e", "T"])
+        .output()
+        .unwrap();
+    assert_eq!(git.status.code(), Some(1), "{}", stderr(&git));
+    assert_eq!(stderr(&git), stderr(&out));
+}
+
+#[test]
+fn cloud_add_edit_invalid_text_keeps_it() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("add-invalid-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let editor = fx.editor_writing("add-invalid", "no heading\n");
+    let stub = Stub::start(vec![]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["add", "-e", "T"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    let kept = temp_files(&tmpdir);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].starts_with("yman-add-"), "{}", kept[0]);
+    let path = tmpdir.join(&kept[0]);
+    assert_eq!(std::fs::read(&path).unwrap(), b"no heading\n");
+    assert_eq!(
+        stderr(&out),
         format!(
-            "error: yman add -e is not supported in cloud mode by yman {} yet\n",
-            env!("CARGO_PKG_VERSION")
+            "note: your text is kept in {}\nerror: t.md invalid after edit: t.md must start with \"# Title\"; task not added\n",
+            path.display()
         )
     );
     assert!(stub.seen().is_empty(), "{:?}", stub.seen());
@@ -4858,14 +4991,14 @@ fn temp_files(dir: &std::path::Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("yman-edit-"))
+        .filter(|name| name.starts_with("yman-"))
         .collect();
     names.sort();
     names
 }
 
-/// Check a failed cloud `edit` that must keep the user's text: stdout is
-/// empty, the one `yman-edit-` file in `dir` holds `text` byte for byte, and
+/// Check a failed cloud editor command that must keep the user's text: stdout
+/// is empty, the one editor temp file in `dir` holds `text` byte for byte, and
 /// stderr is the note naming that file followed by one error line, which is
 /// returned.
 fn assert_kept_edit_text(dir: &std::path::Path, out: &std::process::Output, text: &str) -> String {
@@ -5738,10 +5871,16 @@ fn cloud_comment_pure_refusals_send_nothing() {
         assert!(stub.seen().is_empty(), "{argv:?}: {:?}", stub.seen());
     }
 
-    // Cloud-only: `comment -e` stays refused until Slice 23.
+    // Cloud-only: no editor and no terminal is git's refusal, before any
+    // request and before any temp file.
+    let tmpdir = fx.tmp.path().join("comment-refusal-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
     let stub = Stub::start(vec![]);
     let out = fx
         .cloud(&plain, &stub)
+        .env("VISUAL", "")
+        .env("EDITOR", "")
+        .env("TMPDIR", &tmpdir)
         .args(["comment", "1", "-e"])
         .write_stdin("")
         .output()
@@ -5750,12 +5889,180 @@ fn cloud_comment_pure_refusals_send_nothing() {
     assert_eq!(stdout(&out), "");
     assert_eq!(
         stderr(&out),
-        format!(
-            "error: yman comment -e is not supported in cloud mode by yman {} yet\n",
-            env!("CARGO_PKG_VERSION")
-        )
+        "error: no terminal for vi; set $EDITOR, or use -m\n"
     );
     assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    assert!(temp_files(&tmpdir).is_empty());
+}
+
+#[test]
+fn cloud_comment_edit_posts_the_text() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("comment-edit-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let editor = fx.editor_writing("comment-edit", "  my comment\n");
+    let stub = Stub::start(vec![
+        task_get("14", edit_detail("14", "Fix login", "old", 7)),
+        comment_post("14", comment_created("my comment")),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["comment", "14", "-e"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "commented on 14\n");
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks/14");
+    assert_eq!(seen[1].method, "POST");
+    assert_eq!(seen[1].body, br#"{"body_md":"my comment"}"#.to_vec());
+    assert!(temp_files(&tmpdir).is_empty());
+}
+
+#[test]
+fn cloud_comment_edit_unknown_id_exits_4() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("comment-unknown-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let stub = Stub::start(vec![task_get("9", not_found("9"))]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", "true")
+        .env("TMPDIR", &tmpdir)
+        .args(["comment", "9", "-e"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "error: task 9 not found\n");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+    assert!(temp_files(&tmpdir).is_empty());
+}
+
+#[test]
+fn cloud_comment_edit_editor_failure_matches_git() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("comment-editor-fail-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let stub = Stub::start(vec![task_get(
+        "14",
+        edit_detail("14", "Fix login", "old", 7),
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", "false")
+        .env("TMPDIR", &tmpdir)
+        .args(["comment", "14", "-e"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: editor exited with status 1; comment not added\n"
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+    assert!(temp_files(&tmpdir).is_empty());
+
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let git = fx
+        .yman(&fx.a)
+        .env("EDITOR", "false")
+        .args(["comment", "1", "-e"])
+        .output()
+        .unwrap();
+    assert_eq!(git.status.code(), Some(1), "{}", stderr(&git));
+    assert_eq!(stderr(&git), stderr(&out));
+}
+
+#[test]
+fn cloud_comment_edit_empty_text() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("comment-empty-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let removed = fx.script("comment-remove", "rm \"$1\"\n");
+
+    for editor in [None, Some(removed)] {
+        let stub = Stub::start(vec![task_get(
+            "14",
+            edit_detail("14", "Fix login", "old", 7),
+        )]);
+        let mut cmd = fx.cloud(&plain, &stub);
+        cmd.env("TMPDIR", &tmpdir).args(["comment", "14", "-e"]);
+        match editor {
+            Some(ref script) => {
+                cmd.env("EDITOR", script);
+            }
+            None => {
+                cmd.env("EDITOR", "true");
+            }
+        }
+        let out = cmd.output().unwrap();
+
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "");
+        assert_eq!(stderr(&out), "error: empty comment\n");
+        assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+        assert!(temp_files(&tmpdir).is_empty());
+    }
+}
+
+#[test]
+fn cloud_comment_edit_unreadable_text_is_kept() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("comment-unreadable-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let editor = fx.script("comment-unreadable", "printf '\\377' > \"$1\"\n");
+    let stub = Stub::start(vec![task_get(
+        "14",
+        edit_detail("14", "Fix login", "old", 7),
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["comment", "14", "-e"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    let kept = temp_files(&tmpdir);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].starts_with("yman-comment-14-"), "{}", kept[0]);
+    let path = tmpdir.join(&kept[0]);
+    assert_eq!(std::fs::read(&path).unwrap(), vec![0xff]);
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: cannot read the comment from {}: stream did not contain valid UTF-8; the file is kept\n",
+            path.display()
+        )
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 }
 
 #[test]
@@ -6479,6 +6786,11 @@ fn cloud_key_check_every_write_keeps_one_key_per_call() {
             post_add(created("15", "todo/2.15.fix-login")),
         ),
         (
+            &["add", "-e", "T"],
+            vec![],
+            post_add(created("15", "todo/2.15.fix-login")),
+        ),
+        (
             &["set", "14", "--title", "x"],
             vec![],
             patch_14(patched(r#"{"title":["Old","x"]}"#, false, "")),
@@ -6510,6 +6822,11 @@ fn cloud_key_check_every_write_keeps_one_key_per_call() {
         (
             &["comment", "14", "-m", "x"],
             vec![],
+            comment_post("14", comment_created("x")),
+        ),
+        (
+            &["comment", "14", "-e"],
+            vec![task_get("14", edit_detail("14", "Old", "old", 3))],
             comment_post("14", comment_created("x")),
         ),
         (&["rm", "14", "-f"], vec![], task_delete("14", removed(""))),

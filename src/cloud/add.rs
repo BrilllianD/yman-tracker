@@ -9,18 +9,18 @@
 use crate::cli::AddArgs;
 use crate::cloud::Target;
 use crate::cloud::client::Client;
+use crate::cloud::edit;
 use crate::cloud::wire::{self, NewTask};
 use crate::commands;
+use crate::commands::comment::TempFile;
+use crate::commands::editor;
 use crate::sections;
 use crate::tags;
 use crate::task::{self, TaskType};
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use ureq::http::Method;
 
 pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
-    if a.edit {
-        return Err(super::refuse(target, "add -e"));
-    }
     let title = a.title.as_deref().map(task::clean_title).transpose()?;
     let tags = tags::normalize_all(&a.tags)?;
     commands::check_links(&a.links)?;
@@ -53,7 +53,7 @@ pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
         (None, None) => unreachable!("clap requires a title or --sections"),
     };
     let sections_mode = sections.is_some();
-    let new = NewTask {
+    let mut new = NewTask {
         title,
         body_md,
         sections,
@@ -67,8 +67,25 @@ pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
         waits_on,
     };
 
+    // Resolve before the client is built: a refused editor must cost no
+    // request and create no file. The editor itself runs after the client,
+    // like git mode, so a missing token fails before the user types.
+    if a.edit {
+        editor::resolve_editor("-m / --body-file")?;
+    }
     let client = Client::new(target)?;
     let path = client.project("/tasks");
+    let mut tmp = None;
+    if a.edit {
+        let title = new
+            .title
+            .as_deref()
+            .expect("clap refuses --sections with -e");
+        let (file, edited_title, edited_body) = edit_in_editor(title, new.body_md.as_deref())?;
+        new.title = Some(edited_title);
+        new.body_md = edited_body;
+        tmp = Some(file);
+    }
     if sections_mode {
         let answer: wire::AddedAll = client.send(Method::POST, &path, &new)?;
         for created in &answer.tasks {
@@ -76,11 +93,52 @@ pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
         }
         wire::print_notes(&answer.notes);
     } else {
-        let answer: wire::Added = client.send(Method::POST, &path, &new)?;
+        let answer: wire::Added = match client.send(Method::POST, &path, &new) {
+            Ok(answer) => answer,
+            Err(e) => {
+                return Err(match tmp {
+                    Some(file) => edit::kept(file, e),
+                    None => e,
+                });
+            }
+        };
         print_added(target, &answer.task);
         wire::print_notes(&answer.notes);
     }
+    drop(tmp);
     Ok(())
+}
+
+/// Write the `t.md` git mode would write into a temp file, run the editor and
+/// return the live file with the parsed title and body. Unparsable text and a
+/// failed request keep the file, through [`edit::kept`]; a failed editor drops
+/// it, as git mode removes the new folder.
+fn edit_in_editor(title: &str, body: Option<&str>) -> Result<(TempFile, String, Option<String>)> {
+    let tmp = TempFile::create("add", &task::render_md(title, body.unwrap_or("")))?;
+    editor::run_editor(tmp.path(), "task not added", "-m / --body-file")?;
+    let text = match std::fs::read_to_string(tmp.path()) {
+        Ok(text) => text,
+        Err(e) => {
+            return Err(edit::kept(
+                tmp,
+                anyhow!("t.md invalid after edit: cannot read t.md: {e}; task not added"),
+            ));
+        }
+    };
+    let parsed = task::extract_title(&text)
+        .and_then(|(title, body)| task::clean_title(&title).map(|title| (title, body)));
+    let (title, body) = match parsed {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            return Err(edit::kept(
+                tmp,
+                anyhow!("t.md invalid after edit: {e:#}; task not added"),
+            ));
+        }
+    };
+    let body = task::body_edges(&body);
+    let body = (!body.is_empty()).then(|| body.to_string());
+    Ok((tmp, title, body))
 }
 
 /// `added <id>  <dir>`: the id is [`wire::Created::shown_id`], else the task

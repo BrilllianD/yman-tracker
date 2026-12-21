@@ -134,9 +134,9 @@ silent and exits 0, a detection error included. The default build serves `status
 `show`, `plan`, `log`, `tags`, `state`, `add`, `set`, `start`, `done`, `move`, `cancel`, `reopen`,
 `prio`, `rm`, `attach`, `detach`, `cat`, `comment`, `edit`, `tags rename`, `tags rm` and
 `state set` from the server (see their sections below; the tag edits, `state set`, `attach` and
-`detach` write through the server), and refuses `init`, `add -e` and `comment -e`
+`detach` write through the server), and refuses `init`
 with `yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
-exceptions; `<cmd>` is the subcommand or the flag form `add -e` and `comment -e`. `sync`,
+exceptions; `<cmd>` is the subcommand. `sync`,
 `refresh` and `hooks status` succeed without a request, and `path`, `git`, `hooks install`,
 `hooks remove`, `decisions` and `decide` refuse with their own lines ([errors.md](errors.md)).
 
@@ -738,7 +738,16 @@ none of them. The checks that need no project config — title, tags, links,
 assignee, related ids and the whole `--sections` file — run before the
 request, with the messages above; the status, whether `--waits-on` has a
 blocked role, and the ids `--relate`/`--waits-on` name the server answers.
-`-e` is not supported in cloud mode yet. When `YMAN_ACTOR` is set and names
+With `-e`, the editor is resolved before any request, then a temp file named
+`yman-add-<pid>-<nanos>-<n>.md` (created exclusively, mode 0600 on unix)
+holding the `t.md` git mode would write is opened. A failed editor removes it
+with `editor exited with status N; task not added`, as git mode removes the
+new folder. Text that does not parse keeps the file: the note
+`note: your text is kept in <path>` prints on stderr, then
+`t.md invalid after edit: <why>; task not added`. Otherwise the edited title
+and body go in the one `POST`; a request failure keeps the file and prints
+the note before the error. Apart from the editor, no failure removes it, and
+the note prints whenever the file still exists. When `YMAN_ACTOR` is set and names
 neither the token actor's handle nor one of its aliases, the first write
 prints `warning: YMAN_ACTOR "<v>" ignored in cloud mode; acting as <handle>`
 once. A note the server sends prints on stderr as `<level>: <message>`, in
@@ -768,9 +777,11 @@ snapshots it. When nothing changed, it prints
 
 In cloud mode `edit` reads the task with
 `GET /projects/<KEY>/tasks/<id>`, writes `render_md(title, body)` into a temp
-file named `yman-edit-<id>-<pid>-<nanos>-<n>.md` — created exclusively, mode
+file named `yman-edit-<label>-<pid>-<nanos>-<n>.md` — created exclusively, mode
 0600 on unix, exactly as under `comment -e`, and opened in the editor by the
-same rules — then parses the title and body and sends at most one `PATCH` to
+same rules. `<label>` is the id with every character other than an ASCII
+letter, digit or `-` replaced by `_`, cut to 40 characters. It then parses the
+title and body and sends at most one `PATCH` to
 the id as typed with only what changed: `title` when the cleaned title differs
 from the read one, `body_md` (edge newlines trimmed) and `base_rev` (the read
 `rev`) when the trimmed body differs. `base_rev` guards only the body, so a
@@ -778,9 +789,9 @@ title-only edit carries no revision. Nothing changed prints `no changes` and
 sends no `PATCH`. Otherwise the answer prints `edited <id>  <dir>` (the
 server's display id, or `edited <id>` without a folder), or `no changes` when
 the server reports `changes: {}`, then the notes on stderr. The temp file is
-removed only on success. From the moment it exists, every failure keeps it and
-prints `note: your text is kept in <path>` on stderr before the error, which
-keeps its exit code: a failed editor
+removed only on success. From the moment it exists, no failure removes it,
+and when the file still exists `note: your text is kept in <path>` prints on
+stderr before the error, which keeps its exit code: a failed editor
 (`editor exited with status N; file left as is`), text that does not parse
 (`t.md invalid after edit: <why>`, without git mode's advice), and any request
 error. When the body changed on the server after the read, the server refuses
@@ -1110,7 +1121,19 @@ task the server cannot find is `task <id> not found`, exit 4. A comment over
 256 KB is refused by the server (`comment is longer than 256 KB`, exit 1); a
 request body over 4 MiB is refused earlier, before validation, as
 `413 payload_too_large` (`payload too large, at most 4194304 bytes`, exit 1).
-`-e` is not supported in cloud mode yet.
+
+With `-e`, the task is read first, so an unknown id is `task <id> not found`,
+exit 4, before the editor opens; the editor is resolved before that read. It
+opens a temp file named `yman-comment-<label>-<pid>-<nanos>-<n>.md` (created
+exclusively, mode 0600), where `<label>` is the id with every character other
+than an ASCII letter, digit or `-` replaced by `_`, cut to 40 characters. Git
+mode's editor rules apply: a failed editor removes the file with
+`editor exited with status N; comment not added`, empty text is
+`empty comment`, and unreadable text keeps the file with
+`cannot read the comment from <path>: <why>; the file is kept` (no note; the
+line names the path). The trimmed text is posted; a request failure keeps the
+file and prints `note: your text is kept in <path>` before the error. A
+successful comment removes the file.
 
 ### `decide`
 

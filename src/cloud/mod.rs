@@ -970,14 +970,6 @@ mod tests {
         None
     }
 
-    /// The interim line keeps naming the action for `add -e` and
-    /// `comment -e`, both Slice 23.
-    #[cfg(feature = "cloud")]
-    const STILL_REFUSED: &[(&str, &[&str])] = &[
-        ("add -e", &["add", "-e", "T"]),
-        ("comment -e", &["comment", "1", "-e"]),
-    ];
-
     /// Commands with a cloud arm: their names stay in the exhaustive set
     /// below, but `dispatch` must not run (it would ask the network).
     #[cfg(feature = "cloud")]
@@ -1057,14 +1049,6 @@ mod tests {
             }
         }
 
-        #[cfg(feature = "cloud")]
-        for (name, argv) in STILL_REFUSED {
-            let cli = Cli::try_parse_from(["yman"].iter().copied().chain(argv.iter().copied()))
-                .unwrap_or_else(|e| panic!("{name}: {e}"));
-            let got = dispatch(&target, cli.cmd).map_err(|e| e.to_string());
-            assert_eq!(got, Err(refusal_line(name)), "{name}");
-        }
-
         let command = Cli::command();
         let names: BTreeSet<&str> = command
             .get_subcommands()
@@ -1079,9 +1063,9 @@ mod tests {
     }
 
     /// `docs/errors.md` must name exactly the commands the default build still
-    /// refuses; otherwise the interim line drifts every slice. Both sides come
-    /// from `TABLE`, `SERVED` and `answer`, so serving or refusing a command
-    /// changes the expectation without a hand copy.
+    /// refuses; otherwise the interim line drifts every slice. The expectation
+    /// comes from `TABLE`, `SERVED` and `answer`, so serving or refusing a
+    /// command changes it without a hand copy.
     #[cfg(feature = "cloud")]
     #[test]
     fn the_interim_line_names_every_refused_command() {
@@ -1121,18 +1105,13 @@ mod tests {
         }
 
         // Every command `dispatch` refuses with the interim line: the plain
-        // arms (neither served nor answered by `answer`) plus `STILL_REFUSED`.
-        let mut expected: BTreeSet<String> = STILL_REFUSED
+        // arms (neither served nor answered by `answer`).
+        let expected: BTreeSet<String> = TABLE
             .iter()
-            .map(|(name, _)| name.to_string())
+            .map(|(name, _)| *name)
+            .filter(|name| !SERVED.contains(name) && answer(name).is_none())
+            .map(str::to_string)
             .collect();
-        expected.extend(
-            TABLE
-                .iter()
-                .map(|(name, _)| *name)
-                .filter(|name| !SERVED.contains(name) && answer(name).is_none())
-                .map(str::to_string),
-        );
 
         assert_eq!(
             named_in(list, &commands),

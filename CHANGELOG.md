@@ -9,6 +9,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `yman add -e` and `comment -e` work in cloud mode; when the request fails, your text is kept
+  in a temp file whose path is printed.
 - `yman cat` works in cloud mode, streaming the attachment from the server byte for byte.
 - `yman edit` works in cloud mode: one `PATCH` with the changed fields; when the body changed on
   the server meanwhile, the edit is refused and your text is kept in a temp file whose path is
@@ -20,7 +22,7 @@ under [Releasing](README.md#releasing) in the README.
 - `yman tags rename`, `tags rm` and `state set` work in cloud mode: one request per write; the
   tag edits print one line with the number of tasks changed instead of git mode's per-task lines.
 - `yman comment` (`-m` or stdin) and `yman rm` work in cloud mode: one request per write, git
-  mode's lines and confirmation rules; `comment -e` is not supported in cloud mode yet.
+  mode's lines and confirmation rules.
 - `yman set` works in cloud mode: one `PATCH` per call with its own `Idempotency-Key`, git mode's
   change lines, and the server's notes on stderr.
 - `yman start`, `done`, `cancel`, `reopen`, `move` and `prio` work in cloud mode: one request per

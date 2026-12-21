@@ -41,9 +41,10 @@ const POKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest `429` wait the client takes on itself, cloud §4.
 const MAX_RETRY_AFTER: u64 = 10;
 
-/// What one [`Client::call`] sends: a read with its query, a write with its
-/// method, body, content type and `Idempotency-Key`, or an attachment
-/// download. The key lives here so every attempt of that call reuses it.
+/// What one request through [`Client::exchange`] sends: a read with its
+/// query, a write with its method, body, content type and `Idempotency-Key`,
+/// or an attachment download. The key lives here so every attempt of that
+/// call reuses it.
 enum Req<'a> {
     Read(&'a [(&'a str, String)]),
     Write {
@@ -330,19 +331,7 @@ impl Client {
                     .header("Content-Type", *content_type)
                     .header("Idempotency-Key", *key)
                     .body(*body);
-                match request {
-                    // A transfer gets its longer timeout per request; the
-                    // agent's default stays at the ordinary one.
-                    Ok(request) => {
-                        let request = self
-                            .agent
-                            .configure_request(request)
-                            .timeout_global(Some(req.timeout()))
-                            .build();
-                        self.agent.run(request)
-                    }
-                    Err(e) => Err(ureq::Error::Http(e)),
-                }
+                self.run_with_timeout(request, req)
             }
             Req::Download => {
                 let request = ureq::http::Request::builder()
@@ -350,18 +339,28 @@ impl Client {
                     .uri(url)
                     .header("Authorization", format!("Bearer {}", self.token))
                     .body(());
-                match request {
-                    Ok(request) => {
-                        let request = self
-                            .agent
-                            .configure_request(request)
-                            .timeout_global(Some(req.timeout()))
-                            .build();
-                        self.agent.run(request)
-                    }
-                    Err(e) => Err(ureq::Error::Http(e)),
-                }
+                self.run_with_timeout(request, req)
             }
+        }
+    }
+
+    /// Run one configured request with its own timeout. A transfer gets its
+    /// longer one per request; the agent's default stays at the ordinary one.
+    fn run_with_timeout<B: ureq::AsSendBody>(
+        &self,
+        request: Result<ureq::http::Request<B>, ureq::http::Error>,
+        req: &Req<'_>,
+    ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+        match request {
+            Ok(request) => {
+                let request = self
+                    .agent
+                    .configure_request(request)
+                    .timeout_global(Some(req.timeout()))
+                    .build();
+                self.agent.run(request)
+            }
+            Err(e) => Err(ureq::Error::Http(e)),
         }
     }
 
@@ -1083,11 +1082,7 @@ mod tests {
             }
             keys
         });
-        let target = Target {
-            url: format!("http://{addr}"),
-            project: "LGT".to_string(),
-            leftover: false,
-        };
+        let target = target(addr);
         let client = Client::with_token(&target, "ymc_test".to_string()).unwrap();
         // The first `send` would ask GET /auth/me for the YMAN_ACTOR check.
         client.actor_checked.set(true);

@@ -124,6 +124,8 @@ pub(super) fn run(target: &Target, a: IdArgs) -> Result<()> {
 
 /// Keep the temp file, name it on stderr when it still exists, and return the
 /// original error untouched: `main` prints it, and its exit code survives.
+/// Called by [`run`], `cloud::add::edit_in_editor` and
+/// `cloud::comment::from_editor`.
 pub(super) fn kept(tmp: TempFile, err: anyhow::Error) -> anyhow::Error {
     let path = tmp.keep();
     if path.exists() {
@@ -134,7 +136,7 @@ pub(super) fn kept(tmp: TempFile, err: anyhow::Error) -> anyhow::Error {
 
 /// The id as a temp file label: ASCII alphanumerics and `-` kept, every other
 /// char an `_`, at most 40 chars.
-fn safe_label(id: &str) -> String {
+pub(super) fn safe_label(id: &str) -> String {
     id.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || c == '-' {
