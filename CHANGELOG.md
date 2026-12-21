@@ -9,6 +9,9 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `yman edit` works in cloud mode: one `PATCH` with the changed fields; when the body changed on
+  the server meanwhile, the edit is refused and your text is kept in a temp file whose path is
+  printed.
 - `yman log` works in cloud mode: one line per event, newest first, with the time and the actor
   where git mode prints the commit hash.
 - `yman attach` and `detach` work in cloud mode; files over the server's limit are refused

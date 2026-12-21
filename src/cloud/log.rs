@@ -144,11 +144,13 @@ fn feed(target: &Target, n: usize) -> Result<()> {
 }
 
 /// The `/actors?disabled=true` read, only when a printed line names a uuid:
-/// an `actor_id`, or an `assignee_id` value of a printed update.
+/// an `actor_id` of an event, or an `assignee_id` value of a printed update.
+/// A commit line prints no actor, so its `actor_id` counts for nothing.
 fn actor_names(client: &Client, items: &[Item]) -> Result<HashMap<String, String>> {
-    let needed = items
-        .iter()
-        .any(|item| item.actor_id.is_some() || !item.assignee_ids.is_empty());
+    let needed = items.iter().any(|item| {
+        !matches!(item.line, Line::Commit { .. })
+            && (item.actor_id.is_some() || !item.assignee_ids.is_empty())
+    });
     if !needed {
         return Ok(HashMap::new());
     }
@@ -579,6 +581,37 @@ mod tests {
             render(&items[0], &HashMap::new()),
             "2ce4b20 task(5): add \"X\""
         );
+    }
+
+    /// A git project's log is commit lines only: none of them prints an
+    /// actor, so the run must not spend a request on `/actors`.
+    #[test]
+    fn a_commit_only_log_reads_no_actors() {
+        let entry = LogEntry {
+            at: DateTime::parse_from_rfc3339("2026-12-21T09:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+            actor_id: Some("a1".to_string()),
+            actor_raw: None,
+            kind: None,
+            changes: Value::Null,
+            commit: Some("2ce4b20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string()),
+            subject: Some("task(5): add \"X\"".to_string()),
+        };
+        let (items, _) = walk_log(&[entry], "5", None, 20, &HashMap::new());
+
+        // A port that was bound and dropped refuses the connection, so a
+        // read would fail instead of answering an empty map.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let target = Target {
+            url: format!("http://{addr}"),
+            project: "LGT".to_string(),
+            leftover: false,
+        };
+        let client = Client::with_token(&target, "ymc_test".to_string()).unwrap();
+        assert!(actor_names(&client, &items).unwrap().is_empty());
     }
 
     #[test]

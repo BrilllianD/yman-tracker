@@ -132,9 +132,9 @@ support; reinstall without --no-default-features: cargo install yman-tracker`, e
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
 silent and exits 0, a detection error included. The default build serves `status`, `login`, `ls`,
 `show`, `plan`, `log`, `tags`, `state`, `add`, `set`, `start`, `done`, `move`, `cancel`, `reopen`,
-`prio`, `rm`, `attach`, `detach`, `comment`, `tags rename`, `tags rm` and `state set` from the
-server (see their sections below; the tag edits, `state set`, `attach` and `detach` write through
-the server), and refuses `init`, `edit`, `cat`, `add -e` and `comment -e`
+`prio`, `rm`, `attach`, `detach`, `comment`, `edit`, `tags rename`, `tags rm` and `state set` from
+the server (see their sections below; the tag edits, `state set`, `attach` and `detach` write
+through the server), and refuses `init`, `cat`, `add -e` and `comment -e`
 with `yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
 exceptions; `<cmd>` is the subcommand or the flag form `add -e` and `comment -e`. `sync`,
 `refresh` and `hooks status` succeed without a request, and `path`, `git`, `hooks install`,
@@ -759,6 +759,29 @@ commits nothing and **does not revert the user's text**; the next `sync`
 snapshots it. When nothing changed, it prints
 `no changes` and commits nothing. A changed title re-slugs the folder with
 `git mv`.
+
+In cloud mode `edit` reads the task with
+`GET /projects/<KEY>/tasks/<id>`, writes `render_md(title, body)` into a temp
+file named `yman-edit-<id>-<pid>-<nanos>-<n>.md` — created exclusively, mode
+0600 on unix, exactly as under `comment -e`, and opened in the editor by the
+same rules — then parses the title and body and sends at most one `PATCH` to
+the id as typed with only what changed: `title` when the cleaned title differs
+from the read one, `body_md` (edge newlines trimmed) and `base_rev` (the read
+`rev`) when the trimmed body differs. `base_rev` guards only the body, so a
+title-only edit carries no revision. Nothing changed prints `no changes` and
+sends no `PATCH`. Otherwise the answer prints `edited <id>  <dir>` (the
+server's display id, or `edited <id>` without a folder), or `no changes` when
+the server reports `changes: {}`, then the notes on stderr. The temp file is
+removed only on success. From the moment it exists, every failure keeps it and
+prints `note: your text is kept in <path>` on stderr before the error, which
+keeps its exit code: a failed editor
+(`editor exited with status N; file left as is`), text that does not parse
+(`t.md invalid after edit: <why>`, without git mode's advice), and any request
+error. When the body changed on the server after the read, the server refuses
+the whole patch and the command fails with
+`<id> changed on the server while you were editing`, exit 1, the user's text
+left in the file the note names. A task the server moved prints
+`note: <id> moved to <KEY>-<local id>` right after the read.
 
 ### `set` (and `start`, `done`, `move`, `cancel`, `reopen`, `prio`)
 

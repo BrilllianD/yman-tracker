@@ -484,6 +484,21 @@ pub fn encode(segment: &str) -> String {
     out
 }
 
+/// The server's `409 body_conflict` (api §8.3): the body changed after the
+/// `base_rev` the edit read, so nothing in the patch was applied. `edit`
+/// recognises it by downcast and prints its own line; the message is the
+/// server's.
+#[derive(Debug)]
+pub struct BodyConflict(pub String);
+
+impl std::fmt::Display for BodyConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for BodyConflict {}
+
 /// The server's error envelope, cloud §7 / api §3.
 #[derive(Deserialize)]
 struct Envelope {
@@ -573,6 +588,7 @@ pub fn error_for(
             Some(secs) => anyhow!("too many requests to {url}; retry in {secs} s"),
             None => anyhow!("{}", error.message),
         },
+        "body_conflict" => BodyConflict(error.message).into(),
         _ => anyhow!("{}", error.message),
     }
 }
@@ -740,6 +756,30 @@ mod tests {
             assert_eq!(err.to_string(), want_message, "{status} {body}");
             assert_eq!(exit_code_for(&err), want_exit, "{status} {body}");
         }
+    }
+
+    /// The `409 body_conflict` keeps its own type, so `edit` can replace the
+    /// server's message with the line the spec pins down; the message and exit
+    /// code are otherwise the server's.
+    #[test]
+    fn a_body_conflict_keeps_the_servers_message() {
+        let err = error_for(
+            "https://t.example.test",
+            "LGT",
+            Some("14"),
+            409,
+            &envelope(
+                "body_conflict",
+                "the body changed after base_rev",
+                r#"{"rev":8,"body_md":"theirs","changed_by":null}"#,
+            ),
+        );
+        assert_eq!(
+            err.downcast_ref::<BodyConflict>().map(|e| e.0.as_str()),
+            Some("the body changed after base_rev")
+        );
+        assert_eq!(err.to_string(), "the body changed after base_rev");
+        assert_eq!(exit_code_for(&err), exit::ERROR);
     }
 
     /// Only an attachment transfer gets the 10-minute budget: an ordinary write

@@ -17,18 +17,14 @@ fn cloud_interim_refusal_sends_no_request() {
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![]);
 
-    let out = fx
-        .cloud(&plain, &stub)
-        .args(["edit", "1"])
-        .output()
-        .unwrap();
+    let out = fx.cloud(&plain, &stub).args(["init"]).output().unwrap();
 
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     assert_eq!(stdout(&out), "");
     assert_eq!(
         stderr(&out),
         format!(
-            "error: yman edit is not supported in cloud mode by yman {} yet\n",
+            "error: yman init is not supported in cloud mode by yman {} yet\n",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -4831,6 +4827,43 @@ fn detail_reply(body: String) -> Reply {
     }
 }
 
+/// A `200` detail for task `id`: title `title`, the body whose raw JSON text
+/// is `body_json`, folder `5.<id>.fix-login`, at revision `rev`.
+fn edit_detail(id: &str, title: &str, body_json: &str, rev: i64) -> Reply {
+    let row = server_row(
+        id,
+        "LGT",
+        title,
+        "todo",
+        5,
+        "feature",
+        &format!("5.{id}.fix-login"),
+    );
+    let body = detail_json(row).replace(r#""body_md":"""#, &format!(r#""body_md":"{body_json}""#));
+    detail_reply(with_extra(body, &format!(r#","rev":{rev}"#)))
+}
+
+/// The server's `409 body_conflict` answer: the body changed after the
+/// `base_rev` an edit read, and nothing was applied.
+fn body_conflict() -> Reply {
+    Reply::Json {
+        status: 409,
+        headers: vec![],
+        body: r#"{"error":{"code":"body_conflict","message":"the body changed after base_rev","details":{"rev":8,"body_md":"theirs","changed_by":null,"changed_at":"2026-12-21T10:05:00Z"}}}"#.to_string(),
+    }
+}
+
+/// The names of the editor temp files in `dir`, sorted.
+fn temp_files(dir: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("yman-edit-"))
+        .collect();
+    names.sort();
+    names
+}
+
 /// One `GET /api/v1/projects/LGT/tasks/<id>/log?limit=<limit>` with `reply`.
 fn log_get(id: &str, limit: usize, reply: Reply) -> Exchange {
     Exchange::new(
@@ -6373,6 +6406,9 @@ fn cloud_key_check_every_write_keeps_one_key_per_call() {
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     std::fs::write(plain.join("shot.png"), b"png\n").unwrap();
+    let edit_tmp = fx.tmp.path().join("edit-key-tmp");
+    std::fs::create_dir_all(&edit_tmp).unwrap();
+    let edit_editor = fx.editor_writing("ed-key", "# x\n\nbody\n");
     let bulk_changes = [DONE_CHANGES.to_string(), DONE_CHANGES.to_string()];
     let rows: Vec<(&[&str], Vec<Exchange>, Exchange)> = vec![
         (
@@ -6384,6 +6420,15 @@ fn cloud_key_check_every_write_keeps_one_key_per_call() {
             &["set", "14", "--title", "x"],
             vec![],
             patch_14(patched(r#"{"title":["Old","x"]}"#, false, "")),
+        ),
+        (
+            &["edit", "14"],
+            vec![task_get("14", edit_detail("14", "Old", "old", 3))],
+            patch_14(patched(
+                r#"{"title":["Old","x"],"body_md":[null,null]}"#,
+                false,
+                "",
+            )),
         ),
         (
             &["done", "14"],
@@ -6448,7 +6493,13 @@ fn cloud_key_check_every_write_keeps_one_key_per_call() {
         once_script.push(success);
         let once = Stub::start(once_script);
 
-        let out = fx.cloud(&plain, &retried).args(argv).output().unwrap();
+        let out = fx
+            .cloud(&plain, &retried)
+            .env("EDITOR", &edit_editor)
+            .env("TMPDIR", &edit_tmp)
+            .args(argv)
+            .output()
+            .unwrap();
         assert_eq!(out.status.code(), Some(0), "{argv:?}: {}", stderr(&out));
         assert_eq!(stderr(&out), "", "{argv:?}");
         let seen = retried.seen();
@@ -6461,7 +6512,13 @@ fn cloud_key_check_every_write_keeps_one_key_per_call() {
         assert_eq!(seen[reads_len].body, seen[reads_len + 1].body, "{argv:?}");
         first_keys.push(first);
 
-        let plain_out = fx.cloud(&plain, &once).args(argv).output().unwrap();
+        let plain_out = fx
+            .cloud(&plain, &once)
+            .env("EDITOR", &edit_editor)
+            .env("TMPDIR", &edit_tmp)
+            .args(argv)
+            .output()
+            .unwrap();
         assert_eq!(
             plain_out.status.code(),
             Some(0),
@@ -6977,4 +7034,398 @@ fn cloud_detach_unknown_name_matches_git() {
     assert_eq!(stdout(&out), "");
     assert_eq!(stderr(&out), "error: task 1 not found\n");
     assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_edit_sends_title_body_and_base_rev() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("edit-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let editor = fx.editor_writing("ed-edit", "# Fix logout\n\nnew body\n");
+    let row = server_row(
+        "1",
+        "LGT",
+        "Fix logout",
+        "todo",
+        5,
+        "feature",
+        "5.1.fix-logout",
+    );
+    let stub = Stub::start(vec![
+        task_get("1", edit_detail("1", "Fix login", "old", 7)),
+        patch(
+            "1",
+            patched_with(
+                &row,
+                r#"{"title":["Fix login","Fix logout"],"body_md":[null,null]}"#,
+                false,
+                "",
+            ),
+        ),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["edit", "1"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "edited 1  5.1.fix-logout\n");
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].method, "GET");
+    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks/1");
+    assert_eq!(seen[1].method, "PATCH");
+    assert_eq!(
+        seen[1].body,
+        br#"{"title":"Fix logout","body_md":"new body","base_rev":7}"#.to_vec()
+    );
+    assert!(temp_files(&tmpdir).is_empty());
+}
+
+#[test]
+fn cloud_edit_body_only_sends_no_title() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("edit-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let editor = fx.editor_writing("ed-body", "# Fix login\n\nnew body\n");
+    let stub = Stub::start(vec![
+        task_get("1", edit_detail("1", "Fix login", "old", 7)),
+        patch(
+            "1",
+            patched_with(
+                &server_row(
+                    "1",
+                    "LGT",
+                    "Fix login",
+                    "todo",
+                    5,
+                    "feature",
+                    "5.1.fix-login",
+                ),
+                r#"{"body_md":[null,null]}"#,
+                false,
+                "",
+            ),
+        ),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["edit", "1"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "edited 1  5.1.fix-login\n");
+    assert_eq!(stderr(&out), "");
+    assert_eq!(
+        stub.seen()[1].body,
+        br#"{"body_md":"new body","base_rev":7}"#.to_vec()
+    );
+    assert!(temp_files(&tmpdir).is_empty());
+}
+
+#[test]
+fn cloud_edit_title_only_sends_no_base_rev() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("edit-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let editor = fx.editor_writing("ed-title", "# Fix logout\n\nold\n");
+    let stub = Stub::start(vec![
+        task_get("1", edit_detail("1", "Fix login", "old", 7)),
+        patch(
+            "1",
+            patched_with(
+                &server_row(
+                    "1",
+                    "LGT",
+                    "Fix logout",
+                    "todo",
+                    5,
+                    "feature",
+                    "5.1.fix-logout",
+                ),
+                r#"{"title":["Fix login","Fix logout"]}"#,
+                false,
+                "",
+            ),
+        ),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["edit", "1"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "edited 1  5.1.fix-logout\n");
+    assert_eq!(stderr(&out), "");
+    assert_eq!(stub.seen()[1].body, br#"{"title":"Fix logout"}"#.to_vec());
+    assert!(temp_files(&tmpdir).is_empty());
+}
+
+#[test]
+fn cloud_edit_without_changes_sends_no_patch() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    // The fixture's default EDITOR is `true`: it touches nothing.
+    for editor in [
+        None,
+        Some(fx.editor_writing("ed-same", "# Fix login\n\nold\n\n")),
+    ] {
+        let tmpdir = fx.tmp.path().join("edit-tmp");
+        std::fs::create_dir_all(&tmpdir).unwrap();
+        let stub = Stub::start(vec![task_get("1", edit_detail("1", "Fix login", "old", 7))]);
+        let mut cmd = fx.cloud(&plain, &stub);
+        cmd.env("TMPDIR", &tmpdir);
+        if let Some(editor) = &editor {
+            cmd.env("EDITOR", editor);
+        }
+        let out = cmd.args(["edit", "1"]).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "no changes\n");
+        assert_eq!(stderr(&out), "");
+        assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+        assert!(temp_files(&tmpdir).is_empty());
+    }
+
+    // Git mode prints the same line when the editor changes nothing.
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let git = fx.yman(&fx.a).args(["edit", "1"]).output().unwrap();
+    assert!(git.status.success(), "{}", stderr(&git));
+    assert_eq!(stdout(&git), "no changes\n");
+}
+
+#[test]
+fn cloud_edit_editor_failure_keeps_the_text() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("edit-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let stub = Stub::start(vec![task_get("1", edit_detail("1", "Fix login", "old", 7))]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", "false")
+        .env("TMPDIR", &tmpdir)
+        .args(["edit", "1"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    let kept = temp_files(&tmpdir);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].starts_with("yman-edit-1-"), "{}", kept[0]);
+    let path = tmpdir.join(&kept[0]);
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "note: your text is kept in {}\nerror: editor exited with status 1; file left as is\n",
+            path.display()
+        )
+    );
+    assert_eq!(fx.read(&path), "# Fix login\n\nold\n");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_edit_invalid_text_keeps_it() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("edit-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let editor = fx.editor_writing("ed-invalid", "no heading\n");
+    let stub = Stub::start(vec![task_get("1", edit_detail("1", "Fix login", "old", 7))]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["edit", "1"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    let kept = temp_files(&tmpdir);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let path = tmpdir.join(&kept[0]);
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "note: your text is kept in {}\nerror: t.md invalid after edit: t.md must start with \"# Title\"\n",
+            path.display()
+        )
+    );
+    assert_eq!(fx.read(&path), "no heading\n");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_edit_body_conflict_keeps_the_text() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("edit-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let editor = fx.editor_writing("ed-conflict", "# Fix login\n\nmy edit\n");
+    let stub = Stub::start(vec![
+        task_get("1", edit_detail("1", "Fix login", "old", 7)),
+        patch("1", body_conflict()),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["edit", "1"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    let kept = temp_files(&tmpdir);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    let path = tmpdir.join(&kept[0]);
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "note: your text is kept in {}\nerror: 1 changed on the server while you were editing\n",
+            path.display()
+        )
+    );
+    assert_eq!(fx.read(&path), "# Fix login\n\nmy edit\n");
+    assert_eq!(
+        stub.seen()[1].body,
+        br#"{"body_md":"my edit","base_rev":7}"#.to_vec()
+    );
+}
+
+#[test]
+fn cloud_edit_unknown_id_exits_4() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("edit-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let stub = Stub::start(vec![task_get("9", not_found("9"))]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("TMPDIR", &tmpdir)
+        .args(["edit", "9"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "error: task 9 not found\n");
+    assert!(temp_files(&tmpdir).is_empty());
+}
+
+#[test]
+fn cloud_edit_without_editor_sends_nothing() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("VISUAL", "")
+        .env("EDITOR", "")
+        .args(["edit", "1"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: no terminal for vi; set $EDITOR, or use yman set 1 --body / --body-file\n"
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_edit_prints_notes_and_a_moved_id() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let tmpdir = fx.tmp.path().join("edit-tmp");
+    std::fs::create_dir_all(&tmpdir).unwrap();
+    let editor = fx.editor_writing("ed-moved", "# Fix logout\n\nnew body\n");
+    let detail_row = server_row(
+        "4",
+        "OPS",
+        "Fix login",
+        "todo",
+        5,
+        "feature",
+        "5.4.fix-login",
+    );
+    let detail = with_extra(
+        detail_json(detail_row).replace(r#""body_md":"""#, r#""body_md":"old""#),
+        r#","rev":7"#,
+    );
+    let row = server_row(
+        "4",
+        "OPS",
+        "Fix logout",
+        "todo",
+        5,
+        "feature",
+        "5.4.fix-logout",
+    );
+    let stub = Stub::start(vec![
+        task_get("9", detail_reply(detail)),
+        patch(
+            "9",
+            patched_with(
+                &row,
+                r#"{"title":["Fix login","Fix logout"],"body_md":[null,null]}"#,
+                false,
+                r#"{"level":"note","message":"folder moved"}"#,
+            ),
+        ),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["edit", "9"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "edited OPS-4  5.4.fix-logout\n");
+    assert_eq!(stderr(&out), "note: 9 moved to OPS-4\nnote: folder moved\n");
+    assert_eq!(
+        stub.seen()[0].path_and_query,
+        "/api/v1/projects/LGT/tasks/9"
+    );
+    assert!(temp_files(&tmpdir).is_empty());
 }
