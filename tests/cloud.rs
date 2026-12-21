@@ -1429,6 +1429,4 @@ fn cloud_key_check_insecure_file_is_left_alone() {
     assert!(err.contains(&path), "{err}");
     assert!(!err.contains("ymc_ours"), "{err}");
     assert!(!err.contains("ymc_other"), "{err}");
-    // Restore a readable mode so the tempdir cleans up.
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
