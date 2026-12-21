@@ -20,9 +20,10 @@ Second and third reviews are paused.
 
 ## Next
 1. P2: slice 6 done (083aecc, 9f88a04, fix 13d6c72, F2 follow-up 4a10073; re-review
-   `2026-12-21-cloud-f-s6-rereview.md`). Slice 7 (loopback stub, one task W4): plan
-   `2026-12-21-cloud-f-s7-plan.md`; implementer running, report `...-f-s7-task1-report.md`.
-   Then gate, push, reviewer, then slice 8 (client, exit 5, cloud status, #117).
+   `2026-12-21-cloud-f-s6-rereview.md`). Slice 7 (loopback stub) done: 69f788f + fix aabadb1, pushed, gates green;
+   findings `2026-12-21-cloud-f-s7-findings.md` (F3 port reuse accepted); scoped re-review running.
+   Slice 8 (client, exit 5, cloud status, #117): map `...-f-s8-plan-map.md`, designer writing
+   `2026-12-21-cloud-f-s8-plan.md`. Implementers start after the slice 7 re-review.
 2. Ask the user U4 (token storage) before slice 9, U8 (git-mode refusal wording for `login` and
    `init --cloud`) before slices 10 and 24, U9 (inbox subcommand `read`) before slice 25.
 3. At the end: a merge of feat/cloud into main approved by the user, then release 0.13.0.
