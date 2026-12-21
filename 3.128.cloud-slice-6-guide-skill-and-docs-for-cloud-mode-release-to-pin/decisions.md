@@ -14,3 +14,11 @@ why: repo rule caps after_help at six lines; no test pins the body lines
 evidence: measured: rg 'Bodies without' tests is empty
 result: open
 
+## 2026-12-21T20:41:53Z — Bronnikov Aleksandr
+
+phase: -
+decision: Slice 26 key check lints docs/errors.md against every bail!/anyhow! literal in src/cloud and the cloud refusals in src/main.rs, by fixed fragments between {} placeholders
+why: a hand list of pinned strings drifts; the source is the authority and fragments match the <placeholder> form of errors.md
+evidence: inferred: rg over src/cloud found ~80 literals, a few undocumented (e.g. 'cannot read the current directory')
+result: open
+
