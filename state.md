@@ -45,7 +45,9 @@ Second and third reviews are paused.
    Slice 23a closed: e2293f5, 859111d; review approved, three minor findings (docs temp-file name,
    "when the file still exists", stale TempFile comment) folded into the 23b plan.
    Slice 21 Task 1 (cloud cat) implementer running (report `...-f-s21-task1-report.md`).
-   Slice 23b designer writing `...-f-s23b-plan.md`.
+   Slice 23b plan written (`...-f-s23b-plan.md`, ΣW 5; STILL_REFUSED deleted, drift test kept;
+   assumptions accepted). Runs after slice 21's review. Slice 24 must move or delete
+   `cloud_interim_refusal_sends_no_request` when it serves `init`.
    Slice 23 split (ΣW 6) into 23a (cloud edit, ΣW 5, Depends on 22) and 23b (add -e, comment -e,
    ΣW 3); rulings in `...-f-s23-design-notes.md`; 23a plan written (`...-f-s23a-plan.md`, ΣW 5;
    assumptions accepted: server body_md from a 409 is not shown; PATCH goes to the id as typed).
