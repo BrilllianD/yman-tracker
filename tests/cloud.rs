@@ -2376,6 +2376,138 @@ fn cloud_show_an_empty_id_is_not_sent() {
     assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks?ids=5");
 }
 
+/// A git-mode `--json` answer with the three cloud keys added to its last
+/// task object, `due` and `estimate_minutes` null and `url` built from the
+/// stub base.
+fn with_cloud_keys(git: &str, url: &str) -> String {
+    let trimmed = git.trim_end_matches('\n');
+    let at = trimmed.rfind('}').expect("a task object");
+    let (head, tail) = trimmed.split_at(at);
+    format!("{head},\"due\":null,\"estimate_minutes\":null,\"url\":\"{url}/tasks/LGT-1\"{tail}\n")
+}
+
+#[test]
+fn cloud_read_parity_with_git_mode_for_one_task() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a)
+        .args(["add", "Fix login", "-p", "2", "-t", "ui", "--type", "bug"])
+        .assert()
+        .success();
+    // No `-m`: the task closes without a comment, so the stub below carries
+    // none either.
+    fx.yman(&fx.a)
+        .args(["set", "1", "--status", "done"])
+        .assert()
+        .success();
+
+    let git_ls = fx
+        .yman(&fx.a)
+        .args(["ls", "-a", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(git_ls.status.code(), Some(0), "{}", stderr(&git_ls));
+    let git_show = fx
+        .yman(&fx.a)
+        .args(["show", "1", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(git_show.status.code(), Some(0), "{}", stderr(&git_show));
+
+    // The server's answer is built from git mode's own values, so the only
+    // difference left between the two outputs is the cloud keys. The times go
+    // back out with a non-zero offset: a time not normalised to UTC differs.
+    let shown: serde_json::Value = serde_json::from_str(&stdout(&git_show)).unwrap();
+    let text = |key: &str| shown[key].as_str().expect(key).to_string();
+    let offset = |hours: i32, ts: &str| {
+        chrono::DateTime::parse_from_rfc3339(ts)
+            .unwrap()
+            .with_timezone(&chrono::FixedOffset::east_opt(hours * 3600).unwrap())
+            .to_rfc3339()
+    };
+    let created = offset(3, &text("created"));
+    let updated = offset(3, &text("updated"));
+    let closed = offset(2, &text("closed_at"));
+    let dir = text("dir");
+    let body = serde_json::to_string(&text("body")).unwrap();
+    let attachments = shown["attachments"].as_array().unwrap().len();
+    let comments = shown["discussion"].as_array().unwrap().len();
+
+    let row = server_row("1", "LGT", "Fix login", "done", 2, "bug", &dir)
+        .replace(r#""tags":[]"#, r#""tags":["ui"]"#)
+        .replace(
+            r#""created_at":"2026-11-23T20:23:33Z""#,
+            &format!(r#""created_at":"{created}""#),
+        )
+        .replace(
+            r#""updated_at":"2026-11-23T20:23:33Z""#,
+            &format!(r#""updated_at":"{updated}""#),
+        )
+        .replace(r#""closed_at":null"#, &format!(r#""closed_at":"{closed}""#))
+        .replace(
+            r#""comment_count":0"#,
+            &format!(r#""comment_count":{comments}"#),
+        )
+        .replace(
+            r#""attachment_count":0"#,
+            &format!(r#""attachment_count":{attachments}"#),
+        );
+    let ls_body = format!(r#"{{"tasks":[{row}]}}"#);
+    let detail = detail_json(row)
+        .replace(r#""body_md":"""#, &format!(r#""body_md":{body}"#))
+        .replace(
+            r#""comment_total":0"#,
+            &format!(r#""comment_total":{comments}"#),
+        );
+    let stub = Stub::start(vec![
+        Exchange::new(
+            "GET",
+            "/api/v1/projects/LGT/tasks?all=true",
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body: ls_body,
+            },
+        ),
+        Exchange::new(
+            "GET",
+            "/api/v1/projects/LGT/tasks/1",
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body: detail,
+            },
+        ),
+    ]);
+
+    let cloud_ls = fx
+        .cloud(&plain, &stub)
+        .args(["ls", "-a", "--json"])
+        .output()
+        .unwrap();
+    let cloud_show = fx
+        .cloud(&plain, &stub)
+        .args(["show", "1", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(cloud_ls.status.code(), Some(0), "{}", stderr(&cloud_ls));
+    assert_eq!(stderr(&cloud_ls), "");
+    assert_eq!(cloud_show.status.code(), Some(0), "{}", stderr(&cloud_show));
+    assert_eq!(stderr(&cloud_show), "");
+    assert_eq!(
+        stdout(&cloud_ls),
+        with_cloud_keys(&stdout(&git_ls), &stub.url())
+    );
+    assert_eq!(
+        stdout(&cloud_show),
+        with_cloud_keys(&stdout(&git_show), &stub.url())
+    );
+    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+}
+
 #[test]
 fn cloud_show_task_server_error_exits_5() {
     let fx = common::Fx::new();
@@ -2784,6 +2916,58 @@ fn cloud_state_empty_prints_the_git_note() {
     assert_eq!(
         stderr(&out),
         "note: no project state yet; write one with yman state set -m <text>\n"
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_tags_server_error_exits_5() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tags",
+        Reply::Json {
+            status: 503,
+            headers: vec![],
+            body: "<html><body>Internal Server Error</body></html>".into(),
+        },
+    )]);
+
+    let out = fx.cloud(&plain, &stub).arg("tags").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!("error: {} failed (503)\n", stub.url())
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_state_server_error_exits_5() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/state",
+        Reply::Json {
+            status: 503,
+            headers: vec![],
+            body: "<html><body>Internal Server Error</body></html>".into(),
+        },
+    )]);
+
+    let out = fx.cloud(&plain, &stub).arg("state").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!("error: {} failed (503)\n", stub.url())
     );
     assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 }
