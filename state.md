@@ -42,6 +42,10 @@ Second and third reviews are paused.
    Slice 20 (attach, detach) plan written (`...-f-s20-plan.md`, 1 task, ΣW 5; designer assumptions
    accepted: cloud skips the 5 MiB warning, new limit messages as in the plan). Implementer running
    (report `...-f-s20-task1-report.md`).
+   Slice 22 (cloud log) plan written (`...-f-s22-plan.md`, 2 tasks, ΣW 5), runs after slice 20's
+   review. Assumptions accepted: `log <id>` reads /tasks/<id>/log, `log` reads /events with paging;
+   line = `<UTC at>  <actor>  <subject>`; one line per event (yman-cloud.md:221 example conflicts
+   with the :278 table; the example is likely wrong, raise with the server owner).
    Server yman #103 filed (tag ops return changed ids; until then cloud prints a count line).
    Constraints amended: Idempotency-Key per `send` call, not per Client (server 422 on reuse).
    Open server question: no `url` in CLI row; CLI builds `<url>/tasks/<KEY>-<n>`. Server #101 handles.
