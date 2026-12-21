@@ -30,3 +30,11 @@ why: rustls reports handshake and certificate failures as io::Error InvalidData;
 evidence: inferred: ureq-3.5.2 src/error.rs From<io::Error>; rustls conn io wrapping
 result: open
 
+## 2026-12-21T04:44:13Z — Bronnikov Aleksandr
+
+phase: -
+decision: classify stays a pure free function; the proxy suffix is appended by Client::failure
+why: the plan pins fn classify(e: &ureq::Error) -> Failure, and proxy host:port lives on the client built in Client::new
+evidence: inferred: src/cloud/client.rs:149-157 wraps classify; unit tests call classify directly
+result: open
+
