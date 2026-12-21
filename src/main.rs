@@ -65,6 +65,15 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         };
     }
 
+    // `init --cloud` names its own target (cloud §6.5): no detection, no git
+    // process, and the file is written only after the local checks and the
+    // server reads pass.
+    if let Cmd::Init(a) = &cli.cmd
+        && let (Some(url), Some(project)) = (&a.cloud, &a.project)
+    {
+        return cloud::init_cloud(url, project);
+    }
+
     // The hooks run `refresh --quiet` in every checkout, including repos with
     // no tracker (a global `core.hooksPath`), and `--quiet` promises silence.
     let quiet_refresh = matches!(&cli.cmd, Cmd::Refresh(a) if a.quiet);

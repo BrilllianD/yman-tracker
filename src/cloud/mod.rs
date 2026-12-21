@@ -347,6 +347,27 @@ pub fn missing_var_note(err: &anyhow::Error) -> Option<&'static str> {
     )
 }
 
+/// `init --cloud`: its flags name the target, so `main` answers it before
+/// detection: no `.yman.toml` is read and no git process runs.
+#[cfg(feature = "cloud")]
+pub fn init_cloud(url: &str, project: &str) -> Result<()> {
+    init::run_cloud(url, project)
+}
+
+/// Without the feature there is no server to check and nothing to write: the
+/// §2.4 refusal is built from the flags alone.
+#[cfg(not(feature = "cloud"))]
+pub fn init_cloud(url: &str, project: &str) -> Result<()> {
+    Err(refuse(
+        &Target {
+            url: url.to_string(),
+            project: project.to_string(),
+            leftover: false,
+        },
+        "init",
+    ))
+}
+
 /// Answer every cloud command. The table is exhaustive on purpose: a new
 /// command must decide what cloud mode does with it (cloud §9.2 rule 4).
 pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
@@ -923,6 +944,64 @@ mod tests {
         assert_eq!(half_set(false, true), Some(NOTE_PROJECT_ONLY));
         assert_eq!(half_set(true, true), None);
         assert_eq!(half_set(false, false), None);
+    }
+
+    fn init_error(args: &[&str]) -> clap::error::Error {
+        Cli::try_parse_from(["yman", "init"].iter().copied().chain(args.iter().copied()))
+            .unwrap_err()
+    }
+
+    #[test]
+    fn init_project_needs_cloud() {
+        for args in [
+            &["--project", "LGT"][..],
+            &["--cloud", "https://t.example.com"][..],
+        ] {
+            let err = init_error(args);
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::MissingRequiredArgument,
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn init_cloud_conflicts_with_git_flags() {
+        for flag in [
+            &["--offline"][..],
+            &["--hooks"][..],
+            &["--remote", "x"][..],
+            &["--id-scheme", "seq"][..],
+            &["--author", "x"][..],
+            &["--refresh", "manual"][..],
+            &["--autosync", "push"][..],
+        ] {
+            let mut args = vec!["--cloud", "https://t.example.com", "--project", "LGT"];
+            args.extend_from_slice(flag);
+            let err = init_error(&args);
+            assert_eq!(
+                err.kind(),
+                clap::error::ErrorKind::ArgumentConflict,
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn init_rejects_an_empty_project() {
+        let err = init_error(&["--cloud", "https://t.example.com", "--project", ""]);
+        assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
+    }
+
+    #[cfg(not(feature = "cloud"))]
+    #[test]
+    fn init_cloud_without_the_feature_refuses() {
+        let err = init_cloud("https://t.example.test", "LGT").unwrap_err();
+        assert_eq!(
+            format!("error: {err:#}"),
+            format!("error: {}", refusal_line("init"))
+        );
     }
 
     #[cfg(not(feature = "cloud"))]

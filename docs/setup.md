@@ -49,6 +49,13 @@ yman init --offline           # no network at all
 | `--hooks` | also run `hooks install` |
 | `--refresh <lazy\|manual>` | the refresh policy, stored as git config `yman.refresh`; default `lazy` |
 | `--autosync <off\|push>` | push after every change, stored as git config `yman.autosync`; unset means `off` |
+| `--cloud <URL> --project <KEY>` | use the cloud tracker at `URL` for project `KEY`: check it, then write `.yman.toml` |
+
+**Cloud mode.** `yman init --cloud <URL> --project <KEY>` skips the git tracker entirely: it
+checks the URL, refuses a repository that still has a `.yman` entry (`.yman holds a git-mode
+tracker; it is converted on the server, not by init --cloud`), then checks the server and writes
+`.yman.toml`. Without `--cloud`, `init` is the git-mode command above; `--cloud` conflicts with
+the git-only flags. Details: [commands.md §4](commands.md#init).
 
 Remote resolution happens first. With both an `origin` and `--remote`, the
 existing `origin` wins. `--remote` is ignored, with a warning when its URL

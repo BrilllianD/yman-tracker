@@ -11,6 +11,9 @@ under [Releasing](README.md#releasing) in the README.
 
 - `yman init` works in cloud mode: it checks the token and the project on the server and prints
   a short summary; it writes nothing.
+- `yman init --cloud <url> --project <KEY>` points a repository at a cloud tracker: it checks the
+  server and the token, then writes `.yman.toml`; it refuses in a repository that has a `.yman`
+  tracker or a different `.yman.toml`.
 - `yman add -e` and `comment -e` work in cloud mode; when the request fails, your text is kept
   in a temp file whose path is printed.
 - `yman cat` works in cloud mode, streaming the attachment from the server byte for byte.
@@ -45,9 +48,8 @@ under [Releasing](README.md#releasing) in the README.
   tracker, select the cloud backend; this build refuses it with exit 1 instead of falling back to
   git mode.
 - The `cloud` cargo feature, on by default, adds `ureq` (rustls with the platform certificate
-  verifier) and `serde_json`; with it a cloud configuration answers `yman <cmd> is not supported
-  in cloud mode by yman <version> yet` until the commands land. `--no-default-features` keeps the
-  old dependency set and its built-without-cloud-support refusal.
+  verifier) and `serde_json`. `--no-default-features` keeps the old dependency set and its
+  built-without-cloud-support refusal.
 - Cloud mode: `yman status` and `status --json` report the backend, server version, project,
   acting actor and per-status task counts from the server; a server that cannot be reached or
   answers `5xx` exits 5, a code git mode never produces.

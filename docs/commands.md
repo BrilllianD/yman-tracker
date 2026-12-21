@@ -663,6 +663,37 @@ count for a status the project does not list is not included. The git-mode flags
 ignored. A failed request prints its error with no summary and keeps its exit code: 1 for
 `project_not_found` or `git_project`, 5 when the server is unreachable or answers 5xx.
 
+`yman init --cloud <URL> --project <KEY>` names its cloud target directly and is answered before
+backend detection. It runs these checks in order, sending no request and writing nothing until all
+pass:
+
+1. the URL must be `https://<host>[:<port>]`, with `http` accepted only for `localhost` and
+   `127.0.0.1`; otherwise `invalid --cloud: url "<v>" is not https://<host>[:<port>] (http is
+   allowed only for localhost and 127.0.0.1)`;
+2. the repository the walk reaches must have no `.yman` entry, a linked work tree's main checkout
+   included; otherwise `.yman holds a git-mode tracker; it is converted on the server, not by
+   init --cloud`;
+3. an existing `.yman.toml` must select `backend = "cloud"` with exactly this URL and project;
+   otherwise `<path> already exists and selects another backend, url or project; edit or remove it
+   first`. Other keys in the file are allowed.
+
+An identical `.yman.toml` is accepted and left byte for byte: the three reads still run and the
+summary still prints, but no note. Otherwise, once the reads succeed, the file is created with
+`create_new`:
+
+```toml
+backend = "cloud"
+url = "<URL>"
+project = "<KEY>"
+```
+
+Then `note: wrote <path>; commit it so every clone uses cloud mode` follows on stderr. The file
+goes to the repository root, or to the current directory outside one; a linked work tree writes
+into its own root. `YMAN_URL` and `YMAN_PROJECT` are not consulted. `--cloud` conflicts with the
+git-only flags at the clap level (usage error, exit 2), and the server errors are those of plain
+cloud `init`. Even a converted clone that still has a left-over `.yman` is refused; plain
+`yman init` repairs that clone.
+
 ### `add`
 
 Mints an id (see [storage.md §8](storage.md#8-id-schemes)), validates the status

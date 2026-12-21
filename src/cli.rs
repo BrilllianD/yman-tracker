@@ -192,6 +192,12 @@ pub struct InitArgs {
     /// Push task commits to origin after every change
     #[arg(long, value_name = "WHEN")]
     pub autosync: Option<AutosyncPolicy>,
+    /// Use the cloud tracker at URL: check it, then write .yman.toml
+    #[arg(long, value_name = "URL", requires = "project", conflicts_with_all = ["id_scheme", "author", "remote", "offline", "hooks", "refresh", "autosync"])]
+    pub cloud: Option<String>,
+    /// Project key on the cloud server (with --cloud)
+    #[arg(long, value_name = "KEY", requires = "cloud", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub project: Option<String>,
 }
 
 #[derive(Args, Debug)]
