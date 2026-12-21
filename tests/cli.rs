@@ -8739,15 +8739,33 @@ fn guide_needs_no_repository() {
     assert!(expected.lines().count() <= 74, "agents.md must stay short");
 }
 
-/// The README and the skill repeat the exit codes, and the repo CLAUDE.md rule
-/// moves an exit code on every agent surface; either file losing exit 5 fails.
+/// The README and the skill repeat the exit codes and the advice that goes with
+/// them, and the repo CLAUDE.md rule moves an exit code on every agent surface;
+/// either file losing exit 5, or the advice, fails.
 #[test]
 fn agent_surfaces_list_exit_5() {
     let row = "| `5` | cloud mode only: the server could not be reached or answered `5xx` |";
-    for name in ["README.md", "skills/yman/SKILL.md"] {
+    let surfaces: [(&str, &[&str]); 2] = [
+        (
+            "README.md",
+            &[
+                "check with `ls` or `show` whether the first try landed.",
+                "Git mode never exits 5.",
+            ],
+        ),
+        (
+            "skills/yman/SKILL.md",
+            &["check with `ls -q` or `show` that the first try did not land."],
+        ),
+    ];
+    for (name, phrases) in surfaces {
         let text =
             std::fs::read_to_string(format!("{}/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
         assert!(text.contains(row), "{name}");
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        for phrase in phrases {
+            assert!(flat.contains(phrase), "{name}: {phrase}");
+        }
     }
 }
 

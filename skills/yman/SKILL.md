@@ -263,7 +263,7 @@ go to stderr. There is no colour.
 | `4` | no task has that id (`task <id> not found`) |
 | `5` | cloud mode only: the server could not be reached or answered `5xx` |
 
-Two consequences worth planning for:
+Consequences worth planning for:
 
 - While a merge is unresolved, **every** mutating command exits 3, not just
   `sync`. Reading still works.
