@@ -30,8 +30,8 @@ Second and third reviews are paused.
    Slice 17 CLOSED: e5074a2 (add reads real server write row: no project_key), f4c8a8c (cloud set,
    one PATCH); review approved, minor test F1/F2 folded into slice 18. Server bug filed: server yman
    #102 (write row lacks project_key; moved note never prints until fixed).
-   Slice 18: dc39780 (tests), 8fda286 (cloud verbs/move/prio/bulk), fix d5bd5a8; review approved,
-   scoped re-review running. Slice 19 split (ΣW 6) into 19a (comment, rm; designer writing
+   Slice 18: dc39780 (tests), 8fda286 (cloud verbs/move/prio/bulk), fix d5bd5a8; CLOSED, re-review approved (F6 stub realism -> 19a),
+   Slice 19 split (ΣW 6) into 19a (comment, rm; designer writing
    `...-f-s19a-plan.md`) and 19b (tags/state writes + key check); rulings in `...-f-s19-design-notes.md`.
    Server yman #103 filed (tag ops return changed ids; until then cloud prints a count line).
    Constraints amended: Idempotency-Key per `send` call, not per Client (server 422 on reuse).
