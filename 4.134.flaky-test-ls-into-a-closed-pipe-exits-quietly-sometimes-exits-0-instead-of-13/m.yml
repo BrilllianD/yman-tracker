@@ -1,10 +1,11 @@
-status: doing
+status: done
 tags:
 - test
 assignee: claude-code
 created: 2026-12-21T04:15:45Z
-updated: 2026-12-21T04:17:35Z
+updated: 2026-12-21T04:19:37Z
 attachments: []
 links: []
 related: []
 type: bug
+closed: 2026-12-21T04:19:37Z
