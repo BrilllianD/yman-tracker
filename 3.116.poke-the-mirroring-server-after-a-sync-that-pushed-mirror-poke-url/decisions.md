@@ -46,3 +46,11 @@ why: the literal any-2xx mutation still fails a 500 answer, so the plan's named 
 evidence: measured: cargo test --test cloud a_poke_answered_500_warns_and_sync_exits_0 red under any-response-success, green on revert
 result: open
 
+## 2026-12-21T14:05:22Z — Bronnikov Aleksandr
+
+phase: -
+decision: Task 2 adds a fourth cloud scenario, a_poke_answered_200_warns, beyond the plan's three: the 500 scenario cannot see a 2xx mutation
+why: The plan's 500 case only catches 'any response is success'; under an '(200..300) is success' mutation the 500 test stays green, so 'only 202 is success' needs a 2xx that is not 202 to be pinned (Task 1 concern)
+evidence: measured: with poke mutated to (200..300).contains(&status), a_poke_answered_500_warns_and_sync_exits_0 passed and a_poke_answered_200_warns failed
+result: open
+
