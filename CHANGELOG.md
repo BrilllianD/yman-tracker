@@ -26,6 +26,9 @@ under [Releasing](README.md#releasing) in the README.
 - Cloud mode: `yman status` and `status --json` report the backend, server version, project,
   acting actor and per-status task counts from the server; a server that cannot be reached or
   answers `5xx` exits 5, a code git mode never produces.
+- Cloud mode reads the token from `YMAN_TOKEN`, else from `$XDG_CONFIG_HOME/yman/credentials.toml`
+  (one table per server url); the file is refused when group or others can access it, and a
+  missing token fails before any request.
 
 ## [0.12.0] - 2026-12-20
 

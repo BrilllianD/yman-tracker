@@ -135,6 +135,29 @@ with `yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, 
 exceptions; `<cmd>` is the subcommand and `<version>` the yman version. `status` is not refused:
 it answers from the server (see [`status`](#status)).
 
+### Token
+
+Cloud commands send a token, taken from the first source that has one:
+
+1. `YMAN_TOKEN`, when set and non-empty. The file is never opened then, even if it is insecure
+   or malformed.
+2. The `token` of the table named exactly by the target `url` in
+   `$XDG_CONFIG_HOME/yman/credentials.toml`, or `~/.config/yman/credentials.toml` when
+   `XDG_CONFIG_HOME` is unset, empty or not absolute. There is one table per server url:
+
+   ```toml
+   ["https://tracker.example.com"]
+   token = "ymc_..."
+   ```
+
+   A missing table, an entry without `token` and `token = ""` all count as no token.
+
+With neither source the command fails before any request with
+`no token for <url>; set YMAN_TOKEN or run: yman login`, exit 1. On Unix the file must be private:
+any of the bits `0o077` set is refused with `<path> is readable by others; run: chmod 600 <path>`
+before the file is read; other platforms have no such check. `yman login` writes this file (a later
+slice).
+
 ## 2. Commit messages
 
 Every mutation commits immediately. The user's own hooks (possibly under

@@ -362,32 +362,49 @@ fn cloud_status_json_keeps_the_git_keys() {
     assert_eq!(stderr(&out), "");
 }
 
+/// Write `<HOME>/.config/yman/credentials.toml` with `text` and `mode`.
+fn write_credentials(fx: &common::Fx, text: &str, mode: u32) {
+    let dir = fx.home().join(".config").join("yman");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("credentials.toml");
+    std::fs::write(&file, text).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+}
+
+fn credentials_path(fx: &common::Fx) -> String {
+    fx.home()
+        .join(".config")
+        .join("yman")
+        .join("credentials.toml")
+        .display()
+        .to_string()
+}
+
+fn assert_bearer(stub: &Stub, token: &str) {
+    let seen = stub.seen();
+    assert!(!seen.is_empty(), "no request recorded");
+    for request in &seen {
+        assert!(
+            request
+                .headers
+                .contains(&("authorization".to_string(), format!("Bearer {token}"))),
+            "{request:?}"
+        );
+    }
+}
+
 #[test]
-fn cloud_status_without_token_sends_no_authorization() {
+fn cloud_status_without_token_sends_no_request() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![
-        Exchange::new(
-            "GET",
-            "/api/v1/meta",
-            Reply::Json {
-                status: 200,
-                headers: vec![],
-                body: r#"{"server_version":"0.4.0"}"#.into(),
-            },
-        ),
-        Exchange::new(
-            "GET",
-            "/api/v1/auth/me",
-            Reply::Json {
-                status: 401,
-                headers: vec![],
-                body: r#"{"error":{"code":"unauthenticated","message":"no token","details":{}}}"#
-                    .into(),
-            },
-        ),
-    ]);
+    let stub = Stub::start(vec![]);
 
     let out = fx
         .cloud(&plain, &stub)
@@ -401,19 +418,224 @@ fn cloud_status_without_token_sends_no_authorization() {
     assert_eq!(
         stderr(&out),
         format!(
+            "error: no token for {}; set YMAN_TOKEN or run: yman login\n",
+            stub.url()
+        )
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_status_rejected_token_is_not_authenticated() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        meta_answer(),
+        Exchange::new(
+            "GET",
+            "/api/v1/auth/me",
+            Reply::Json {
+                status: 401,
+                headers: vec![],
+                body: r#"{"error":{"code":"unauthenticated","message":"no token","details":{}}}"#
+                    .into(),
+            },
+        ),
+    ]);
+
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
             "error: not authenticated at {}; set YMAN_TOKEN or run: yman login\n",
             stub.url()
         )
     );
-    let seen = stub.seen();
-    assert_eq!(seen.len(), 2, "{seen:?}");
-    assert!(
-        seen.iter().all(|request| !request
-            .headers
-            .iter()
-            .any(|(name, _)| name == "authorization")),
-        "{seen:?}"
+    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+    assert_bearer(&stub, "ymc_test");
+}
+
+#[test]
+fn cloud_status_reads_the_credentials_file() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = status_stub();
+    write_credentials(
+        &fx,
+        &format!(
+            "[\"https://other.example.test\"]\ntoken = \"ymc_other\"\n\n[\"{}\"]\ntoken = \"ymc_file\"\n",
+            stub.url()
+        ),
+        0o600,
     );
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env_remove("YMAN_TOKEN")
+        .arg("status")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), status_text(&stub.url()));
+    assert_eq!(stderr(&out), "");
+    assert_bearer(&stub, "ymc_file");
+}
+
+#[test]
+fn cloud_yman_token_wins_over_the_file() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = status_stub();
+    write_credentials(
+        &fx,
+        &format!(
+            "[\"https://other.example.test\"]\ntoken = \"ymc_other\"\n\n[\"{}\"]\ntoken = \"ymc_file\"\n",
+            stub.url()
+        ),
+        0o600,
+    );
+
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), status_text(&stub.url()));
+    assert_eq!(stderr(&out), "");
+    assert_bearer(&stub, "ymc_test");
+}
+
+#[test]
+fn cloud_file_without_this_url_has_no_token() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+    write_credentials(
+        &fx,
+        "[\"https://other.example.test\"]\ntoken = \"ymc_other\"\n",
+        0o600,
+    );
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env_remove("YMAN_TOKEN")
+        .arg("status")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: no token for {}; set YMAN_TOKEN or run: yman login\n",
+            stub.url()
+        )
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_credentials_readable_by_others_are_refused() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let path = credentials_path(&fx);
+
+    for mode in [0o640, 0o604, 0o620, 0o602] {
+        let stub = Stub::start(vec![]);
+        write_credentials(&fx, "", mode);
+        let out = fx
+            .cloud(&plain, &stub)
+            .env_remove("YMAN_TOKEN")
+            .arg("status")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{mode:o} {}", stderr(&out));
+        assert_eq!(stdout(&out), "", "{mode:o}");
+        assert_eq!(
+            stderr(&out),
+            format!("error: {path} is readable by others; run: chmod 600 {path}\n"),
+            "{mode:o}"
+        );
+        assert!(stub.seen().is_empty(), "{mode:o}: {:?}", stub.seen());
+    }
+
+    // 0600 is accepted and read.
+    let stub = status_stub();
+    write_credentials(
+        &fx,
+        &format!("[\"{}\"]\ntoken = \"ymc_file\"\n", stub.url()),
+        0o600,
+    );
+    let out = fx
+        .cloud(&plain, &stub)
+        .env_remove("YMAN_TOKEN")
+        .arg("status")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), status_text(&stub.url()));
+    assert_bearer(&stub, "ymc_file");
+}
+
+#[cfg(unix)]
+#[test]
+fn cloud_yman_token_skips_an_insecure_file() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = status_stub();
+    write_credentials(
+        &fx,
+        &format!("[\"{}\"]\ntoken = \"ymc_file\"\n", stub.url()),
+        0o644,
+    );
+
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), status_text(&stub.url()));
+    assert_eq!(stderr(&out), "");
+    assert_bearer(&stub, "ymc_test");
+}
+
+#[test]
+fn cloud_malformed_credentials_do_not_leak_the_token() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+    let path = credentials_path(&fx);
+    write_credentials(
+        &fx,
+        &format!("[\"{}\"]\ntoken = \"ymc_secret\n", stub.url()),
+        0o600,
+    );
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env_remove("YMAN_TOKEN")
+        .arg("status")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    let err = stderr(&out);
+    assert!(
+        err.starts_with(&format!("error: invalid {path}: ")),
+        "{err}"
+    );
+    assert!(!err.contains("ymc_secret"), "{err}");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
 }
 
 #[test]
@@ -427,6 +649,7 @@ fn cloud_refused_connection_exits_5() {
         .yman(&plain)
         .env("YMAN_URL", &url)
         .env("YMAN_PROJECT", "LGT")
+        .env("YMAN_TOKEN", "ymc_test")
         .arg("status")
         .output()
         .unwrap();
@@ -667,6 +890,7 @@ fn cloud_proxy_failure_names_the_proxy() {
         .yman(&plain)
         .env("YMAN_URL", "https://t.example.test")
         .env("YMAN_PROJECT", "LGT")
+        .env("YMAN_TOKEN", "ymc_test")
         .env("HTTPS_PROXY", &proxy)
         .arg("status")
         .output()

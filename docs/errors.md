@@ -207,6 +207,11 @@ commit.
 | the cloud server answers `5xx` (never retried) | `<url> failed (<status>): <message>`, or `<url> failed (<status>)` when the body is not the error envelope (a proxy's HTML page is not printed) — exit 5 |
 | a TLS certificate or handshake failure | `cannot reach <url>: <why>` — exit 1 |
 | the cloud server answers `401` | `not authenticated at <url>; set YMAN_TOKEN or run: yman login` — exit 1 |
+| no token in `YMAN_TOKEN` or the credentials file | `no token for <url>; set YMAN_TOKEN or run: yman login` — exit 1, sent before any request |
+| the credentials file has a bit of `0o077` set | `<path> is readable by others; run: chmod 600 <path>` — exit 1; Unix only, any of the bits `0o077`, checked before the file is read |
+| the credentials file cannot be read (metadata or read failure other than not-found) | `cannot read <path>: <io error>` — exit 1 |
+| the credentials file is not valid TOML | `invalid <path>: <first line of the TOML error>: <message>` — exit 1; the same folded line as `.yman.toml` |
+| a credentials entry for the url is not a table, or its `token` is not a string | `invalid <path>: token for <url> must be a string` — exit 1 |
 | `403` with reason `token_projects` | `this token has no access to project <KEY>` — exit 1 |
 | `403` with reason `level`, carrying `level` and `required` | `you have <level> access to project <KEY>; this needs <required>` — exit 1 |
 | `404 project_not_found` (also a project the token cannot see) | `no project <KEY> at <url>; check .yman.toml` — exit 1 |

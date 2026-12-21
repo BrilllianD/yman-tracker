@@ -11,6 +11,7 @@
 //! are unit-tested without a real wait or a real certificate.
 
 use crate::cloud::Target;
+use crate::cloud::token;
 use crate::errors::{NotFound, Unreachable};
 use anyhow::{Result, anyhow};
 use serde::Deserialize;
@@ -34,14 +35,14 @@ pub struct Client {
     /// `Target.url` as configured, never the request URL.
     url: String,
     project: String,
-    token: Option<String>,
+    token: String,
     /// `<host>:<port>` of the proxy in use, for the transport-error suffix.
     proxy: Option<String>,
 }
 
 impl Client {
     pub fn new(target: &Target) -> Result<Client> {
-        let token = std::env::var("YMAN_TOKEN").ok().filter(|v| !v.is_empty());
+        let token = token::read(&target.url)?;
         let proxy = proxy_for(&target.url)?;
         let proxy_note = proxy.as_ref().map(|p| format!("{}:{}", p.host(), p.port()));
         let config = Agent::config_builder()
@@ -137,9 +138,7 @@ impl Client {
         for (key, value) in query {
             request = request.query(*key, value);
         }
-        if let Some(token) = &self.token {
-            request = request.header("Authorization", format!("Bearer {token}"));
-        }
+        request = request.header("Authorization", format!("Bearer {}", self.token));
         request.call()
     }
 

@@ -13,6 +13,8 @@
 mod client;
 #[cfg(feature = "cloud")]
 mod status;
+#[cfg(feature = "cloud")]
+mod token;
 
 use crate::cli::Cmd;
 use anyhow::{Result, anyhow, bail};
@@ -200,12 +202,7 @@ fn resolve(start: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Resolve
 
     let display = file.display().to_string();
     let text = std::fs::read_to_string(&file).map_err(|e| anyhow!("cannot read {display}: {e}"))?;
-    let table: toml::Table = toml::from_str(&text).map_err(|e| {
-        let rendered = e.to_string();
-        let first = rendered.lines().next().unwrap_or_default();
-        let message = e.message().trim().replace('\n', "; ");
-        anyhow!("invalid {display}: {first}: {message}")
-    })?;
+    let table: toml::Table = toml::from_str(&text).map_err(|e| invalid_toml(&display, &e))?;
     let mut warnings = Vec::new();
     for key in table.keys() {
         if !matches!(key.as_str(), "backend" | "url" | "project") {
@@ -255,8 +252,17 @@ fn resolve(start: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Resolve
     }
 }
 
+/// A TOML error as the `invalid <path>: <first line>: <message>` line shared
+/// with `.yman.toml`; the parser's snippet never reaches the message.
+pub(super) fn invalid_toml(display: &str, e: &toml::de::Error) -> anyhow::Error {
+    let rendered = e.to_string();
+    let first = rendered.lines().next().unwrap_or_default();
+    let message = e.message().trim().replace('\n', "; ");
+    anyhow!("invalid {display}: {first}: {message}")
+}
+
 /// An env variable that is unset, empty or not UTF-8 counts as unset.
-fn env_var(name: &str) -> Option<String> {
+pub(super) fn env_var(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|v| !v.is_empty())
 }
 
