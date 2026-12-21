@@ -186,6 +186,76 @@ pub(super) struct Step {
     pub(super) waits_on: Vec<String>,
 }
 
+/// `GET /projects/<KEY>/tasks/<id>` (api §16.2): one task as the server
+/// stores it. `rev`, `relations`, `watching` and the other list-row fields
+/// `show` does not print are ignored, as api §16 allows.
+#[derive(Deserialize)]
+pub(super) struct Detail {
+    pub(super) local_id: String,
+    pub(super) project_key: String,
+    pub(super) title: String,
+    pub(super) status: String,
+    pub(super) priority: u8,
+    #[serde(rename = "type")]
+    pub(super) task_type: String,
+    pub(super) assignee_id: Option<String>,
+    pub(super) assignee_raw: Option<String>,
+    pub(super) tags: Vec<String>,
+    pub(super) links: Vec<String>,
+    pub(super) related: Vec<String>,
+    pub(super) related_by: Vec<String>,
+    #[serde(deserialize_with = "utc")]
+    pub(super) created_at: DateTime<Utc>,
+    #[serde(deserialize_with = "utc")]
+    pub(super) updated_at: DateTime<Utc>,
+    #[serde(default, deserialize_with = "utc_opt")]
+    pub(super) closed_at: Option<DateTime<Utc>>,
+    pub(super) attachment_count: usize,
+    #[serde(default)]
+    pub(super) dir: Option<String>,
+    pub(super) body_md: String,
+    pub(super) comments: Vec<Comment>,
+    pub(super) comment_total: usize,
+    pub(super) attachments: Vec<Attachment>,
+}
+
+/// One comment of a [`Detail`] (api §16.3): the author is a uuid, or the raw
+/// name the server could not match to an actor.
+#[derive(Deserialize)]
+pub(super) struct Comment {
+    pub(super) author_id: Option<String>,
+    pub(super) author_raw: Option<String>,
+    pub(super) body_md: String,
+    #[serde(deserialize_with = "utc")]
+    pub(super) created_at: DateTime<Utc>,
+}
+
+/// One attachment of a [`Detail`] (api §16.3), resolved like [`Comment`].
+#[derive(Deserialize)]
+pub(super) struct Attachment {
+    pub(super) name: String,
+    #[serde(deserialize_with = "utc")]
+    pub(super) added_at: DateTime<Utc>,
+    pub(super) added_by: Option<String>,
+    pub(super) added_by_raw: Option<String>,
+}
+
+/// `GET /projects/<KEY>/tasks?ids=...` (api §8.5): the details in the given
+/// order, and the ids the server could not find.
+#[derive(Deserialize)]
+pub(super) struct Details {
+    pub(super) tasks: Vec<Detail>,
+    pub(super) missing: Vec<String>,
+}
+
+/// One actor of `GET /actors?disabled=true` (api §11): `show` keeps only the
+/// uuid and the handle, to name the uuids a [`Detail`] carries.
+#[derive(Deserialize)]
+pub(super) struct ActorRef {
+    pub(super) id: String,
+    pub(super) handle: String,
+}
+
 /// An RFC 3339 timestamp as UTC, for the printers' `format_ts`.
 fn utc<'de, D: Deserializer<'de>>(d: D) -> Result<DateTime<Utc>, D::Error> {
     let text = String::deserialize(d)?;
@@ -240,6 +310,52 @@ mod tests {
             view.closed_at.as_ref().map(format_ts).as_deref(),
             Some("2026-11-24T22:00:00Z")
         );
+    }
+
+    /// api §16.2, copied from `server/src/model/task.rs`: the list-row fields
+    /// plus `dir`, `body_md`, `relations`, `related`, `related_by`,
+    /// `comments`, `comment_total`, `attachments` and `watching`. `rev`,
+    /// `relations` and `watching` are ignored; `assignee_raw` and `dir` are
+    /// null.
+    const DETAIL: &str = r##"{"id":"0f8fad5b-d9cb-469f-a165-70867728950e",
+        "project_id":"1f8fad5b-d9cb-469f-a165-70867728950e","rev":7,
+        "local_id":"14","project_key":"LGT","title":"t","status":"done",
+        "category":"done","priority":2,"type":"bug","assignee_id":"a",
+        "assignee_raw":null,"tags":["a"],"links":["bug/1"],"related":["7"],
+        "related_by":["9"],"created_at":"2026-11-23T20:23:33.5+03:00",
+        "updated_at":"2026-11-24T01:02:03Z",
+        "closed_at":"2026-11-25T00:00:00+02:00","comment_count":3,
+        "comment_total":3,"attachment_count":1,"dir":null,"body_md":"body",
+        "relations":[],"watching":false,
+        "comments":[{"id":"c1","task_id":"t","author_id":"b","author_raw":null,
+            "body_md":"one","created_at":"2026-11-24T10:00:00Z",
+            "edited_at":null}],
+        "attachments":[{"id":"a1","task_id":"t","name":"f.png","size":3,
+            "mime":"image/png","sha256":"00",
+            "added_at":"2026-11-24T09:00:00Z","added_by":"a",
+            "added_by_raw":null}]}"##;
+
+    #[test]
+    fn a_detail_parses_the_server_shape() {
+        let d: Detail = serde_json::from_str(DETAIL).unwrap();
+        assert_eq!(d.local_id, "14");
+        assert_eq!(d.project_key, "LGT");
+        assert_eq!(d.task_type, "bug");
+        assert_eq!(format_ts(&d.created_at), "2026-11-23T17:23:33Z");
+        assert_eq!(format_ts(&d.updated_at), "2026-11-24T01:02:03Z");
+        assert_eq!(
+            d.closed_at.as_ref().map(format_ts).as_deref(),
+            Some("2026-11-24T22:00:00Z")
+        );
+        assert_eq!(d.dir, None);
+        assert_eq!(d.comment_total, 3);
+        assert_eq!(format_ts(&d.comments[0].created_at), "2026-11-24T10:00:00Z");
+        assert_eq!(
+            format_ts(&d.attachments[0].added_at),
+            "2026-11-24T09:00:00Z"
+        );
+        assert_eq!(d.attachments[0].added_by.as_deref(), Some("a"));
+        assert_eq!(d.attachments[0].name, "f.png");
     }
 
     #[test]

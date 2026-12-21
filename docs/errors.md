@@ -203,7 +203,7 @@ commit.
 | `.yman.toml` that cannot be read | `cannot read <path>: <io error>` |
 | both `YMAN_URL` and `YMAN_PROJECT` set, no `.yman.toml`, in a repository with `.yman` | `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in git (.yman); unset them, or add a .yman.toml` — exit 1 |
 | a cloud configuration in a build without the `cloud` feature (`--no-default-features`) | `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet` |
-| a cloud command this build does not carry yet (interim, until every command has its cloud arm) | `yman <cmd> is not supported in cloud mode by yman <version> yet` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver`, `refresh --quiet`, `status`, `login`, `ls` and `plan`; `<cmd>` is the subcommand, `<version>` the yman version |
+| a cloud command this build does not carry yet (interim, until every command has its cloud arm) | `yman <cmd> is not supported in cloud mode by yman <version> yet` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver`, `refresh --quiet`, `status`, `login`, `ls`, `show` and `plan`; `<cmd>` is the subcommand, `<version>` the yman version |
 | the cloud server cannot be reached: connection refused, reset or failed, host not found, or a timeout (after the one retry) | `cannot reach <url>: <why>` — exit 5; `<why>` is the transport reason, and names the proxy as `(proxy <host>:<port>)` when one is in use |
 | the cloud server answers `5xx` (never retried) | `<url> failed (<status>): <message>`, or `<url> failed (<status>)` when the body is not the error envelope (a proxy's HTML page is not printed) — exit 5 |
 | a TLS certificate or handshake failure | `cannot reach <url>: <why>` — exit 1 |
@@ -227,7 +227,7 @@ commit.
 | `429 rate_limited` with `retry_after_secs` over 10, or on the second answer | `too many requests to <url>; retry in <n> s` — exit 1 |
 | a `2xx` body the client cannot parse, a `3xx` answer (never followed), or any other non-`2xx` answer that is not the error envelope | `unexpected answer from <url>; the server may be newer than this yman` — exit 1 |
 | any other server error code, or a row above missing its detail key | the server's `message` — exit 1 |
-| `404 task_not_found` | `task <sent id> not found` — exit 4, decided by the error code, never by the status |
+| `404 task_not_found`, or an id in `missing` of `show`'s `ids` request | `task <sent id> not found` — exit 4, decided by the error code, never by the status; for a `missing` id, `<sent id>` is the id as given |
 
 ### Exit-code-3 messages
 

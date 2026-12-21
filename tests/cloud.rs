@@ -1842,6 +1842,350 @@ fn cloud_plan_unknown_id_exits_4() {
     assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 }
 
+/// One task detail (api §16.2): [`server_row`] plus the detail-only keys,
+/// with no comments or attachments. A scenario that needs them replaces the
+/// empty value, so no key is written twice.
+fn detail_json(row: String) -> String {
+    with_extra(
+        row,
+        r#","assignee_id":null,"assignee_raw":null,"body_md":"","comments":[],"comment_total":0,"attachments":[],"related_by":[]"#,
+    )
+}
+
+fn actors_answer() -> Exchange {
+    Exchange::new(
+        "GET",
+        "/api/v1/actors?disabled=true",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: concat!(
+                r#"[{"id":"a1","handle":"claude","kind":"agent","#,
+                r#""display_name":"Claude","created_at":"2026-11-20T00:00:00Z","disabled_at":null},"#,
+                r#"{"id":"c1","handle":"bronnikov","kind":"human","#,
+                r#""display_name":"Bronnikov","created_at":"2026-11-20T00:00:00Z","disabled_at":null}]"#
+            )
+            .into(),
+        },
+    )
+}
+
+#[test]
+fn cloud_show_prints_the_git_text_block() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let row = server_row(
+        "14",
+        "LGT",
+        "Fix login",
+        "done",
+        2,
+        "bug",
+        "done/2.14.fix-login",
+    )
+    .replace(r#""tags":[]"#, r#""tags":["ui"]"#)
+    .replace(r#""links":[]"#, r#""links":["bug/1"]"#)
+    .replace(r#""related":[]"#, r#""related":["7"]"#)
+    .replace(r#""attachment_count":0"#, r#""attachment_count":1"#)
+    .replace(
+        r#""closed_at":null"#,
+        r#""closed_at":"2026-11-25T00:00:00Z""#,
+    );
+    let comment = concat!(
+        r#"{"author_id":"c1","author_raw":null,"body_md":"one line","#,
+        r#""created_at":"2026-11-24T10:00:00Z"}"#
+    );
+    let attachment = concat!(
+        r#"{"name":"shot.png","added_at":"2026-11-24T09:00:00Z","#,
+        r#""added_by":"a1","added_by_raw":null}"#
+    );
+    let body = detail_json(row)
+        .replace(r#""assignee_id":null"#, r#""assignee_id":"a1""#)
+        .replace(r#""body_md":"""#, r#""body_md":"Body line""#)
+        .replace(r#""comments":[]"#, &format!(r#""comments":[{comment}]"#))
+        .replace(r#""comment_total":0"#, r#""comment_total":3"#)
+        .replace(
+            r#""attachments":[]"#,
+            &format!(r#""attachments":[{attachment}]"#),
+        )
+        .replace(r#""related_by":[]"#, r#""related_by":["9"]"#);
+    let stub = Stub::start(vec![
+        Exchange::new(
+            "GET",
+            "/api/v1/projects/LGT/tasks/14?comments_last=1",
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body,
+            },
+        ),
+        actors_answer(),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["show", "14", "-n", "1"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "14  Fix login\n\
+         priority: 2   status: done   type: bug   assignee: claude   tags: ui\n\
+         created: 2026-11-23T20:23:33Z   updated: 2026-11-23T20:23:33Z   closed: 2026-11-25T00:00:00Z\n\
+         links:    bug/1\n\
+         related:  7\n\
+         related by: 9\n\
+         folder:   done/2.14.fix-login\n\
+         \n\
+         Body line\n\
+         \n\
+         attachments:\n\
+         \x20 shot.png   (added 2026-11-24T09:00:00Z by claude)\n\
+         \n\
+         discussion (last 1 of 3):\n\
+         \x20 2026-11-24T10:00:00Z — bronnikov\n\
+         \x20   one line\n"
+    );
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(
+        seen[0].path_and_query,
+        "/api/v1/projects/LGT/tasks/14?comments_last=1"
+    );
+    assert_eq!(seen[1].path_and_query, "/api/v1/actors?disabled=true");
+}
+
+#[test]
+fn cloud_show_several_ids_stop_at_the_first_missing() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let attachment = r#"[{"name":"f.png","added_at":"2026-11-24T09:00:00Z","added_by":null,"added_by_raw":"bob"}]"#;
+    let task14 = detail_json(server_row(
+        "14",
+        "LGT",
+        "Fix login",
+        "todo",
+        2,
+        "bug",
+        "2.14.fix-login",
+    ))
+    .replace(r#""assignee_raw":null"#, r#""assignee_raw":"old-name""#)
+    .replace(
+        r#""attachments":[]"#,
+        &format!(r#""attachments":{attachment}"#),
+    );
+    let task4 = detail_json(server_row(
+        "4",
+        "OPS",
+        "Deploy",
+        "doing",
+        1,
+        "chore",
+        "3.4.deploy",
+    ))
+    .replace(
+        r#""attachments":[]"#,
+        &format!(r#""attachments":{attachment}"#),
+    );
+    let task21 = detail_json(server_row(
+        "21",
+        "LGT",
+        "Last",
+        "todo",
+        3,
+        "feature",
+        "2.21.last",
+    ));
+    let body = format!(r#"{{"tasks":[{task14},{task4},{task21}],"missing":["20"]}}"#);
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tasks?ids=14%2C9%2C20%2C21",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body,
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["show", "14", "9", "14", "20", "21", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    let json: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let objects = json.as_array().expect("an array");
+    assert_eq!(objects.len(), 2, "{}", stdout(&out));
+    assert_eq!(objects[0]["id"], "14");
+    assert_eq!(objects[0]["assignee"], "old-name");
+    assert_eq!(objects[1]["id"], "OPS-4");
+    assert_eq!(objects[1]["assignee"], serde_json::Value::Null);
+    for object in objects {
+        assert_eq!(object["decisions"], 0);
+        let attachments = object["attachments"].as_array().unwrap();
+        assert_eq!(attachments.len(), 1, "{object}");
+        assert_eq!(attachments[0]["missing"], false);
+        assert_eq!(attachments[0]["by"], "bob");
+    }
+    assert_eq!(
+        stderr(&out),
+        "note: 9 moved to OPS-4\nerror: task 20 not found\n"
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(
+        seen[0].path_and_query.replace("%2C", ","),
+        "/api/v1/projects/LGT/tasks?ids=14,9,20,21"
+    );
+}
+
+#[test]
+fn cloud_show_one_found_of_two_still_prints_an_array() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let task14 = detail_json(server_row(
+        "14",
+        "LGT",
+        "Fix login",
+        "todo",
+        2,
+        "bug",
+        "2.14.fix-login",
+    ));
+    let body = format!(r#"{{"tasks":[{task14}],"missing":["20"]}}"#);
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tasks?ids=14%2C20",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body,
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["show", "14", "20", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    let json: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let objects = json.as_array().expect("an array");
+    assert_eq!(objects.len(), 1, "{}", stdout(&out));
+    assert_eq!(objects[0]["id"], "14");
+    assert_eq!(stderr(&out), "error: task 20 not found\n");
+}
+
+#[test]
+fn cloud_show_sends_101_ids_in_two_requests() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let answer = |from: usize, to: usize| {
+        let tasks: Vec<String> = (from..=to)
+            .map(|n| {
+                let id = n.to_string();
+                detail_json(server_row(
+                    &id,
+                    "LGT",
+                    &format!("Task {id}"),
+                    "todo",
+                    3,
+                    "feature",
+                    &format!("3.{id}.task-{id}"),
+                ))
+            })
+            .collect();
+        format!(r#"{{"tasks":[{}],"missing":[]}}"#, tasks.join(","))
+    };
+    let path = |from: usize, to: usize| {
+        let ids: Vec<String> = (from..=to).map(|n| n.to_string()).collect();
+        format!("/api/v1/projects/LGT/tasks?ids={}", ids.join("%2C"))
+    };
+    let stub = Stub::start(vec![
+        Exchange::new(
+            "GET",
+            &path(1, 100),
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body: answer(1, 100),
+            },
+        ),
+        Exchange::new(
+            "GET",
+            &path(101, 101),
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body: answer(101, 101),
+            },
+        ),
+    ]);
+
+    let args: Vec<String> = std::iter::once("show".to_string())
+        .chain((1..=101).map(|n| n.to_string()))
+        .collect();
+    let out = fx.cloud(&plain, &stub).args(&args).output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let blocks = stdout(&out)
+        .lines()
+        .filter(|line| {
+            line.split_once("  ")
+                .is_some_and(|(id, _)| id.parse::<usize>().is_ok())
+        })
+        .count();
+    assert_eq!(blocks, 101);
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(
+        seen[0].path_and_query.replace("%2C", ","),
+        path(1, 100).replace("%2C", ",")
+    );
+    assert_eq!(
+        seen[1].path_and_query.replace("%2C", ","),
+        path(101, 101).replace("%2C", ",")
+    );
+}
+
+#[test]
+fn cloud_show_unknown_single_id_exits_4() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tasks/99",
+        Reply::Json {
+            status: 404,
+            headers: vec![],
+            body: r#"{"error":{"code":"task_not_found","message":"no such task","details":{}}}"#
+                .into(),
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["show", "99"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "error: task 99 not found\n");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
 #[test]
 fn a_sync_that_pushed_pokes_the_mirror_once() {
     let fx = common::Fx::new();

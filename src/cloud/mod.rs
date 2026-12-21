@@ -20,6 +20,8 @@ mod ls;
 #[cfg(feature = "cloud")]
 mod plan;
 #[cfg(feature = "cloud")]
+mod show;
+#[cfg(feature = "cloud")]
 mod status;
 #[cfg(feature = "cloud")]
 mod token;
@@ -340,6 +342,9 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         Cmd::Ls(a) => ls::run(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::Ls(_) => Err(refuse(target, "ls")),
+        #[cfg(feature = "cloud")]
+        Cmd::Show(a) => show::run(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Show(_) => Err(refuse(target, "show")),
         #[cfg(feature = "cloud")]
         Cmd::Plan(a) => plan::run(target, a),
@@ -797,7 +802,7 @@ mod tests {
         // Commands with a cloud arm: their names stay in the exhaustive set
         // below, but `dispatch` must not run (it would ask the network).
         #[cfg(feature = "cloud")]
-        const SERVED: &[&str] = &["status", "login", "ls", "plan"];
+        const SERVED: &[&str] = &["status", "login", "ls", "plan", "show"];
         #[cfg(not(feature = "cloud"))]
         const SERVED: &[&str] = &[];
 

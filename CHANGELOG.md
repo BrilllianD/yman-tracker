@@ -36,6 +36,8 @@ under [Releasing](README.md#releasing) in the README.
 - Cloud mode: `yman ls` and `yman plan` answer from the server in one request each, every flag
   and `--json` included, printed as in git mode; a task moved to another project prints as
   `<KEY>-<id>`, with `note: <id> moved to <KEY>-<id>` on stderr.
+- `yman show` works in cloud mode: one request per id, or per 100 ids, printed as git mode
+  prints them; the comment and assignee names come from the server's actor list.
 
 ## [0.12.0] - 2026-12-20
 

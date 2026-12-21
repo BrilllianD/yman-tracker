@@ -132,9 +132,9 @@ support; reinstall without --no-default-features: cargo install yman-tracker`, e
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
 silent and exits 0, a detection error included. The default build refuses the remaining commands
 with `yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
-exceptions; `<cmd>` is the subcommand and `<version>` the yman version. `status`, `login`, `ls`
-and `plan` are not refused: they answer from the server (see [`status`](#status),
-[`login`](#login), [`ls`](#ls) and [`plan`](#plan)).
+exceptions; `<cmd>` is the subcommand and `<version>` the yman version. `status`, `login`, `ls`,
+`show` and `plan` are not refused: they answer from the server (see [`status`](#status),
+[`login`](#login), [`ls`](#ls), [`show`](#show) and [`plan`](#plan)).
 
 ### Token
 
@@ -368,6 +368,19 @@ unparsable chunk appearing as `{raw}`; `discussion_total` is the count before
 section is an empty array and an absent assignee is `null`, so a script never
 has to branch on a missing key. `dir` is relative to `.yman`, as in `ls --json`
 and as the text form's `folder:` line (`2.1.fix-login`).
+
+In cloud mode `show` asks the server: one `GET /projects/<KEY>/tasks/<id>` for
+one id, or `GET /projects/<KEY>/tasks?ids=<id>,...` for several, at most 100 ids
+per request and one further request for each remaining batch in order (cloud
+§6.1, api §8.5). `-n N` travels as `comments_last=N`, for the single-id and the
+`ids` form alike. At the first id the answer lists as missing the tasks before
+it are printed, then `task <id> not found`, exit 4; a later batch is not
+requested. A repeated id, or two spellings of one task, print once. The actor
+names — `assignee`, a comment's author and an attachment's `by` — come from one
+`GET /actors?disabled=true` when a detail carries a uuid: the handle is
+printed, else the raw name the server kept, else `-`. As cloud §5 lists, there
+is no ` (missing)` mark, no `decisions:` line (`decisions` in `--json` is
+always `0`), and `missing` of each JSON attachment is always `false`.
 
 ### `plan`
 
