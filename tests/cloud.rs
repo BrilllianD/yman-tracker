@@ -1642,6 +1642,55 @@ fn cloud_ls_json_adds_the_cloud_keys() {
 }
 
 #[test]
+fn cloud_ls_long_json_puts_the_cloud_keys_after_the_body() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tasks?long=true",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: concat!(
+                r#"{"tasks":["#,
+                r#"{"local_id":"14","project_key":"LGT","title":"Fix login","status":"todo","#,
+                r#""priority":2,"type":"bug","assignee":null,"tags":["ui"],"#,
+                r#""links":[],"related":[],"#,
+                r#""created_at":"2026-11-23T20:23:33Z","updated_at":"2026-11-23T20:23:33Z","#,
+                r#""closed_at":null,"comment_count":0,"attachment_count":0,"#,
+                r#""dir":"2.14.fix-login","body_md":"line"}"#,
+                r#"]}"#
+            )
+            .into(),
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["ls", "-l", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    // With `-l` the body follows `dir`, and the cloud keys follow the body, as
+    // on every other task object.
+    let expected = concat!(
+        r#"[{"id":"14","priority":2,"status":"todo","title":"Fix login","type":"bug","#,
+        r#""tags":["ui"],"assignee":null,"links":[],"related":[],"#,
+        r#""created":"2026-11-23T20:23:33Z","updated":"2026-11-23T20:23:33Z","#,
+        r#""closed_at":null,"attachments":0,"comments":0,"dir":"2.14.fix-login","#,
+        r#""body":"line","due":null,"estimate_minutes":null,"#,
+        r#""url":"URL/tasks/LGT-14"}]"#,
+        "\n"
+    )
+    .replace("URL", &stub.url());
+    assert_eq!(stdout(&out), expected);
+    assert_eq!(stderr(&out), "");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
 fn cloud_ls_unknown_status_is_the_servers_error() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
@@ -2386,6 +2435,50 @@ fn with_cloud_keys(git: &str, url: &str) -> String {
     format!("{head},\"due\":null,\"estimate_minutes\":null,\"url\":\"{url}/tasks/LGT-1\"{tail}\n")
 }
 
+/// [`with_cloud_keys`] on every object of an `ls --json` array, each keyed by
+/// the object's own id.
+fn with_cloud_keys_each(git: &str, url: &str) -> String {
+    let trimmed = git.trim_end_matches('\n');
+    let inner = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .expect("a JSON array");
+    let mut out = String::from("[");
+    let mut rest = inner;
+    loop {
+        let cut = rest.find("},{").map_or(rest.len(), |at| at + 1);
+        let obj = &rest[..cut];
+        let id = obj
+            .split_once("\"id\":\"")
+            .and_then(|(_, tail)| tail.split_once('"'))
+            .expect("an id")
+            .0;
+        let at = obj.rfind('}').expect("a task object");
+        let (head, tail) = obj.split_at(at);
+        out.push_str(head);
+        out.push_str(&format!(
+            ",\"due\":null,\"estimate_minutes\":null,\"url\":\"{url}/tasks/LGT-{id}\"{tail}"
+        ));
+        if cut == rest.len() {
+            break;
+        }
+        out.push(',');
+        rest = &rest[cut + 1..];
+    }
+    out.push_str("]\n");
+    out
+}
+
+/// The same insertion as [`with_cloud_keys`], for `plan --json`: the keys go
+/// on the last step object, which ends where `}]}` closes it, and the head
+/// object keeps none.
+fn with_cloud_keys_on_the_last_plan_step(git: &str, url: &str) -> String {
+    let trimmed = git.trim_end_matches('\n');
+    let at = trimmed.rfind("}]}").expect("the steps array");
+    let (head, tail) = trimmed.split_at(at);
+    format!("{head},\"due\":null,\"estimate_minutes\":null,\"url\":\"{url}/tasks/LGT-2\"{tail}\n")
+}
+
 #[test]
 fn cloud_read_parity_with_git_mode_for_one_task() {
     let fx = common::Fx::new();
@@ -2393,30 +2486,94 @@ fn cloud_read_parity_with_git_mode_for_one_task() {
     std::fs::create_dir_all(&plain).unwrap();
     fx.yman(&fx.a).arg("init").assert().success();
     fx.yman(&fx.a)
-        .args(["add", "Fix login", "-p", "2", "-t", "ui", "--type", "bug"])
+        .args([
+            "add",
+            "Fix login",
+            "-p",
+            "2",
+            "-t",
+            "ui",
+            "--type",
+            "bug",
+            "-m",
+            "Body line",
+            "-a",
+            "claude",
+            "--link",
+            "bug/1",
+        ])
         .assert()
         .success();
-    // No `-m`: the task closes without a comment, so the stub below carries
-    // none either.
+    // One step, so `plan` compares too: task 2 relates to task 1.
     fx.yman(&fx.a)
-        .args(["set", "1", "--status", "done"])
+        .args([
+            "add",
+            "Add login guard",
+            "-p",
+            "3",
+            "-s",
+            "doing",
+            "--relate",
+            "1",
+        ])
+        .assert()
+        .success();
+    fx.yman(&fx.a)
+        .args(["done", "1", "-m", "one line"])
         .assert()
         .success();
 
-    let git_ls = fx
-        .yman(&fx.a)
-        .args(["ls", "-a", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(git_ls.status.code(), Some(0), "{}", stderr(&git_ls));
-    let git_show = fx
-        .yman(&fx.a)
-        .args(["show", "1", "--json"])
-        .output()
-        .unwrap();
-    assert_eq!(git_show.status.code(), Some(0), "{}", stderr(&git_show));
+    // A real run leaves created, updated and closed within the same second,
+    // so the timestamps are rewritten apart by at least a minute and
+    // committed by hand before the parity run. Both tasks are rewritten:
+    // the stub below mirrors these exact values.
+    let rewrite = |id: &str, created: &str, updated: &str, closed: Option<&str>| {
+        let path = fx.task_dir(&fx.a, id).join("m.yml");
+        let text: Vec<String> = fx
+            .read(&path)
+            .lines()
+            .map(|l| {
+                if l.starts_with("created:") {
+                    format!("created: {created}")
+                } else if l.starts_with("updated:") {
+                    format!("updated: {updated}")
+                } else if l.starts_with("closed:") {
+                    closed.map_or_else(|| l.to_string(), |c| format!("closed: {c}"))
+                } else {
+                    l.to_string()
+                }
+            })
+            .collect();
+        fx.write(&path, &(text.join("\n") + "\n"));
+    };
+    rewrite(
+        "1",
+        "2026-11-23T20:23:33Z",
+        "2026-11-24T01:02:03Z",
+        Some("2026-11-25T00:00:00Z"),
+    );
+    rewrite("2", "2026-11-23T20:23:33Z", "2026-11-23T20:23:33Z", None);
+    let ydir = fx.a.join(".yman");
+    fx.git(&ydir, &["add", "-A"]);
+    fx.git(
+        &ydir,
+        &["commit", "-q", "--no-verify", "-m", "rewrite times"],
+    );
 
-    // The server's answer is built from git mode's own values, so the only
+    let git = |args: &[&str]| {
+        let out = fx.yman(&fx.a).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        out
+    };
+    let git_ls = git(&["ls", "-a", "--json"]);
+    let git_ls_long = git(&["ls", "-a", "-l", "--json"]);
+    let git_ls_text = git(&["ls", "-a"]);
+    let git_show = git(&["show", "1", "--json"]);
+    let git_show_text = git(&["show", "1"]);
+    let git_plan = git(&["plan", "1", "--json"]);
+    let git_plan_text = git(&["plan", "1"]);
+
+    // The server's answers are built from git mode's own values, so the only
     // difference left between the two outputs is the cloud keys. The times go
     // back out with a non-zero offset: a time not normalised to UTC differs.
     let shown: serde_json::Value = serde_json::from_str(&stdout(&git_show)).unwrap();
@@ -2434,9 +2591,18 @@ fn cloud_read_parity_with_git_mode_for_one_task() {
     let body = serde_json::to_string(&text("body")).unwrap();
     let attachments = shown["attachments"].as_array().unwrap().len();
     let comments = shown["discussion"].as_array().unwrap().len();
+    let comment_ts = shown["discussion"][0]["ts"]
+        .as_str()
+        .expect("a comment")
+        .to_string();
+    let comment = format!(
+        r#"{{"author_id":null,"author_raw":"Test A","body_md":"one line","created_at":"{comment_ts}"}}"#
+    );
 
     let row = server_row("1", "LGT", "Fix login", "done", 2, "bug", &dir)
+        .replace(r#""assignee":null"#, r#""assignee":"claude""#)
         .replace(r#""tags":[]"#, r#""tags":["ui"]"#)
+        .replace(r#""links":[]"#, r#""links":["bug/1"]"#)
         .replace(
             r#""created_at":"2026-11-23T20:23:33Z""#,
             &format!(r#""created_at":"{created}""#),
@@ -2454,58 +2620,88 @@ fn cloud_read_parity_with_git_mode_for_one_task() {
             r#""attachment_count":0"#,
             &format!(r#""attachment_count":{attachments}"#),
         );
-    let ls_body = format!(r#"{{"tasks":[{row}]}}"#);
-    let detail = detail_json(row)
+    let dir2 = fx.task_rel(&fx.a, "2");
+    let row2 = server_row("2", "LGT", "Add login guard", "doing", 3, "feature", &dir2)
+        .replace(r#""related":[]"#, r#""related":["1"]"#);
+    let ls_body = format!(
+        r#"{{"tasks":[{},{}]}}"#,
+        with_extra(row.clone(), &format!(r#","body_md":{body}"#)),
+        row2
+    );
+    let detail = detail_json(row.clone())
+        .replace(
+            r#""assignee_id":null,"assignee_raw":null"#,
+            r#""assignee_id":null,"assignee_raw":"claude""#,
+        )
         .replace(r#""body_md":"""#, &format!(r#""body_md":{body}"#))
+        .replace(r#""comments":[]"#, &format!(r#""comments":[{comment}]"#))
         .replace(
             r#""comment_total":0"#,
             &format!(r#""comment_total":{comments}"#),
-        );
+        )
+        .replace(r#""related_by":[]"#, r#""related_by":["2"]"#);
+    let plan_body = format!(
+        r#"{{"task":{row},"counts":[{{"status":"doing","tasks":1}}],"steps":[{}]}}"#,
+        with_extra(row2, r#","waits_on":[]"#)
+    );
+    let answer = |path_and_query: &str, body: String| {
+        Exchange::new(
+            "GET",
+            path_and_query,
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body,
+            },
+        )
+    };
     let stub = Stub::start(vec![
-        Exchange::new(
-            "GET",
-            "/api/v1/projects/LGT/tasks?all=true",
-            Reply::Json {
-                status: 200,
-                headers: vec![],
-                body: ls_body,
-            },
+        answer("/api/v1/projects/LGT/tasks?all=true", ls_body.clone()),
+        answer(
+            "/api/v1/projects/LGT/tasks?all=true&long=true",
+            ls_body.clone(),
         ),
-        Exchange::new(
-            "GET",
-            "/api/v1/projects/LGT/tasks/1",
-            Reply::Json {
-                status: 200,
-                headers: vec![],
-                body: detail,
-            },
-        ),
+        answer("/api/v1/projects/LGT/tasks?all=true", ls_body),
+        answer("/api/v1/projects/LGT/tasks/1", detail.clone()),
+        answer("/api/v1/projects/LGT/tasks/1", detail),
+        answer("/api/v1/projects/LGT/tasks/1/plan", plan_body.clone()),
+        answer("/api/v1/projects/LGT/tasks/1/plan", plan_body),
     ]);
 
-    let cloud_ls = fx
-        .cloud(&plain, &stub)
-        .args(["ls", "-a", "--json"])
-        .output()
-        .unwrap();
-    let cloud_show = fx
-        .cloud(&plain, &stub)
-        .args(["show", "1", "--json"])
-        .output()
-        .unwrap();
+    let cloud = |args: &[&str]| {
+        let out = fx.cloud(&plain, &stub).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{args:?} {}", stderr(&out));
+        assert_eq!(stderr(&out), "", "{args:?}");
+        out
+    };
+    let cloud_ls = cloud(&["ls", "-a", "--json"]);
+    let cloud_ls_long = cloud(&["ls", "-a", "-l", "--json"]);
+    let cloud_ls_text = cloud(&["ls", "-a"]);
+    let cloud_show = cloud(&["show", "1", "--json"]);
+    let cloud_show_text = cloud(&["show", "1"]);
+    let cloud_plan = cloud(&["plan", "1", "--json"]);
+    let cloud_plan_text = cloud(&["plan", "1"]);
 
-    assert_eq!(cloud_ls.status.code(), Some(0), "{}", stderr(&cloud_ls));
-    assert_eq!(stderr(&cloud_ls), "");
-    assert_eq!(cloud_show.status.code(), Some(0), "{}", stderr(&cloud_show));
-    assert_eq!(stderr(&cloud_show), "");
     assert_eq!(
         stdout(&cloud_ls),
-        with_cloud_keys(&stdout(&git_ls), &stub.url())
+        with_cloud_keys_each(&stdout(&git_ls), &stub.url())
     );
+    assert_eq!(
+        stdout(&cloud_ls_long),
+        with_cloud_keys_each(&stdout(&git_ls_long), &stub.url())
+    );
+    assert_eq!(stdout(&cloud_ls_text), stdout(&git_ls_text));
     assert_eq!(
         stdout(&cloud_show),
         with_cloud_keys(&stdout(&git_show), &stub.url())
     );
-    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+    assert_eq!(stdout(&cloud_show_text), stdout(&git_show_text));
+    assert_eq!(
+        stdout(&cloud_plan),
+        with_cloud_keys_on_the_last_plan_step(&stdout(&git_plan), &stub.url())
+    );
+    assert_eq!(stdout(&cloud_plan_text), stdout(&git_plan_text));
+    assert_eq!(stub.seen().len(), 7, "{:?}", stub.seen());
 }
 
 #[test]
