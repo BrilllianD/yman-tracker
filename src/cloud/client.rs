@@ -21,7 +21,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::cell::Cell;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, Write};
 use std::thread;
 use std::time::Duration;
 use ureq::http::Method;
@@ -41,9 +41,9 @@ const POKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest `429` wait the client takes on itself, cloud §4.
 const MAX_RETRY_AFTER: u64 = 10;
 
-/// What one [`Client::call`] sends: a read with its query, or a write with its
-/// method, body, content type and `Idempotency-Key`. The key lives here so
-/// every attempt of that call reuses it.
+/// What one [`Client::call`] sends: a read with its query, a write with its
+/// method, body, content type and `Idempotency-Key`, or an attachment
+/// download. The key lives here so every attempt of that call reuses it.
 enum Req<'a> {
     Read(&'a [(&'a str, String)]),
     Write {
@@ -55,6 +55,8 @@ enum Req<'a> {
         /// else the ordinary one.
         transfer: bool,
     },
+    /// A `GET` whose body streams to the caller, with no size limit.
+    Download,
 }
 
 impl Req<'_> {
@@ -63,6 +65,7 @@ impl Req<'_> {
             Req::Read(_) => REQUEST_TIMEOUT,
             Req::Write { transfer: true, .. } => TRANSFER_TIMEOUT,
             Req::Write { .. } => REQUEST_TIMEOUT,
+            Req::Download => TRANSFER_TIMEOUT,
         }
     }
 }
@@ -170,6 +173,29 @@ impl Client {
         )
     }
 
+    /// An attachment download: one `GET` whose body streams, unchanged and
+    /// with no size limit, into `out`. Nothing is written before a `2xx`
+    /// arrives, so every error before the first body byte leaves `out`
+    /// untouched; a transfer cut midway keeps the bytes already written and
+    /// fails as exit 5.
+    pub fn download(&self, id: &str, path: &str, out: &mut dyn Write) -> Result<()> {
+        let url = format!("{}/api/v1{path}", self.url);
+        let response = self.exchange(Some(id), &url, &Req::Download)?;
+        let mut reader = response.into_body().into_with_config().reader();
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => out.write_all(&buf[..n])?,
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                // The status arrived, so there is nothing left to retry.
+                Err(e) => return Err(self.reach(self.failure(&ureq::Error::from(e)))),
+            }
+        }
+        out.flush()?;
+        Ok(())
+    }
+
     /// The `YMAN_ACTOR` check runs once per invocation, however many writes
     /// follow.
     fn check_actor_once(&self) -> Result<()> {
@@ -214,9 +240,32 @@ impl Client {
         req: Req<'_>,
     ) -> Result<T> {
         let url = format!("{}/api/v1{path}", self.url);
+        let response = self.exchange(sent_id, &url, &req)?;
+        let status = response.status().as_u16();
+        let body = match response.into_body().read_to_string() {
+            Ok(body) => body,
+            // The status arrived, so there is nothing left to retry.
+            Err(e) => return Err(self.reach(self.failure(&e))),
+        };
+        // A `204` has no body; a caller that reads nothing (`IgnoredAny`)
+        // still expects JSON.
+        let body: &str = if status == 204 { "null" } else { &body };
+        serde_json::from_str::<T>(body).map_err(|_| unexpected(&self.url))
+    }
+
+    /// The retry loop of one request: a transport failure is retried once; a
+    /// short `429` is read as text, slept and retried once. A `2xx` comes
+    /// back with its body unread, so [`download`](Self::download) can stream
+    /// it; any other status is mapped to its error here.
+    fn exchange(
+        &self,
+        sent_id: Option<&str>,
+        url: &str,
+        req: &Req<'_>,
+    ) -> Result<ureq::http::Response<ureq::Body>> {
         let mut attempt = 1;
-        let (status, body) = loop {
-            let response = match self.transmit(&url, &req) {
+        loop {
+            let response = match self.transmit(url, req) {
                 Ok(response) => response,
                 // A failure before any response is retried once.
                 Err(e) => match self.failure(&e) {
@@ -228,6 +277,9 @@ impl Client {
                 },
             };
             let status = response.status().as_u16();
+            if (200..300).contains(&status) {
+                return Ok(response);
+            }
             let body = match response.into_body().read_to_string() {
                 Ok(body) => body,
                 // The status arrived, so there is nothing left to retry.
@@ -242,18 +294,11 @@ impl Client {
                 attempt += 1;
                 continue;
             }
-            break (status, body);
-        };
-        if (200..300).contains(&status) {
-            // A `204` has no body; a caller that reads nothing (`IgnoredAny`)
-            // still expects JSON.
-            let body: &str = if status == 204 { "null" } else { &body };
-            serde_json::from_str::<T>(body).map_err(|_| unexpected(&self.url))
-        } else if (300..400).contains(&status) {
-            // A redirect is never followed, so its body is not an answer.
-            Err(unexpected(&self.url))
-        } else {
-            Err(error_for(&self.url, &self.project, sent_id, status, &body))
+            if (300..400).contains(&status) {
+                // A redirect is never followed, so its body is not an answer.
+                return Err(unexpected(&self.url));
+            }
+            return Err(error_for(&self.url, &self.project, sent_id, status, &body));
         }
     }
 
@@ -288,6 +333,24 @@ impl Client {
                 match request {
                     // A transfer gets its longer timeout per request; the
                     // agent's default stays at the ordinary one.
+                    Ok(request) => {
+                        let request = self
+                            .agent
+                            .configure_request(request)
+                            .timeout_global(Some(req.timeout()))
+                            .build();
+                        self.agent.run(request)
+                    }
+                    Err(e) => Err(ureq::Error::Http(e)),
+                }
+            }
+            Req::Download => {
+                let request = ureq::http::Request::builder()
+                    .method(Method::GET)
+                    .uri(url)
+                    .header("Authorization", format!("Bearer {}", self.token))
+                    .body(());
+                match request {
                     Ok(request) => {
                         let request = self
                             .agent
@@ -807,6 +870,8 @@ mod tests {
             transfer: true,
         };
         assert_eq!(transfer.timeout(), Duration::from_secs(600));
+
+        assert_eq!(Req::Download.timeout(), Duration::from_secs(600));
     }
 
     /// `check_url` rejects a bad URL before the client exists, so this line is
@@ -901,6 +966,76 @@ mod tests {
         assert!(!actor_ignored("Claude", "claude", &aliases));
         assert!(!actor_ignored("CL", "claude", &aliases));
         assert!(actor_ignored("bob", "claude", &aliases));
+    }
+
+    fn target(addr: std::net::SocketAddr) -> Target {
+        Target {
+            url: format!("http://{addr}"),
+            project: "LGT".to_string(),
+            leftover: false,
+        }
+    }
+
+    /// The download reader keeps the raw bytes: `\xff` and a NUL must reach
+    /// `out` unchanged, so no string form may sit in the copy loop.
+    #[test]
+    fn download_copies_the_body_raw() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let body = b"\xff\x00\r\n\x80z".to_vec();
+        let answer = body.clone();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request).unwrap();
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+                      Content-Length: 6\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+            stream.write_all(&answer).unwrap();
+        });
+        let client = Client::with_token(&target(addr), "ymc_test".to_string()).unwrap();
+        let mut out = Vec::new();
+        client.download("1", "/x", &mut out).unwrap();
+        server.join().unwrap();
+        assert_eq!(out, body);
+    }
+
+    /// A body cut short of its `Content-Length` exits 5, keeps the bytes
+    /// already written, and is not retried: a retry would restart the file.
+    #[test]
+    fn a_cut_download_exits_5() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request).unwrap();
+            stream
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\nabcd",
+                )
+                .unwrap();
+            drop(stream);
+            std::thread::sleep(Duration::from_millis(200));
+            listener.set_nonblocking(true).unwrap();
+            let second = listener.accept();
+            assert!(second.is_err(), "the client retried after the body bytes");
+        });
+        let client = Client::with_token(&target(addr), "ymc_test".to_string()).unwrap();
+        let mut out = Vec::new();
+        let err = client.download("1", "/x", &mut out).unwrap_err();
+        assert_eq!(exit_code_for(&err), exit::UNREACHABLE, "{err}");
+        assert!(out.len() <= 4, "{}", out.len());
+        server.join().unwrap();
     }
 
     /// Two writes mint two keys: one key on the `Client` would make the

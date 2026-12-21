@@ -5494,6 +5494,28 @@ fn attachment_delete(id: &str, encoded: &str, reply: Reply) -> Exchange {
     )
 }
 
+/// One `GET /api/v1/projects/LGT/tasks/<id>/attachments/<encoded>` with
+/// `reply`.
+fn attachment_get(id: &str, encoded: &str, reply: Reply) -> Exchange {
+    Exchange::new(
+        "GET",
+        &format!("/api/v1/projects/LGT/tasks/{id}/attachments/{encoded}"),
+        reply,
+    )
+}
+
+/// A `200` raw file answer, served with its content type.
+fn file_reply(body: Vec<u8>) -> Reply {
+    Reply::Bytes {
+        status: 200,
+        headers: vec![(
+            "Content-Type".to_string(),
+            "application/octet-stream".to_string(),
+        )],
+        body,
+    }
+}
+
 /// A `201 {attachments, notes}` answer: one full attachment object per name,
 /// in that order; `notes` is the array's contents.
 fn uploaded(names: &[&str], notes: &str) -> Reply {
@@ -7054,6 +7076,221 @@ fn cloud_detach_unknown_name_matches_git() {
     assert_eq!(stdout(&out), "");
     assert_eq!(stderr(&out), "error: task 1 not found\n");
     assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_cat_parity() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let bytes: &[u8] = b"PNG\r\n\0data";
+    std::fs::write(fx.a.join("a.png"), bytes).unwrap();
+    fx.yman(&fx.a)
+        .args(["attach", "1", "a.png"])
+        .assert()
+        .success();
+    let git = fx.yman(&fx.a).args(["cat", "1", "A.PNG"]).output().unwrap();
+    assert_eq!(git.status.code(), Some(0), "{}", stderr(&git));
+    assert_eq!(git.stdout.as_slice(), bytes);
+
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&["a.png"])),
+        attachment_get("1", "a.png", file_reply(bytes.to_vec())),
+    ]);
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["cat", "1", "A.PNG"])
+        .output()
+        .unwrap();
+    assert_eq!(cloud.status.code(), Some(0), "{}", stderr(&cloud));
+    assert_eq!(cloud.stdout.as_slice(), git.stdout.as_slice());
+    assert_eq!(stderr(&cloud), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[1].method, "GET");
+    assert_eq!(
+        seen[1].path_and_query,
+        "/api/v1/projects/LGT/tasks/1/attachments/a.png"
+    );
+    assert!(
+        !seen[1]
+            .headers
+            .iter()
+            .any(|(name, _)| name == "idempotency-key"),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn cloud_cat_encodes_the_stored_name() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&["my shot.png"])),
+        attachment_get("1", "my%20shot.png", file_reply(b"x".to_vec())),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["cat", "1", "MY SHOT.PNG"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(out.stdout, b"x".to_vec());
+    assert_eq!(stderr(&out), "");
+    assert_eq!(
+        stub.seen()[1].path_and_query,
+        "/api/v1/projects/LGT/tasks/1/attachments/my%20shot.png"
+    );
+}
+
+#[test]
+fn cloud_cat_unknown_name_matches_git() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    std::fs::write(fx.a.join("a.png"), b"png").unwrap();
+    fx.yman(&fx.a)
+        .args(["attach", "1", "a.png"])
+        .assert()
+        .success();
+    let git = fx
+        .yman(&fx.a)
+        .args(["cat", "1", "nope.png"])
+        .output()
+        .unwrap();
+    assert_eq!(git.status.code(), Some(1), "{}", stderr(&git));
+
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![task_get("1", detail_with(&["a.png"]))]);
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["cat", "1", "nope.png"])
+        .output()
+        .unwrap();
+    assert_eq!(cloud.status.code(), git.status.code());
+    assert_eq!(stderr(&cloud), stderr(&git));
+    assert_eq!(
+        stderr(&cloud),
+        "error: no attachment \"nope.png\" on task 1\n"
+    );
+    assert_eq!(stdout(&cloud), "");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_cat_missing_task_exits_4() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let git = fx.yman(&fx.a).args(["cat", "9", "a.png"]).output().unwrap();
+    assert_eq!(git.status.code(), Some(4), "{}", stderr(&git));
+
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![task_get("1", not_found("1"))]);
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["cat", "1", "a.png"])
+        .output()
+        .unwrap();
+
+    assert_eq!(cloud.status.code(), Some(4), "{}", stderr(&cloud));
+    assert_eq!(stdout(&cloud), "");
+    assert_eq!(stderr(&cloud), "error: task 1 not found\n");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_cat_server_errors_leave_stdout_empty() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    // The file vanished between the detail read and the download: the
+    // server's own message, exit 1.
+    let vanished = Reply::Json {
+        status: 404,
+        headers: vec![],
+        body: r#"{"error":{"code":"not_found","message":"no attachment a.png","details":{"kind":"attachment","id":"a.png"}}}"#.into(),
+    };
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&["a.png"])),
+        attachment_get("1", "a.png", vanished),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["cat", "1", "a.png"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "error: no attachment a.png\n");
+    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+
+    let internal = Reply::Json {
+        status: 500,
+        headers: vec![],
+        body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+    };
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&["a.png"])),
+        attachment_get("1", "a.png", internal),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["cat", "1", "a.png"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&["a.png"])),
+        attachment_get("1", "a.png", Reply::Close),
+        attachment_get("1", "a.png", Reply::Close),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["cat", "1", "a.png"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stub.seen().len(), 3, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_cat_has_no_size_cap() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let body: Vec<u8> = (0..10 * 1024 * 1024 + 1).map(|i| (i % 251) as u8).collect();
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&["big.bin"])),
+        attachment_get("1", "big.bin", file_reply(body.clone())),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["cat", "1", "big.bin"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    // Lengths, not a 10 MiB diff.
+    assert!(
+        out.stdout == body,
+        "cloud {} bytes vs body {} bytes",
+        out.stdout.len(),
+        body.len()
+    );
+    assert_eq!(stderr(&out), "");
 }
 
 #[test]

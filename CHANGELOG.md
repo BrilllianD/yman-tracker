@@ -9,6 +9,7 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `yman cat` works in cloud mode, streaming the attachment from the server byte for byte.
 - `yman edit` works in cloud mode: one `PATCH` with the changed fields; when the body changed on
   the server meanwhile, the edit is refused and your text is kept in a temp file whose path is
   printed.

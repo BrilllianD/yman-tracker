@@ -149,7 +149,7 @@ pub(super) fn run_detach(target: &Target, a: DetachArgs) -> Result<()> {
 
 /// The index of the attachment behind `name`, as git mode's
 /// `find_attachment`: an exact match first, then a case-folded one.
-fn find(attachments: &[wire::Attachment], name: &str) -> Option<usize> {
+pub(super) fn find(attachments: &[wire::Attachment], name: &str) -> Option<usize> {
     attachments.iter().position(|x| x.name == name).or_else(|| {
         attachments
             .iter()

@@ -132,9 +132,9 @@ support; reinstall without --no-default-features: cargo install yman-tracker`, e
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
 silent and exits 0, a detection error included. The default build serves `status`, `login`, `ls`,
 `show`, `plan`, `log`, `tags`, `state`, `add`, `set`, `start`, `done`, `move`, `cancel`, `reopen`,
-`prio`, `rm`, `attach`, `detach`, `comment`, `edit`, `tags rename`, `tags rm` and `state set` from
-the server (see their sections below; the tag edits, `state set`, `attach` and `detach` write
-through the server), and refuses `init`, `cat`, `add -e` and `comment -e`
+`prio`, `rm`, `attach`, `detach`, `cat`, `comment`, `edit`, `tags rename`, `tags rm` and
+`state set` from the server (see their sections below; the tag edits, `state set`, `attach` and
+`detach` write through the server), and refuses `init`, `add -e` and `comment -e`
 with `yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
 exceptions; `<cmd>` is the subcommand or the flag form `add -e` and `comment -e`. `sync`,
 `refresh` and `hooks status` succeed without a request, and `path`, `git`, `hooks install`,
@@ -526,6 +526,12 @@ and nothing is decoded, so a binary comes out byte for byte. The name matches
 exactly first, then ignoring case, as `detach` does. It is a reader like
 `show`: the lazy refresh runs, and during a pending merge it uses the config
 committed at `HEAD`.
+
+In cloud mode `cat` reads the task, resolves the name the same way, and
+streams the server's file to stdout with no size limit and a 10-minute
+timeout. Nothing is written before the server answers, so a failed lookup
+leaves stdout empty; a transfer cut midway leaves a partial file on stdout and
+exits 5.
 
 ### `log`
 
