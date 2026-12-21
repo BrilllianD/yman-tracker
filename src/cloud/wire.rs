@@ -14,6 +14,7 @@
 use crate::commands::ls;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::HashMap;
 
 /// `GET /meta`.
 #[derive(Deserialize)]
@@ -117,6 +118,41 @@ impl Created {
     }
 }
 
+/// The body of `PATCH /projects/<KEY>/tasks/<id>` (api §8.3). Each field is
+/// sent only when set; `assignee: Some(None)` is the explicit `null` that
+/// clears it. Lists apply as a set: the server adds before it removes.
+#[derive(Serialize, Default)]
+pub(super) struct TaskPatch {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) body_md: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) priority: Option<u8>,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub(super) kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) assignee: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) tags_add: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) tags_remove: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) links_add: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) links_remove: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) relate: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) unrelate: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) waits_on: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) comment: Option<String>,
+}
+
 /// `201 {task, notes}` of one `add`.
 #[derive(Deserialize)]
 pub(super) struct Added {
@@ -131,6 +167,31 @@ pub(super) struct AddedAll {
     pub(super) tasks: Vec<Created>,
     #[serde(default)]
     pub(super) notes: Vec<Note>,
+}
+
+/// The answer of one `PATCH` (api §8.3): the task as it now is, the changed
+/// fields as `[old, new]` pairs, whether a comment was added, and the notes.
+/// `changes` and `commented` are required: a missing one is an
+/// `unexpected answer`, never `no changes`.
+#[derive(Deserialize)]
+pub(super) struct Patched {
+    pub(super) task: Created,
+    pub(super) changes: serde_json::Map<String, serde_json::Value>,
+    pub(super) commented: bool,
+    #[serde(default)]
+    pub(super) notes: Vec<Note>,
+}
+
+/// The name of an actor: the handle of the uuid, else the raw name the server
+/// kept, else `None`.
+pub(super) fn actor_name(
+    id: &Option<String>,
+    raw: &Option<String>,
+    actors: &HashMap<String, String>,
+) -> Option<String> {
+    id.as_ref()
+        .and_then(|id| actors.get(id).cloned())
+        .or_else(|| raw.clone())
 }
 
 /// `GET /projects/<KEY>?counts=true`.
@@ -634,5 +695,57 @@ mod tests {
             serde_json::to_string(&full).unwrap(),
             r#"{"title":"T","type":"bug","tags":["ui"]}"#
         );
+    }
+
+    #[test]
+    fn task_patch_serialises_only_what_is_set() {
+        assert_eq!(serde_json::to_string(&TaskPatch::default()).unwrap(), "{}");
+        let clear = TaskPatch {
+            assignee: Some(None),
+            ..TaskPatch::default()
+        };
+        assert_eq!(
+            serde_json::to_string(&clear).unwrap(),
+            r#"{"assignee":null}"#
+        );
+    }
+
+    #[test]
+    fn task_patch_serialises_every_field_in_order() {
+        let patch = TaskPatch {
+            title: Some("T".to_string()),
+            body_md: Some("B".to_string()),
+            status: Some("doing".to_string()),
+            priority: Some(3),
+            kind: Some("bug"),
+            assignee: Some(Some("bob".to_string())),
+            tags_add: vec!["a".to_string()],
+            tags_remove: vec!["b".to_string()],
+            links_add: vec!["l".to_string()],
+            links_remove: vec!["m".to_string()],
+            relate: vec!["2".to_string()],
+            unrelate: vec!["3".to_string()],
+            waits_on: vec!["4".to_string()],
+            comment: Some("c".to_string()),
+        };
+        assert_eq!(
+            serde_json::to_string(&patch).unwrap(),
+            concat!(
+                r#"{"title":"T","body_md":"B","status":"doing","priority":3,"type":"bug","#,
+                r#""assignee":"bob","tags_add":["a"],"tags_remove":["b"],"links_add":["l"],"#,
+                r#""links_remove":["m"],"relate":["2"],"unrelate":["3"],"waits_on":["4"],"#,
+                r#""comment":"c"}"#
+            )
+        );
+    }
+
+    #[test]
+    fn patched_requires_changes_and_commented() {
+        let answer: Patched =
+            serde_json::from_str(r#"{"task":{},"changes":{},"commented":false}"#).unwrap();
+        assert!(answer.changes.is_empty());
+        assert!(!answer.commented);
+        assert!(serde_json::from_str::<Patched>(r#"{"task":{},"commented":false}"#).is_err());
+        assert!(serde_json::from_str::<Patched>(r#"{"task":{},"changes":{}}"#).is_err());
     }
 }

@@ -810,6 +810,21 @@ a repository that raised its version with closed tasks already on disk — and
 reports it as `folder <old> -> <new>`, with `folder` as the commit-subject
 token. There is no separate repair command.
 
+In cloud mode `set` sends one `PATCH /projects/<KEY>/tasks/<id>` and prints the
+change lines git mode would print, built from the answer's `changes`: one
+`[old, new]` pair per changed field, so `<id>: status todo -> doing` and
+`<id>: tags +a -b` read the same, and `no changes` when `changes` is `{}`. The
+status is checked by the server, which knows the project's list. A task the
+server answered from another project prints as `<KEY>-<id>`, with
+`note: <id> moved to <KEY>-<id>` on stderr. The server's `folder_moved` note
+(`note: task folder is now <dir>`) and the notes after a close print on stderr
+after the lines, as in git mode. `--relate` and `--waits-on` naming an id that
+does not exist are exit 4, where git mode only warns. With `-a` or
+`--no-assignee` one `GET /actors?disabled=true` names the assignee a `changes`
+entry reports, before the patch. The checks that need no project config — the
+empty id, title, assignee, tags, links, related ids, `--body-file` and a blank
+`-m` — run before the request, and a failed request applies nothing.
+
 The remaining verbs are `set --status` with the status looked up for you:
 
 | Command | Status | When it refuses |

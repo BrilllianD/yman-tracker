@@ -22,6 +22,8 @@ mod ls;
 #[cfg(feature = "cloud")]
 mod plan;
 #[cfg(feature = "cloud")]
+mod set;
+#[cfg(feature = "cloud")]
 mod show;
 #[cfg(feature = "cloud")]
 mod state;
@@ -360,6 +362,9 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         #[cfg(not(feature = "cloud"))]
         Cmd::Plan(_) => Err(refuse(target, "plan")),
         Cmd::Edit(_) => Err(refuse(target, "edit")),
+        #[cfg(feature = "cloud")]
+        Cmd::Set(a) => set::run(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Set(_) => Err(refuse(target, "set")),
         Cmd::Start(_) => Err(refuse(target, "start")),
         Cmd::Done(_) => Err(refuse(target, "done")),
@@ -928,7 +933,7 @@ mod tests {
         // below, but `dispatch` must not run (it would ask the network).
         #[cfg(feature = "cloud")]
         const SERVED: &[&str] = &[
-            "status", "login", "ls", "plan", "show", "tags", "state", "add",
+            "status", "login", "ls", "plan", "show", "tags", "state", "add", "set",
         ];
         #[cfg(not(feature = "cloud"))]
         const SERVED: &[&str] = &[];

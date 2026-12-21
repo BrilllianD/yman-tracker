@@ -9,6 +9,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `yman set` works in cloud mode: one `PATCH` per call with its own `Idempotency-Key`, git mode's
+  change lines, and the server's notes on stderr.
 - `yman add` works in cloud mode: one `POST /projects/<KEY>/tasks` carrying a per-call
   `Idempotency-Key`, the final id printed at once, `--sections` created all or none, server notes
   on stderr, and one warning when `YMAN_ACTOR` cannot override the token's actor.

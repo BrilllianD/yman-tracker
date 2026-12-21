@@ -193,18 +193,6 @@ fn kept(out: &[(String, wire::Detail)], d: &wire::Detail) -> bool {
         .any(|(_, k)| k.project_key == d.project_key && k.local_id == d.local_id)
 }
 
-/// The name of an actor: the handle of the uuid, else the raw name the server
-/// kept, else `None`.
-fn actor_name(
-    id: &Option<String>,
-    raw: &Option<String>,
-    actors: &HashMap<String, String>,
-) -> Option<String> {
-    id.as_ref()
-        .and_then(|id| actors.get(id).cloned())
-        .or_else(|| raw.clone())
-}
-
 /// One detail as the git printer takes it. `decisions` is always 0 (the
 /// server stores none) and `missing` is always false (there are no files);
 /// `trimmed` follows the server's `-n` cut, and `discussion_total` is
@@ -219,14 +207,14 @@ fn view(
 ) -> View {
     let url = wire::task_url(base, &format!("{}-{}", d.project_key, d.local_id));
     let dir = d.dir.unwrap_or_default();
-    let assignee = actor_name(&d.assignee_id, &d.assignee_raw, actors);
+    let assignee = wire::actor_name(&d.assignee_id, &d.assignee_raw, actors);
     let attachments = d
         .attachments
         .into_iter()
         .map(|at| AttachmentView {
             name: at.name,
             added: at.added_at,
-            by: actor_name(&at.added_by, &at.added_by_raw, actors)
+            by: wire::actor_name(&at.added_by, &at.added_by_raw, actors)
                 .unwrap_or_else(|| "-".to_string()),
             missing: false,
         })
@@ -236,7 +224,7 @@ fn view(
         .into_iter()
         .map(|c| Chunk::Comment {
             ts: format_ts(&c.created_at),
-            author: actor_name(&c.author_id, &c.author_raw, actors)
+            author: wire::actor_name(&c.author_id, &c.author_raw, actors)
                 .unwrap_or_else(|| "-".to_string()),
             text: c.body_md,
         })
