@@ -1,6 +1,6 @@
 ---
 name: yman-task
-description: Turn the user's own prompt into yman tasks, marked as written by the user and not yet verified, so an agent re-checks each one before working on it. Use when the user invokes /yman-task, or asks to file, record or write down their list of bugs, wishes or ideas as tasks in a repository that has `.yman/`. Filing only - no investigation, no fixes.
+description: 'File the user''s own prompt as yman tasks marked user-written and unverified, so an agent re-checks each before working on it. Use on /yman-task, or when the user asks to file or write down their bugs, wishes or ideas as tasks in a repository with `.yman/`. Filing only: no investigation, no fixes.'
 ---
 
 # yman-task: file the user's words as unverified tasks
