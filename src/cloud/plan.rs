@@ -40,11 +40,11 @@ pub fn run(target: &Target, a: PlanArgs) -> Result<()> {
         .steps
         .into_iter()
         .map(|step| plan::Step {
-            row: step.row.view(&target.project),
+            row: step.row.view(&target.project, &target.url),
             waits_on: step.waits_on,
         })
         .collect();
-    let head = answer.task.view(&target.project);
+    let head = answer.task.view(&target.project, &target.url);
 
     if a.json {
         plan::print_json(&head, &counts, &steps, a.long);

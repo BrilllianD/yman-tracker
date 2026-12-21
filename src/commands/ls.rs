@@ -32,6 +32,11 @@ pub(crate) struct Row {
     pub(crate) comments: Option<usize>,
     pub(crate) body: String,
     pub(crate) dir: String,
+    // Cloud-only keys (cloud §5): a git row leaves them `None`, and `url`
+    // is the one marker of a row built from a server answer.
+    pub(crate) due: Option<String>,
+    pub(crate) estimate_minutes: Option<i64>,
+    pub(crate) url: Option<String>,
 }
 
 impl Row {
@@ -66,6 +71,9 @@ impl Row {
             comments: None,
             body: t.body.clone(),
             dir: t.rel(),
+            due: None,
+            estimate_minutes: None,
+            url: None,
         }
     }
 }
@@ -231,7 +239,7 @@ pub(crate) fn print_json(rows: &[Row], broken: &[(String, String, String)], long
         if long {
             obj = obj.str("body", r.body.trim_matches('\n'));
         }
-        items.push(obj.finish());
+        items.push(super::cloud_keys(obj, r).finish());
     }
     for (id, name, error) in broken {
         items.push(
@@ -268,7 +276,29 @@ mod tests {
             comments: None,
             body: String::new(),
             dir: "5.7.x".to_string(),
+            due: None,
+            estimate_minutes: None,
+            url: None,
         }
+    }
+
+    #[test]
+    fn cloud_keys_leave_a_git_row_unchanged() {
+        assert_eq!(
+            super::super::cloud_keys(json::Object::new(), &row(None)).finish(),
+            "{}"
+        );
+    }
+
+    #[test]
+    fn cloud_keys_append_the_three_keys_last() {
+        let mut r = row(None);
+        r.url = Some("u".to_string());
+        r.estimate_minutes = Some(90);
+        assert_eq!(
+            super::super::cloud_keys(json::Object::new(), &r).finish(),
+            r#"{"due":null,"estimate_minutes":90,"url":"u"}"#
+        );
     }
 
     #[test]

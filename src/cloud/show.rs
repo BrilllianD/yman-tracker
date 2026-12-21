@@ -45,7 +45,7 @@ pub fn run(target: &Target, a: ShowArgs) -> Result<()> {
                 query.push((key, value.clone()));
             }
             let answer: wire::Details = client.get(&client.project("/tasks"), &query)?;
-            if let Some(missing) = take(chunk, answer, &mut found) {
+            if let Some(missing) = take(chunk, answer, &mut found, &target.project) {
                 failure = Some(missing);
                 break;
             }
@@ -92,7 +92,7 @@ pub fn run(target: &Target, a: ShowArgs) -> Result<()> {
 
     let mut objects: Vec<String> = Vec::new();
     for (n, (_, detail)) in found.into_iter().enumerate() {
-        let view = view(detail, &target.project, &actors, a.comments);
+        let view = view(detail, &target.project, &target.url, &actors, a.comments);
         if a.json {
             objects.push(json_object(&view));
         } else {
@@ -138,35 +138,59 @@ fn batches(ids: &[String]) -> (Vec<&[String]>, Option<String>) {
 }
 
 /// One answer walked against the ids that were sent: an id the server reports
-/// missing stops the walk and is returned; otherwise the next detail pairs
-/// with that id. A detail already kept for another spelling of the same task
-/// is skipped. A short task list does not end the walk: the server may pair
-/// several spellings with one task, so the ids after it can still be missing.
+/// missing stops the walk and is returned. Otherwise the next detail pairs
+/// with that id when the id names it; an id the server collapsed into an
+/// already kept detail is skipped; anything else takes the next detail, a
+/// former id the detail cannot show. A detail already kept for another
+/// spelling of the same task is skipped. A short task list does not end the
+/// walk: the server may pair several spellings with one task, so the ids after
+/// it can still be missing.
 fn take(
     given: &[String],
     answer: wire::Details,
     out: &mut Vec<(String, wire::Detail)>,
+    project: &str,
 ) -> Option<String> {
-    let mut tasks = answer.tasks.into_iter();
+    let mut tasks = answer.tasks.into_iter().peekable();
     let mut missing = answer.missing.into_iter().peekable();
     for id in given {
         if missing.peek() == Some(id) {
             missing.next();
             return Some(id.clone());
         }
+        if tasks.peek().is_some_and(|d| names(id, project, d)) {
+            let detail = tasks.next().unwrap();
+            if !kept(out, &detail) {
+                out.push((id.clone(), detail));
+            }
+            continue;
+        }
+        if out.iter().any(|(_, detail)| names(id, project, detail)) {
+            continue;
+        }
         let Some(detail) = tasks.next() else {
             continue;
         };
-        if out.iter().any(|(_, kept)| {
-            kept.project_key == detail.project_key && kept.local_id == detail.local_id
-        }) {
-            continue;
+        if !kept(out, &detail) {
+            out.push((id.clone(), detail));
         }
-        out.push((id.clone(), detail));
     }
     // A reported missing id is never dropped, even when the walk ran out of
     // ids or tasks to pair it with.
     missing.next()
+}
+
+/// Whether `id` names this detail: its bare local id in `project`, or its
+/// `<KEY>-<local id>` spelling.
+fn names(id: &str, project: &str, d: &wire::Detail) -> bool {
+    (d.project_key == project && id == d.local_id)
+        || id == format!("{}-{}", d.project_key, d.local_id)
+}
+
+/// Whether this task is already paired, whichever spelling brought it in.
+fn kept(out: &[(String, wire::Detail)], d: &wire::Detail) -> bool {
+    out.iter()
+        .any(|(_, k)| k.project_key == d.project_key && k.local_id == d.local_id)
 }
 
 /// The name of an actor: the handle of the uuid, else the raw name the server
@@ -184,13 +208,16 @@ fn actor_name(
 /// One detail as the git printer takes it. `decisions` is always 0 (the
 /// server stores none) and `missing` is always false (there are no files);
 /// `trimmed` follows the server's `-n` cut, and `discussion_total` is
-/// `comment_total`.
+/// `comment_total`. The cloud keys come from the detail, and `url` from the
+/// detail's own project key, as in [`wire::Row::view`].
 fn view(
     d: wire::Detail,
     project: &str,
+    base: &str,
     actors: &HashMap<String, String>,
     comments: Option<usize>,
 ) -> View {
+    let url = wire::task_url(base, &format!("{}-{}", d.project_key, d.local_id));
     let dir = d.dir.unwrap_or_default();
     let assignee = actor_name(&d.assignee_id, &d.assignee_raw, actors);
     let attachments = d
@@ -232,6 +259,9 @@ fn view(
             comments: None,
             body: d.body_md,
             dir: dir.clone(),
+            due: d.due,
+            estimate_minutes: d.estimate_minutes,
+            url: Some(url),
         },
         folder: dir,
         related_by: d.related_by,
@@ -305,7 +335,7 @@ mod tests {
             missing: ids(&["20"]),
         };
         let mut out = Vec::new();
-        let failure = take(&ids(&["14", "9", "20", "21"]), answer, &mut out);
+        let failure = take(&ids(&["14", "9", "20", "21"]), answer, &mut out, "LGT");
         assert_eq!(failure, Some("20".to_string()));
         let kept: Vec<&str> = out.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(kept, ["14", "9"]);
@@ -318,7 +348,7 @@ mod tests {
             missing: ids(&["20"]),
         };
         let mut out = Vec::new();
-        let failure = take(&ids(&["14", "LGT-14", "20"]), answer, &mut out);
+        let failure = take(&ids(&["14", "LGT-14", "20"]), answer, &mut out, "LGT");
         assert_eq!(failure, Some("20".to_string()));
         let kept: Vec<&str> = out.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(kept, ["14"]);
@@ -331,8 +361,34 @@ mod tests {
             missing: Vec::new(),
         };
         let mut out = Vec::new();
-        assert_eq!(take(&ids(&["14", "old-14"]), answer, &mut out), None);
+        assert_eq!(take(&ids(&["14", "old-14"]), answer, &mut out, "LGT"), None);
         assert_eq!(out.len(), 1);
+    }
+
+    #[test]
+    fn take_pairs_by_id_when_the_server_collapses_a_spelling() {
+        let mut ops = plain("4");
+        ops.project_key = "OPS".to_string();
+        let answer = wire::Details {
+            tasks: vec![plain("14"), ops],
+            missing: Vec::new(),
+        };
+        let mut out = Vec::new();
+        assert_eq!(
+            take(&ids(&["LGT-14", "14", "9"]), answer, &mut out, "LGT"),
+            None
+        );
+        let kept: Vec<(String, String)> = out
+            .iter()
+            .map(|(id, d)| (id.clone(), d.local_id.clone()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("LGT-14".to_string(), "14".to_string()),
+                ("9".to_string(), "4".to_string())
+            ]
+        );
     }
 
     #[test]
@@ -341,6 +397,7 @@ mod tests {
         let view = view(
             detail("14", "null", "null", comments, 3),
             "LGT",
+            "https://t.example.test",
             &HashMap::new(),
             Some(1),
         );
@@ -358,6 +415,7 @@ mod tests {
         let view = view(
             detail("14", r#""gone""#, r#""old-name""#, "[]", 0),
             "LGT",
+            "https://t.example.test",
             &HashMap::new(),
             None,
         );

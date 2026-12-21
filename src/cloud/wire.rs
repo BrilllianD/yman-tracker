@@ -86,13 +86,20 @@ pub(super) struct Row {
     pub(super) attachment_count: usize,
     pub(super) dir: String,
     #[serde(default)]
+    pub(super) due: Option<String>,
+    #[serde(default)]
+    pub(super) estimate_minutes: Option<i64>,
+    #[serde(default)]
     pub(super) body_md: Option<String>,
 }
 
 impl Row {
     /// The git-mode row. `comments` comes from `comment_count`, never from
-    /// `attachment_count`; `closed_at` is as sent.
-    pub(super) fn view(self, project: &str) -> ls::Row {
+    /// `attachment_count`; `closed_at` is as sent. `url` is the web page of the
+    /// task's own `<KEY>-<local id>`: the server sends no URL, and a task from
+    /// another project links to that project, not the one asked for.
+    pub(super) fn view(self, project: &str, base: &str) -> ls::Row {
+        let url = task_url(base, &format!("{}-{}", self.project_key, self.local_id));
         ls::Row {
             id: display_id(project, &self.project_key, &self.local_id),
             priority: self.priority,
@@ -110,6 +117,9 @@ impl Row {
             comments: Some(self.comment_count),
             body: self.body_md.unwrap_or_default(),
             dir: self.dir,
+            due: self.due,
+            estimate_minutes: self.estimate_minutes,
+            url: Some(url),
         }
     }
 }
@@ -213,6 +223,10 @@ pub(super) struct Detail {
     pub(super) attachment_count: usize,
     #[serde(default)]
     pub(super) dir: Option<String>,
+    #[serde(default)]
+    pub(super) due: Option<String>,
+    #[serde(default)]
+    pub(super) estimate_minutes: Option<i64>,
     pub(super) body_md: String,
     pub(super) comments: Vec<Comment>,
     pub(super) comment_total: usize,
@@ -305,18 +319,27 @@ mod tests {
         "tags":["a"],"links":["bug/1"],"related":["7"],
         "created_at":"2026-11-23T20:23:33.5+03:00",
         "updated_at":"2026-11-24T01:02:03Z","closed_at":null,
-        "comment_count":2,"attachment_count":5,"dir":"2.14.t"}"##;
+        "comment_count":2,"attachment_count":5,"dir":"2.14.t",
+        "due":"2026-12-01","estimate_minutes":90}"##;
+
+    const BASE: &str = "https://t.example.test";
 
     #[test]
     fn a_row_views_with_the_utc_time_and_the_comment_count() {
         let row: Row = serde_json::from_str(ROW).unwrap();
-        let view = row.view("LGT");
+        let view = row.view("LGT", BASE);
         assert_eq!(view.id, "14");
         assert_eq!(format_ts(&view.created), "2026-11-23T17:23:33Z");
         assert_eq!(format_ts(&view.updated), "2026-11-24T01:02:03Z");
         assert_eq!(view.comments, Some(2));
         assert_eq!(view.attachments, 5);
         assert_eq!(view.body, "");
+        assert_eq!(view.due.as_deref(), Some("2026-12-01"));
+        assert_eq!(view.estimate_minutes, Some(90));
+        assert_eq!(
+            view.url.as_deref(),
+            Some("https://t.example.test/tasks/LGT-14")
+        );
     }
 
     #[test]
@@ -326,11 +349,35 @@ mod tests {
             r#""closed_at":"2026-11-25T00:00:00+02:00""#,
         );
         let row: Row = serde_json::from_str(&text).unwrap();
-        let view = row.view("LGT");
+        let view = row.view("LGT", BASE);
         assert_eq!(
             view.closed_at.as_ref().map(format_ts).as_deref(),
             Some("2026-11-24T22:00:00Z")
         );
+    }
+
+    #[test]
+    fn a_row_links_to_its_own_project_when_viewed_from_another() {
+        let text = ROW.replace(r#""project_key":"LGT""#, r#""project_key":"OPS""#);
+        let row: Row = serde_json::from_str(&text).unwrap();
+        let view = row.view("LGT", BASE);
+        assert_eq!(view.id, "OPS-14");
+        assert_eq!(
+            view.url.as_deref(),
+            Some("https://t.example.test/tasks/OPS-14")
+        );
+    }
+
+    #[test]
+    fn a_row_without_due_or_estimate_keeps_them_none() {
+        let text = ROW.replace(
+            ",\n        \"due\":\"2026-12-01\",\"estimate_minutes\":90",
+            "",
+        );
+        let row: Row = serde_json::from_str(&text).unwrap();
+        let view = row.view("LGT", BASE);
+        assert_eq!(view.due, None);
+        assert_eq!(view.estimate_minutes, None);
     }
 
     /// api §16.2, copied from `server/src/model/task.rs`: the list-row fields

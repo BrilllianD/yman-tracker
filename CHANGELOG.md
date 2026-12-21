@@ -41,6 +41,8 @@ under [Releasing](README.md#releasing) in the README.
 - Cloud mode: `yman tags` and `yman state` read from the server and print what git mode prints;
   `sync`, `refresh` and `hooks status` answer without a request, while `path`, `git`,
   `hooks install`/`remove`, `decisions` and `decide` refuse with their own messages.
+- Cloud mode: `ls`, `show` and `plan` steps add `due`, `estimate_minutes` and `url` to each task
+  object in `--json`; git-mode `--json` is unchanged.
 
 ## [0.12.0] - 2026-12-20
 

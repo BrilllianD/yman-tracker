@@ -76,6 +76,22 @@ pub fn task_json(r: &ls::Row) -> crate::json::Object {
         .opt("assignee", r.assignee.as_deref())
 }
 
+/// The three keys cloud mode adds to every task object (cloud §5), in this
+/// order, after the keys git mode writes: `due`, `estimate_minutes` (a bare
+/// number or `null`) and `url`. A git row leaves `url` `None`, so its object
+/// is returned unchanged.
+pub fn cloud_keys(obj: crate::json::Object, r: &ls::Row) -> crate::json::Object {
+    let Some(url) = r.url.as_deref() else {
+        return obj;
+    };
+    let estimate = r
+        .estimate_minutes
+        .map_or_else(|| "null".to_string(), |n| n.to_string());
+    obj.opt("due", r.due.as_deref())
+        .raw("estimate_minutes", estimate)
+        .str("url", url)
+}
+
 /// Body text for `add --body-file` and `set --body-file`: a path, or `-` for
 /// stdin. Errors name the source, since "No such file" alone is useless in a
 /// script's log.

@@ -1585,7 +1585,7 @@ fn cloud_ls_sends_every_filter() {
 }
 
 #[test]
-fn cloud_ls_json_keeps_the_git_keys() {
+fn cloud_ls_json_adds_the_cloud_keys() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
@@ -1598,7 +1598,8 @@ fn cloud_ls_json_keeps_the_git_keys() {
         r#""created_at":"2026-11-23T20:23:33.5+03:00","#,
         r#""updated_at":"2026-11-24T01:02:03Z","#,
         r#""closed_at":null,"comment_count":2,"attachment_count":1,"#,
-        r#""dir":"2.14.fix-login","due":"2026-12-01","url":"https://t.example.test/14"},"#,
+        r#""dir":"2.14.fix-login","due":"2026-12-01","estimate_minutes":90,"#,
+        r#""url":"https://t.example.test/14"},"#,
         r#"{"local_id":"15","project_key":"LGT","title":"Ship sync","status":"done","#,
         r#""priority":3,"type":"feature","assignee":"claude","tags":[],"#,
         r#""links":[],"related":[],"#,
@@ -1617,22 +1618,25 @@ fn cloud_ls_json_keeps_the_git_keys() {
 
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     // git-mode keys in git-mode order: created and updated in Z form from the
-    // `+03:00` answer, closed_at from the server, and no cloud-only due/url.
-    assert_eq!(
-        stdout(&out),
-        concat!(
-            r#"[{"id":"14","priority":2,"status":"todo","title":"Fix login","type":"bug","#,
-            r#""tags":["ui"],"assignee":null,"links":["bug/1"],"related":["7"],"#,
-            r#""created":"2026-11-23T17:23:33Z","updated":"2026-11-24T01:02:03Z","#,
-            r#""closed_at":null,"attachments":1,"comments":2,"dir":"2.14.fix-login"},"#,
-            r#"{"id":"15","priority":3,"status":"done","title":"Ship sync","type":"feature","#,
-            r#""tags":[],"assignee":"claude","links":[],"related":[],"#,
-            r#""created":"2026-11-24T00:00:00Z","updated":"2026-11-24T00:00:00Z","#,
-            r#""closed_at":"2026-11-24T22:00:00Z","attachments":0,"comments":0,"#,
-            r#""dir":"done/3.15.ship-sync"}]"#,
-            "\n"
-        )
-    );
+    // `+03:00` answer, closed_at from the server; then the cloud keys, with
+    // `url` built from the base and the task's own full id, never the server's
+    // `url` field.
+    let expected = concat!(
+        r#"[{"id":"14","priority":2,"status":"todo","title":"Fix login","type":"bug","#,
+        r#""tags":["ui"],"assignee":null,"links":["bug/1"],"related":["7"],"#,
+        r#""created":"2026-11-23T17:23:33Z","updated":"2026-11-24T01:02:03Z","#,
+        r#""closed_at":null,"attachments":1,"comments":2,"dir":"2.14.fix-login","#,
+        r#""due":"2026-12-01","estimate_minutes":90,"url":"URL/tasks/LGT-14"},"#,
+        r#"{"id":"15","priority":3,"status":"done","title":"Ship sync","type":"feature","#,
+        r#""tags":[],"assignee":"claude","links":[],"related":[],"#,
+        r#""created":"2026-11-24T00:00:00Z","updated":"2026-11-24T00:00:00Z","#,
+        r#""closed_at":"2026-11-24T22:00:00Z","attachments":0,"comments":0,"#,
+        r#""dir":"done/3.15.ship-sync","due":null,"estimate_minutes":null,"#,
+        r#""url":"URL/tasks/LGT-15"}]"#,
+        "\n"
+    )
+    .replace("URL", &stub.url());
+    assert_eq!(stdout(&out), expected);
     assert_eq!(stderr(&out), "");
     assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 }
@@ -1764,17 +1768,19 @@ fn cloud_plan_json_sends_all_limit_long() {
         .unwrap();
 
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    assert_eq!(
-        stdout(&out),
-        concat!(
-            r#"{"id":"9","priority":1,"status":"doing","title":"Ship sync v2","#,
-            r#""counts":{"todo":1,"blocked":1},"#,
-            r#""steps":[{"id":"7","priority":2,"status":"blocked","title":"Drop old ref","#,
-            r#""type":"bug","tags":[],"assignee":null,"waits_on":["7"],"#,
-            r#""dir":"2.7.drop-old-ref","body":"body"}]}"#,
-            "\n"
-        )
-    );
+    // The step ends with the cloud keys after `dir`/`body`; the head carries
+    // none.
+    let expected = concat!(
+        r#"{"id":"9","priority":1,"status":"doing","title":"Ship sync v2","#,
+        r#""counts":{"todo":1,"blocked":1},"#,
+        r#""steps":[{"id":"7","priority":2,"status":"blocked","title":"Drop old ref","#,
+        r#""type":"bug","tags":[],"assignee":null,"waits_on":["7"],"#,
+        r#""dir":"2.7.drop-old-ref","body":"body","due":null,"estimate_minutes":null,"#,
+        r#""url":"URL/tasks/LGT-7"}]}"#,
+        "\n"
+    )
+    .replace("URL", &stub.url());
+    assert_eq!(stdout(&out), expected);
     assert_eq!(stderr(&out), "");
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
@@ -2082,6 +2088,109 @@ fn cloud_show_one_found_of_two_still_prints_an_array() {
     assert_eq!(objects.len(), 1, "{}", stdout(&out));
     assert_eq!(objects[0]["id"], "14");
     assert_eq!(stderr(&out), "error: task 20 not found\n");
+}
+
+#[test]
+fn cloud_show_json_ends_with_the_cloud_keys() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let detail = detail_json(server_row(
+        "4",
+        "OPS",
+        "Deploy",
+        "doing",
+        1,
+        "chore",
+        "3.4.deploy",
+    ))
+    .replace(
+        r#""dir":"3.4.deploy""#,
+        r#""dir":"3.4.deploy","due":"2026-12-01","estimate_minutes":30"#,
+    );
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tasks/9",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: detail,
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["show", "9", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let tail = format!(
+        r#""decisions":0,"due":"2026-12-01","estimate_minutes":30,"url":"{}/tasks/OPS-4"}}"#,
+        stub.url()
+    );
+    assert!(
+        stdout(&out).ends_with(&format!("{tail}\n")),
+        "{}",
+        stdout(&out)
+    );
+    assert_eq!(stderr(&out), "note: 9 moved to OPS-4\n");
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_show_pairs_ids_by_id_not_position() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let task14 = detail_json(server_row(
+        "14",
+        "LGT",
+        "Fix login",
+        "todo",
+        2,
+        "bug",
+        "2.14.fix-login",
+    ));
+    let task4 = detail_json(server_row(
+        "4",
+        "OPS",
+        "Deploy",
+        "doing",
+        1,
+        "chore",
+        "3.4.deploy",
+    ));
+    let body = format!(r#"{{"tasks":[{task14},{task4}],"missing":[]}}"#);
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT/tasks?ids=LGT-14%2C14%2C9",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body,
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["show", "LGT-14", "14", "9", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let json: serde_json::Value = serde_json::from_str(&stdout(&out)).unwrap();
+    let objects = json.as_array().expect("an array");
+    assert_eq!(objects.len(), 2, "{}", stdout(&out));
+    assert_eq!(objects[0]["id"], "14");
+    assert_eq!(objects[1]["id"], "OPS-4");
+    assert_eq!(stderr(&out), "note: 9 moved to OPS-4\n");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(
+        seen[0].path_and_query,
+        "/api/v1/projects/LGT/tasks?ids=LGT-14%2C14%2C9"
+    );
 }
 
 #[test]

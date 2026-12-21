@@ -52,7 +52,7 @@ pub fn run(target: &Target, a: LsArgs) -> Result<()> {
     let rows: Vec<ls::Row> = answer
         .tasks
         .into_iter()
-        .map(|row| row.view(&target.project))
+        .map(|row| row.view(&target.project, &target.url))
         .collect();
     if a.json {
         ls::print_json(&rows, &[], a.long);
