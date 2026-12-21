@@ -49,7 +49,7 @@ Second and third reviews are paused.
    Slice 23b Task 1 (add -e, comment -e) implementer running (report `...-f-s23b-task1-report.md`).
    Slice 24 split (ΣW 6, designer BLOCKED): 24a plain `init` in cloud mode (checks + summary,
    deletes the interim-refusal machinery), 24b `init --cloud --project` (flags, U8, write).
-   24a designer writing `...-f-s24a-plan.md` (map `...-f-s24-plan-map.md`). Slice 25 no longer
+   24a plan written (`...-f-s24a-plan.md`, ΣW 5); runs after 23b's review. Slice 25 no longer
    deletes the interim refusal.
    Slice 23b plan written (`...-f-s23b-plan.md`, ΣW 5; STILL_REFUSED deleted, drift test kept;
    assumptions accepted). Runs after slice 21's review. Slice 24 must move or delete
