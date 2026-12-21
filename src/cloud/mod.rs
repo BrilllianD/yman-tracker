@@ -1053,4 +1053,51 @@ mod tests {
         let quiet = Cli::try_parse_from(["yman", "refresh", "--quiet"]).unwrap();
         dispatch(&target, quiet.cmd).unwrap();
     }
+
+    /// `docs/errors.md` must name exactly the commands the default build still
+    /// refuses; otherwise the interim line drifts every slice.
+    #[cfg(feature = "cloud")]
+    #[test]
+    fn the_interim_line_names_every_refused_command() {
+        // Commands `dispatch` refuses with the interim line itself, not its
+        // own message (`path`, `git`, `hooks`, `decide`, `decisions`).
+        const PLAIN: &[&str] = &["init", "edit", "attach", "detach", "cat", "log"];
+
+        let docs = include_str!("../../docs/errors.md");
+        let line = docs
+            .lines()
+            .find(|line| line.contains("the remaining commands are"))
+            .expect("docs/errors.md: the interim refusal row");
+
+        let commands: BTreeSet<String> = Cli::command()
+            .get_subcommands()
+            .map(|c| c.get_name().to_string())
+            .collect();
+
+        // A backticked span that begins with a subcommand is a command name;
+        // `cloud`, `<cmd>`, `<version>` and the prose stay out.
+        let mut named: BTreeSet<String> = BTreeSet::new();
+        let mut rest = line;
+        while let Some(start) = rest.find('`') {
+            let after = &rest[start + 1..];
+            let Some(end) = after.find('`') else { break };
+            let span = &after[..end];
+            if span
+                .split_whitespace()
+                .next()
+                .is_some_and(|first| commands.contains(first))
+            {
+                named.insert(span.to_string());
+            }
+            rest = &after[end + 1..];
+        }
+
+        let mut expected: BTreeSet<String> = STILL_REFUSED
+            .iter()
+            .map(|(name, _)| name.to_string())
+            .collect();
+        expected.extend(PLAIN.iter().map(|name| name.to_string()));
+
+        assert_eq!(named, expected, "docs/errors.md: the interim refusal row");
+    }
 }

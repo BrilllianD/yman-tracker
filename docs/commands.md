@@ -130,14 +130,15 @@ A build without cloud support refuses every cloud command with
 `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud
 support; reinstall without --no-default-features: cargo install yman-tracker`, exit 1, except
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
-silent and exits 0, a detection error included. The default build refuses the remaining commands
+silent and exits 0, a detection error included. The default build serves `status`, `login`, `ls`,
+`show`, `plan`, `tags`, `state`, `add`, `set`, `start`, `done`, `move`, `cancel`, `reopen`, `prio`,
+`rm` and `comment` from the server (see their sections below), and refuses `init`, `edit`,
+`attach`, `detach`, `cat`, `log`, `add -e`, `comment -e`, `tags rename`, `tags rm` and `state set`
 with `yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
-exceptions; `<cmd>` is the subcommand, or the action for `tags rename`, `tags rm` and
-`state set`. `status`, `login`, `ls`, `show`, `plan`, `tags` and `state` are not refused: they
-answer from the server (see [`status`](#status), [`login`](#login), [`ls`](#ls), [`show`](#show),
-[`plan`](#plan), [`tags`](#tags) and [`state`](#state)). `sync`, `refresh` and `hooks status` also
-succeed without a request, and `path`, `git`, `hooks install`, `hooks remove`, `decisions` and
-`decide` refuse with their own lines ([errors.md](errors.md)).
+exceptions; `<cmd>` is the subcommand, the action for `tags rename`, `tags rm` and `state set`, or
+the flag form `add -e` and `comment -e`. `sync`, `refresh` and `hooks status` succeed without a
+request, and `path`, `git`, `hooks install`, `hooks remove`, `decisions` and `decide` refuse with
+their own lines ([errors.md](errors.md)).
 
 ### Token
 
@@ -939,7 +940,8 @@ tasks cannot be read back the same warning replaces the note and the exit code
 stays 0.
 
 In cloud mode `rm` sends one `DELETE /projects/<KEY>/tasks/<id>`; the answer's
-notes print on stderr as `<level>: <message>`, after `removed <id>`. With `-f`
+notes print on stderr as `<level>: <message>`, before `removed <id>`, as in git
+mode. With `-f`
 that is the only request. Without it the task is read first, so a missing id is
 `task <id> not found` (exit 4) before the terminal check, and a task the server
 moved prints `note: <id> moved to <KEY>-<id>`; the confirmation then runs as
@@ -1019,8 +1021,10 @@ In cloud mode `comment` sends one `POST
 from non-terminal stdin as above; blank text is `empty comment` before any
 request, so `comment 99 -m " "` is exit 1 even when task 99 does not exist. A
 task the server cannot find is `task <id> not found`, exit 4. A comment over
-256 KB is refused by the server (`comment is longer than 256 KB`, exit 1). `-e`
-is not supported in cloud mode yet.
+256 KB is refused by the server (`comment is longer than 256 KB`, exit 1); a
+request body over 4 MiB is refused earlier, before validation, as
+`413 payload_too_large` (`payload too large, at most 4194304 bytes`, exit 1).
+`-e` is not supported in cloud mode yet.
 
 ### `decide`
 

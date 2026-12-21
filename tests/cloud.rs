@@ -5079,6 +5079,43 @@ fn cloud_rm_force_parity() {
     assert_key_format(&sent_key(&seen[0]));
 }
 
+/// Cloud `rm` prints the server's notes before `removed <id>`, git mode's
+/// order. The other scenarios capture the streams separately, so this one
+/// merges them with `2>&1` to pin the order.
+#[cfg(unix)]
+#[test]
+fn cloud_rm_prints_notes_before_removed() {
+    use std::process::Command;
+
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![task_delete(
+        "14",
+        removed(&format!(
+            r#"{{"level":"note","code":"references_dropped","message":"dropped 1 reference(s) to 14","tasks":["{UUID_A}"]}}"#
+        )),
+    )]);
+
+    let mut cmd = Command::new("sh");
+    cmd.current_dir(&plain)
+        .arg("-c")
+        .arg("exec \"$0\" \"$@\" 2>&1")
+        .arg(env!("CARGO_BIN_EXE_yman"))
+        .args(["rm", "14", "-f"]);
+    fx.sandbox(&mut cmd);
+    cmd.env("YMAN_URL", stub.url())
+        .env("YMAN_PROJECT", "LGT")
+        .env("YMAN_TOKEN", "ymc_test");
+    let out = cmd.output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "note: dropped 1 reference(s) to 14\nremoved 14\n"
+    );
+}
+
 #[test]
 fn cloud_rm_missing_task_exits_4_like_git() {
     let fx = common::Fx::new();
