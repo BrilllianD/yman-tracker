@@ -1,12 +1,13 @@
-status: doing
+status: done
 tags:
 - owner
 assignee: claude-code
 created: 2026-12-19T21:35:44Z
-updated: 2026-12-21T03:34:51Z
+updated: 2026-12-21T03:49:07Z
 attachments: []
 links: []
 related:
 - '122'
 - '123'
 type: feature
+closed: 2026-12-21T03:49:07Z
