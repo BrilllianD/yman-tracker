@@ -59,8 +59,9 @@ Second and third reviews are paused.
    (key-check sweep, S24b-F2). Review approved (`...-f-s25-findings.md`); S25-F1/F2 go into slice 26
    Task 1, F3 no change. Slice 26 (#128) plan written (`...-f-s26-plan.md`, ΣW 5; S25-F1/F2 in
    Task 2). Task 1 pushed: ceb5896 (agent docs). Task 2 pushed: 8bc803e (drift key check,
-   S25-F1/F2; scan skips status.rs after a `#[cfg(test)] use`, flagged to reviewer). Reviewer running
-   over 636d896..8bc803e; then fix wave if needed, close #128, ask user about merge to main + 0.13.0.
+   S25-F1/F2). Review: needs fixes (`...-f-s26-findings.md`, 1 important F7 scan blind spot, 8
+   minor; F5 won't-fix). Fix wave running (report `2026-12-22-cloud-f-s26-fix-report.md`); then
+   gate, push, scoped re-review, close #128, ask user about merge to main + 0.13.0.
    Slice 24 split (ΣW 6, designer BLOCKED): 24a plain `init` in cloud mode (checks + summary,
    deletes the interim-refusal machinery), 24b `init --cloud --project` (flags, U8, write).
    24a plan written (`...-f-s24a-plan.md`, ΣW 5); runs after 23b's review. Slice 25 no longer
