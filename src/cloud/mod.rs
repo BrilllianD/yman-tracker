@@ -6,8 +6,7 @@
 //! `repo` or `git` code and no git process run before the fork in `main`.
 //!
 //! Without the `cloud` feature [`dispatch`] refuses every cloud command with
-//! the §2.4 line; with it, it refuses with the not-yet line until each
-//! command's cloud arm lands.
+//! the §2.4 line; with it, every command has a cloud answer.
 
 #[cfg(feature = "cloud")]
 mod add;
@@ -23,6 +22,8 @@ pub(crate) use client::poke;
 mod comment;
 #[cfg(feature = "cloud")]
 mod edit;
+#[cfg(feature = "cloud")]
+mod init;
 #[cfg(feature = "cloud")]
 mod log;
 #[cfg(feature = "cloud")]
@@ -346,7 +347,7 @@ pub fn missing_var_note(err: &anyhow::Error) -> Option<&'static str> {
     )
 }
 
-/// Refuse every cloud command. The table is exhaustive on purpose: a new
+/// Answer every cloud command. The table is exhaustive on purpose: a new
 /// command must decide what cloud mode does with it (cloud §9.2 rule 4).
 pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
     let quiet = matches!(&cmd, Cmd::Refresh(a) if a.quiet);
@@ -358,6 +359,9 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         Cmd::Guide | Cmd::Completions(_) | Cmd::Man(_) | Cmd::MergeDriver(_) => {
             unreachable!("main answers documentation commands and merge-driver before detection")
         }
+        #[cfg(feature = "cloud")]
+        Cmd::Init(_) => init::run(target),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Init(_) => Err(refuse(target, "init")),
         #[cfg(feature = "cloud")]
         Cmd::Add(a) => add::run(target, a),
@@ -538,14 +542,6 @@ fn refuse(target: &Target, _cmd: &str) -> anyhow::Error {
         "this repository keeps its tasks at {} (project {}), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker",
         target.url,
         target.project
-    )
-}
-
-#[cfg(feature = "cloud")]
-fn refuse(_target: &Target, cmd: &str) -> anyhow::Error {
-    anyhow!(
-        "yman {cmd} is not supported in cloud mode by yman {} yet",
-        env!("CARGO_PKG_VERSION")
     )
 }
 
@@ -929,14 +925,6 @@ mod tests {
         assert_eq!(half_set(false, false), None);
     }
 
-    #[cfg(feature = "cloud")]
-    fn refusal_line(cmd: &str) -> String {
-        format!(
-            "yman {cmd} is not supported in cloud mode by yman {} yet",
-            env!("CARGO_PKG_VERSION")
-        )
-    }
-
     #[cfg(not(feature = "cloud"))]
     fn refusal_line(_cmd: &str) -> String {
         "this repository keeps its tasks at https://t.example.test (project LGT), and this yman \
@@ -945,9 +933,9 @@ mod tests {
             .to_string()
     }
 
-    /// The expected outcome of a command the cloud build answers without the
-    /// interim refusal; `None` (and every name in the `not(feature)` build)
-    /// expects `refusal_line`.
+    /// The outcome of a command the cloud build answers without a request;
+    /// `None` in that build means the command has no cloud arm. The
+    /// `not(feature)` build always expects `refusal_line`.
     #[cfg(feature = "cloud")]
     fn answer(name: &str) -> Option<Result<(), String>> {
         match name {
@@ -976,7 +964,7 @@ mod tests {
     const SERVED: &[&str] = &[
         "status", "login", "ls", "plan", "show", "tags", "state", "add", "set", "start", "done",
         "move", "cancel", "reopen", "prio", "rm", "attach", "detach", "cat", "comment", "edit",
-        "log",
+        "log", "init",
     ];
     #[cfg(not(feature = "cloud"))]
     const SERVED: &[&str] = &[];
@@ -1045,6 +1033,9 @@ mod tests {
             let got = dispatch(&target, cli.cmd).map_err(|e| e.to_string());
             match answer(name) {
                 Some(want) => assert_eq!(got, want, "{name}"),
+                #[cfg(feature = "cloud")]
+                None => panic!("{name}: neither served nor answered in cloud mode"),
+                #[cfg(not(feature = "cloud"))]
                 None => assert_eq!(got, Err(refusal_line(name)), "{name}"),
             }
         }
@@ -1060,80 +1051,5 @@ mod tests {
 
         let quiet = Cli::try_parse_from(["yman", "refresh", "--quiet"]).unwrap();
         dispatch(&target, quiet.cmd).unwrap();
-    }
-
-    /// `docs/errors.md` must name exactly the commands the default build still
-    /// refuses; otherwise the interim line drifts every slice. The expectation
-    /// comes from `TABLE`, `SERVED` and `answer`, so serving or refusing a
-    /// command changes it without a hand copy.
-    #[cfg(feature = "cloud")]
-    #[test]
-    fn the_interim_line_names_every_refused_command() {
-        let docs = include_str!("../../docs/errors.md");
-        let line = docs
-            .lines()
-            .find(|line| line.contains("the remaining commands are"))
-            .expect("docs/errors.md: the interim refusal row");
-        // Only the list itself: the clauses after the first `;` describe
-        // `<cmd>` and `<version>`, not the refused set.
-        let list = line.split(';').next().unwrap_or(line);
-
-        let commands: BTreeSet<String> = Cli::command()
-            .get_subcommands()
-            .map(|c| c.get_name().to_string())
-            .collect();
-
-        // A backticked span that begins with a subcommand is a command name;
-        // `cloud`, `<cmd>`, `<version>` and the prose stay out.
-        fn named_in(list: &str, commands: &BTreeSet<String>) -> BTreeSet<String> {
-            let mut named: BTreeSet<String> = BTreeSet::new();
-            let mut rest = list;
-            while let Some(start) = rest.find('`') {
-                let after = &rest[start + 1..];
-                let Some(end) = after.find('`') else { break };
-                let span = &after[..end];
-                if span
-                    .split_whitespace()
-                    .next()
-                    .is_some_and(|first| commands.contains(first))
-                {
-                    named.insert(span.to_string());
-                }
-                rest = &after[end + 1..];
-            }
-            named
-        }
-
-        // Every command `dispatch` refuses with the interim line: the plain
-        // arms (neither served nor answered by `answer`).
-        let expected: BTreeSet<String> = TABLE
-            .iter()
-            .map(|(name, _)| *name)
-            .filter(|name| !SERVED.contains(name) && answer(name).is_none())
-            .map(str::to_string)
-            .collect();
-
-        assert_eq!(
-            named_in(list, &commands),
-            expected,
-            "docs/errors.md: the interim refusal row"
-        );
-
-        // `docs/commands.md` repeats the same refused list in its cloud
-        // overview; the two docs must name exactly the same set.
-        let overview = include_str!("../../docs/commands.md").replace('\n', " ");
-        let start = overview
-            .find(" and refuses ")
-            .expect("docs/commands.md: the cloud overview refused list")
-            + " and refuses ".len();
-        let rest = &overview[start..];
-        let end = rest
-            .find(" with `yman ")
-            .expect("docs/commands.md: the refused list runs to the refusal line");
-        assert_eq!(
-            named_in(&rest[..end], &commands),
-            expected,
-            "docs/commands.md: the cloud overview refused list"
-        );
     }
 }

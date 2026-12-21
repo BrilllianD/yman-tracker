@@ -10,27 +10,6 @@ use common::{stderr, stdout};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 
-#[test]
-fn cloud_interim_refusal_sends_no_request() {
-    let fx = common::Fx::new();
-    let plain = fx.tmp.path().join("plain");
-    std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![]);
-
-    let out = fx.cloud(&plain, &stub).args(["init"]).output().unwrap();
-
-    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
-    assert_eq!(stdout(&out), "");
-    assert_eq!(
-        stderr(&out),
-        format!(
-            "error: yman init is not supported in cloud mode by yman {} yet\n",
-            env!("CARGO_PKG_VERSION")
-        )
-    );
-    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
-}
-
 /// Send `request` to `url` and return every answer byte. A reset after the
 /// server closes the socket counts as the end of the answer.
 fn raw(url: &str, request: &[u8]) -> Vec<u8> {
@@ -256,6 +235,40 @@ fn project_answer() -> Exchange {
     )
 }
 
+/// The project answer `yman init` needs: the same counts with a category on
+/// every listed status.
+fn init_project_answer() -> Exchange {
+    Exchange::new(
+        "GET",
+        "/api/v1/projects/LGT?counts=true",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: concat!(
+                r#"{"key":"LGT","name":"Logistic","statuses":{"list":["#,
+                r#"{"name":"todo","category":"open"},{"name":"doing","category":"started"},"#,
+                r#"{"name":"blocked","category":"blocked"},{"name":"done","category":"done"},"#,
+                r#"{"name":"cancelled","category":"canceled"}]},"#,
+                r#""task_counts":{"todo":31,"doing":2,"blocked":1,"done":420,"cancelled":12}}"#
+            )
+            .into(),
+        },
+    )
+}
+
+fn init_text(url: &str) -> String {
+    format!(
+        concat!(
+            "initialized cloud tracker\n",
+            "  server:   {}  (0.4.0)\n",
+            "  project:  LGT  Logistic\n",
+            "  actor:    claude\n",
+            "  tasks:    34 open\n"
+        ),
+        url
+    )
+}
+
 /// A `429` on `/meta` carrying `retry_after_secs` and the matching header.
 fn rate_limited(secs: u64) -> Exchange {
     Exchange::new(
@@ -360,6 +373,99 @@ fn cloud_status_json_keeps_the_git_keys() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(stdout(&out), format!("{}\n", status_json(&stub.url())));
     assert_eq!(stderr(&out), "");
+}
+
+#[test]
+fn cloud_init_prints_the_summary() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![meta_answer(), me_answer(), init_project_answer()]);
+
+    let out = fx.cloud(&plain, &stub).arg("init").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), init_text(&stub.url()));
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    let paths: Vec<&str> = seen.iter().map(|s| s.path_and_query.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/v1/meta",
+            "/api/v1/auth/me",
+            "/api/v1/projects/LGT?counts=true"
+        ],
+        "{seen:?}"
+    );
+    for request in &seen {
+        assert_eq!(request.method, "GET", "{request:?}");
+    }
+    assert_eq!(std::fs::read_dir(&plain).unwrap().count(), 0);
+}
+
+#[test]
+fn cloud_init_ignores_git_flags() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![meta_answer(), me_answer(), init_project_answer()]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args([
+            "init",
+            "--remote",
+            "https://example.test/r.git",
+            "--offline",
+            "--hooks",
+            "--refresh",
+            "manual",
+        ])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), init_text(&stub.url()));
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    let paths: Vec<&str> = seen.iter().map(|s| s.path_and_query.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/v1/meta",
+            "/api/v1/auth/me",
+            "/api/v1/projects/LGT?counts=true"
+        ],
+        "{seen:?}"
+    );
+    assert_eq!(std::fs::read_dir(&plain).unwrap().count(), 0);
+}
+
+#[test]
+fn cloud_init_without_token() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env_remove("YMAN_TOKEN")
+        .arg("init")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: no token for {}; set YMAN_TOKEN or run: yman login\n",
+            stub.url()
+        )
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
 }
 
 /// Write `<HOME>/.config/yman/credentials.toml` with `text` and `mode`.

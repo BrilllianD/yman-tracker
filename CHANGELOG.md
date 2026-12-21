@@ -9,6 +9,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `yman init` works in cloud mode: it checks the token and the project on the server and prints
+  a short summary; it writes nothing.
 - `yman add -e` and `comment -e` work in cloud mode; when the request fails, your text is kept
   in a temp file whose path is printed.
 - `yman cat` works in cloud mode, streaming the attachment from the server byte for byte.

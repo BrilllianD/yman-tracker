@@ -31,7 +31,18 @@ struct Report {
     other: i64,
 }
 
-pub fn run(target: &Target, a: StatusArgs) -> Result<()> {
+/// The three reads of cloud §6.5 and their answer shapes: `/meta`,
+/// `/auth/me` and `/projects/<KEY>?counts=true`, in that order.
+pub(super) struct Snapshot {
+    pub(super) meta: Meta,
+    pub(super) me: Me,
+    pub(super) project: Project,
+    pub(super) counts: BTreeMap<String, i64>,
+}
+
+/// Make the shared three reads; every later failure keeps the client's error
+/// and exit code.
+pub(super) fn snapshot(target: &Target) -> Result<Snapshot> {
     let client = Client::new(target)?;
     let meta: Meta = client.get("/meta", &[])?;
     let me: Me = client.get("/auth/me", &[])?;
@@ -43,8 +54,17 @@ pub fn run(target: &Target, a: StatusArgs) -> Result<()> {
         )
     };
     let counts = project.task_counts.clone().ok_or_else(surprising)?;
+    Ok(Snapshot {
+        meta,
+        me,
+        project,
+        counts,
+    })
+}
 
-    let report = build(&target.url, meta, me, project, counts);
+pub fn run(target: &Target, a: StatusArgs) -> Result<()> {
+    let s = snapshot(target)?;
+    let report = build(&target.url, s.meta, s.me, s.project, s.counts);
     if a.json {
         println!("{}", json(&report));
     } else {
@@ -180,6 +200,7 @@ mod tests {
                         .iter()
                         .map(|name| StatusName {
                             name: name.to_string(),
+                            category: String::new(),
                         })
                         .collect(),
                 },
@@ -242,6 +263,7 @@ mod tests {
                 statuses: Statuses {
                     list: vec![StatusName {
                         name: "todo".to_string(),
+                        category: String::new(),
                     }],
                 },
                 task_counts: None,

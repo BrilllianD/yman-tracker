@@ -132,12 +132,10 @@ support; reinstall without --no-default-features: cargo install yman-tracker`, e
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
 silent and exits 0, a detection error included. The default build serves `status`, `login`, `ls`,
 `show`, `plan`, `log`, `tags`, `state`, `add`, `set`, `start`, `done`, `move`, `cancel`, `reopen`,
-`prio`, `rm`, `attach`, `detach`, `cat`, `comment`, `edit`, `tags rename`, `tags rm` and
-`state set` from the server (see their sections below; the tag edits, `state set`, `attach` and
-`detach` write through the server), and refuses `init`
-with `yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
-exceptions; `<cmd>` is the subcommand. `sync`,
-`refresh` and `hooks status` succeed without a request, and `path`, `git`, `hooks install`,
+`prio`, `rm`, `attach`, `detach`, `cat`, `comment`, `edit`, `tags rename`, `tags rm`,
+`state set` and `init` from the server (see their sections below; the tag edits, `state set`,
+`attach` and `detach` write through the server). `sync`, `refresh` and `hooks status` succeed
+without a request, and `path`, `git`, `hooks install`,
 `hooks remove`, `decisions` and `decide` refuse with their own lines ([errors.md](errors.md)).
 
 ### Token
@@ -645,6 +643,26 @@ configuration and the first commits. Its flags, what it changes and the
 local-only case are specified in [setup.md §2](setup.md#2-yman-init) and
 [setup.md §3](setup.md#3-what-init-changes).
 
+In cloud mode `init` creates nothing, on the server or in git or on disk. It makes the same three
+requests as `status` — `GET /api/v1/meta`, `GET /api/v1/auth/me` and
+`GET /api/v1/projects/<KEY>?counts=true`, in that order — and only after all three succeed prints
+this summary on stdout:
+
+```text
+initialized cloud tracker
+  server:   <url>  (<server_version>)
+  project:  <KEY>  <name>
+  actor:    <handle>
+  tasks:    <N> open
+```
+
+`<N>` is the number of open tasks: the sum of `task_counts` over the project's listed statuses
+whose category is neither `done` nor `canceled`. A status without a category counts as open, and a
+count for a status the project does not list is not included. The git-mode flags (`--id-scheme`,
+`--author`, `--remote`, `--offline`, `--hooks`, `--refresh`, `--autosync`) are accepted and
+ignored. A failed request prints its error with no summary and keeps its exit code: 1 for
+`project_not_found` or `git_project`, 5 when the server is unreachable or answers 5xx.
+
 ### `add`
 
 Mints an id (see [storage.md §8](storage.md#8-id-schemes)), validates the status
@@ -1125,7 +1143,7 @@ request body over 4 MiB is refused earlier, before validation, as
 With `-e`, the task is read first, so an unknown id is `task <id> not found`,
 exit 4, before the editor opens; the editor is resolved before that read. It
 opens a temp file named `yman-comment-<label>-<pid>-<nanos>-<n>.md` (created
-exclusively, mode 0600), where `<label>` is the id with every character other
+exclusively, mode 0600 on unix), where `<label>` is the id with every character other
 than an ASCII letter, digit or `-` replaced by `_`, cut to 40 characters. Git
 mode's editor rules apply: a failed editor removes the file with
 `editor exited with status N; comment not added`, empty text is

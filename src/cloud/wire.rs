@@ -383,6 +383,10 @@ pub(super) struct Statuses {
 #[derive(Deserialize)]
 pub(super) struct StatusName {
     pub(super) name: String,
+    /// `open`, `started`, `blocked`, `done` or `canceled` (api §10); absent
+    /// on an older server, which counts as open.
+    #[serde(default)]
+    pub(super) category: String,
 }
 
 /// The api §16.1 CLI row. `id` is not read: [`Row::view`] derives the display

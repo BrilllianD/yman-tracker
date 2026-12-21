@@ -110,9 +110,10 @@ pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
 }
 
 /// Write the `t.md` git mode would write into a temp file, run the editor and
-/// return the live file with the parsed title and body. Unparsable text and a
-/// failed request keep the file, through [`edit::kept`]; a failed editor drops
-/// it, as git mode removes the new folder.
+/// return the live file with the parsed title and body. Unparsable text keeps
+/// the file, through [`edit::kept`]; a failed editor drops it, as git mode
+/// removes the new folder. The caller applies the same `kept` to a failed
+/// request.
 fn edit_in_editor(title: &str, body: Option<&str>) -> Result<(TempFile, String, Option<String>)> {
     let tmp = TempFile::create("add", &task::render_md(title, body.unwrap_or("")))?;
     editor::run_editor(tmp.path(), "task not added", "-m / --body-file")?;
