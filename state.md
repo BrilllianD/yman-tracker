@@ -51,7 +51,8 @@ Second and third reviews are paused.
    Slice 24a Task 1 pushed: 99699b1 (plain init in cloud mode, interim refusal deleted, S23b-F1..F3).
    Task 2 pushed: 6500ca3 (key check). Review approved; S24a-F1 (CHANGELOG still names the interim
    refusal) and S24a-F2 (record a failure-path-only planted red) go into 24b Task 1.
-   24b designer writing `...-f-s24b-plan.md`.
+   Slice 24b plan written (`...-f-s24b-plan.md`, ΣW 5; new strings accepted). Task 1 implementer
+   running (report `...-f-s24b-task1-report.md`) with S24a-F1/F2.
    Slice 24 split (ΣW 6, designer BLOCKED): 24a plain `init` in cloud mode (checks + summary,
    deletes the interim-refusal machinery), 24b `init --cloud --project` (flags, U8, write).
    24a plan written (`...-f-s24a-plan.md`, ΣW 5); runs after 23b's review. Slice 25 no longer
