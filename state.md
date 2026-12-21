@@ -24,9 +24,10 @@ Second and third reviews are paused.
    Slice 8 (client, exit 5, cloud status, #117 done) closed: 4fd7d73, 32474b2, 036e3f1, fix 870e2a0,
    re-review approved, all pushed. Slice 9 (token storage) closed: fd1e645 + fix e242979, re-review approved (F4 accepted).
    Slices 10, 10b, 11, 12, 13a, 14, 15 CLOSED (#116 done; #125 commented: merge waits for user).
-   Slice 13b: 9e08cc9 (json extras, show pairs ids by id), a1af62b (parity key check); review
-   F1/F2 (widen parity test): tests-only fix wave running, then scoped re-review.
-   Slice 16 (cloud add, W5): plan `...-f-s16-plan.md` ready; implementer after 13b re-review.
+   Slice 13b CLOSED: 9e08cc9, a1af62b, 1869327, re-review approved (comment-time UTC check -> slice 19).
+   Slice 16 (cloud add): ce5504e + tests-only fix f1cc64f (YMAN_ACTOR-proof key test, /auth/me 503
+   scenario, no-token tag check), pushed; scoped re-review running. Slice 17 (cloud set): map
+   `...-f-s17-plan-map.md` done, designer writing `...-f-s17-plan.md`; implementer after 16's re-review.
    Constraints amended: Idempotency-Key per `send` call, not per Client (server 422 on reuse).
    Open server question: no `url` in CLI row; CLI builds `<url>/tasks/<KEY>-<n>`. Server #101 handles.
    Bug #135: flaky refused_url_refuses_connections (port race).
