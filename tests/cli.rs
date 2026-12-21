@@ -3037,6 +3037,193 @@ fn backend_missing_variable_notes_name_the_missing_one() {
     assert!(!stderr(&out).contains("note:"), "{}", stderr(&out));
 }
 
+/// The walk reads the `.yman.toml` of a linked work tree's main checkout, which
+/// the work tree itself does not hold.
+#[test]
+fn backend_matrix_linked_worktree_reads_the_main_checkout_file() {
+    let fx = Fx::new();
+    let wt = fx.tmp.path().join("wt");
+    fx.git(
+        &fx.a,
+        &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()],
+    );
+    fx.write(
+        &fx.a.join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+    assert!(!wt.join(".yman.toml").exists());
+
+    let out = fx.yman(&wt).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "{}\n",
+            unsupported_line("https://tracker.example.test", "LGT")
+        )
+    );
+}
+
+/// Both variables inside a git tracker are refused and change nothing; the
+/// linked work tree sees the main checkout's `.yman` and refuses too.
+#[test]
+fn backend_matrix_environment_inside_a_tracker_changes_nothing() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Kept"]).assert().success();
+    let ref_before = fx.git(&fx.a, &["rev-parse", "refs/yman/local"]);
+    let refusal = "error: YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository \
+                   keeps its tasks in git (.yman); unset them, or add a .yman.toml\n";
+
+    for args in [&["ls"][..], &["add", "X"][..]] {
+        let out = fx
+            .yman(&fx.a)
+            .env("YMAN_URL", "https://tracker.example.test")
+            .env("YMAN_PROJECT", "LGT")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "", "{args:?}");
+        assert_eq!(stderr(&out), refusal, "{args:?}");
+    }
+    assert_eq!(fx.git(&fx.a, &["rev-parse", "refs/yman/local"]), ref_before);
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out).lines().count(), 1, "{}", stdout(&out));
+    assert!(stdout(&out).contains("Kept"), "{}", stdout(&out));
+    assert_eq!(stderr(&out), "");
+
+    let wt = fx.tmp.path().join("wt");
+    fx.git(
+        &fx.a,
+        &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()],
+    );
+    let out = fx
+        .yman(&wt)
+        .env("YMAN_URL", "https://tracker.example.test")
+        .env("YMAN_PROJECT", "LGT")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), refusal);
+}
+
+/// One variable alone, and a `backend = "git"` file beside both variables, stay
+/// in git mode.
+#[test]
+fn backend_matrix_a_single_variable_stays_in_git_mode() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Kept"]).assert().success();
+
+    let base = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(base.status.code(), Some(0), "{}", stderr(&base));
+
+    for (key, value) in [
+        ("YMAN_URL", "https://tracker.example.test"),
+        ("YMAN_PROJECT", "LGT"),
+    ] {
+        let out = fx.yman(&fx.a).env(key, value).arg("ls").output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{key}: {}", stderr(&out));
+        assert_eq!(stdout(&out), stdout(&base), "{key}");
+        assert_eq!(stderr(&out), stderr(&base), "{key}");
+    }
+
+    fx.write(&fx.a.join(".yman.toml"), "backend = \"git\"\n");
+    let out = fx
+        .yman(&fx.a)
+        .env("YMAN_URL", "https://tracker.example.test")
+        .env("YMAN_PROJECT", "LGT")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), stdout(&base));
+}
+
+/// A file above the repository is never seen: the walk stops at the first
+/// `.git`, so a repository below it keeps running git mode.
+#[test]
+fn backend_matrix_the_walk_stops_at_the_first_repository() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Kept"]).assert().success();
+    fx.write(
+        &fx.tmp.path().join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stdout(&out).contains("Kept"), "{}", stdout(&out));
+    assert_eq!(stderr(&out), "");
+
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let out = fx.yman(&plain).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "{}\n",
+            unsupported_line("https://tracker.example.test", "LGT")
+        )
+    );
+}
+
+/// `refresh --quiet` runs no git process and prints nothing, a detection error
+/// included; without it, the left-over warning comes before the refusal.
+#[test]
+fn backend_matrix_quiet_refresh_is_silent() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let cfg = fx.a.join(".yman.toml");
+
+    fx.write(
+        &cfg,
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+    let spawns = fx.git_spawn_log(&fx.a, &["refresh", "--quiet"]);
+    assert!(spawns.is_empty(), "{spawns:?}");
+    let out = fx
+        .yman(&fx.a)
+        .args(["refresh", "--quiet"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "");
+
+    let out = fx.yman(&fx.a).arg("refresh").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "{LEFTOVER_LINE}\n{}\n",
+            unsupported_line("https://tracker.example.test", "LGT")
+        )
+    );
+
+    fx.write(&cfg, "backend = \"svn\"\n");
+    let spawns = fx.git_spawn_log(&fx.a, &["refresh", "--quiet"]);
+    assert!(spawns.is_empty(), "{spawns:?}");
+    let out = fx
+        .yman(&fx.a)
+        .args(["refresh", "--quiet"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "");
+}
+
 #[test]
 fn a_mirror_poke_url_is_not_warned() {
     let fx = Fx::new();
