@@ -24,10 +24,12 @@ Second and third reviews are paused.
    Slice 8 (client, exit 5, cloud status, #117 done) closed: 4fd7d73, 32474b2, 036e3f1, fix 870e2a0,
    re-review approved, all pushed. Slice 9 (token storage) closed: fd1e645 + fix e242979, re-review approved (F4 accepted).
    Slices 10, 10b, 11, 12, 13a, 14, 15 CLOSED (#116 done; #125 commented: merge waits for user).
-   Slice 13a: 415619a (tags/state reads, no-ops); review approved, F1 folded into 13b.
-   Slice 13b (§5 --json extras + show id pairing + key check incl. tags/state 503 rows, ΣW 5):
-   designer running (`...-f-s13b-plan.md`); notes `...-f-s13-design-notes.md`.
+   Slice 13b: 9e08cc9 (json extras, show pairs ids by id), a1af62b (parity key check); review
+   F1/F2 (widen parity test): tests-only fix wave running, then scoped re-review.
+   Slice 16 (cloud add, W5): plan `...-f-s16-plan.md` ready; implementer after 13b re-review.
+   Constraints amended: Idempotency-Key per `send` call, not per Client (server 422 on reuse).
    Open server question: no `url` in CLI row; CLI builds `<url>/tasks/<KEY>-<n>`. Server #101 handles.
+   Bug #135: flaky refused_url_refuses_connections (port race).
    Slice 8 plan's 6 open questions ran on its assumptions; user may still override.
    Exit 5 docs land in slice 15: run it before merging to main.
    User answered U4 (0600 credentials.toml, no keyring), U5 (rpassword) and U8 (wording as written) on 2026-12-21.
