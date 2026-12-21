@@ -8,16 +8,16 @@ after slice 26. Outline (26 slices, phases P1-P6, decisions, links to every slic
 DeepSeek implementer per task, check-evidence gate, push, one reviewer per slice, fix wave).
 Second and third reviews are paused.
 
-- Slice 1 (`[mirror]` key) and slice 2 (tombstone, #115 done): committed, pushed, reviewed.
 - Slices 1-5 done, pushed, reviewed (#115, #124 closed). Slice 5: 70a5187, a513e8b, fix wave
   59b5662; findings `2026-12-20-cloud-f-s5-findings.md`, re-review `...-f-s5-rereview.md`.
-- Carry into slice 6: F7, `check_url` rejects a bare IPv6 host `https://[::1]` since 59b5662;
+- Carry into slice 8 (client), unless slice 6 plan folds it: F7, `check_url` rejects a bare IPv6 host `https://[::1]` since 59b5662;
   split a bracketed host before the port check, add it to the accept matrix.
 - Pre-existing: clippy warns `package.homepage` redundant (Cargo.toml:9); out of slice scope.
 - Flaky: one unnamed `tests/cli.rs` failure in 1 of 10 full runs on 2026-12-21, not reproduced.
 
 ## Next
-1. P2: scout and designer for slice 6 onwards (feature `cloud`, crates, CLAUDE.md amendment for
+1. P2: slice 6 map `2026-12-21-cloud-f-s6-plan-map.md` done; designer writing
+   `2026-12-21-cloud-f-s6-plan.md`. Then slice 6 implementers, slice 7 onwards (feature `cloud`, crates, CLAUDE.md amendment for
    U1/U3 loopback-only tests).
 2. Ask the user U4 (token storage) before slice 9, U8 (git-mode refusal wording for `login` and
    `init --cloud`) before slices 10 and 24, U9 (inbox subcommand `read`) before slice 25.
