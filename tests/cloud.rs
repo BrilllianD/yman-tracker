@@ -8219,3 +8219,161 @@ fn cloud_key_check_edit_conflict_keeps_the_text() {
     );
     assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
 }
+
+#[test]
+fn cloud_key_check_editor_writes_keep_the_text() {
+    // The shared editor write scope's key check for `add -e` and
+    // `comment -e`: a transport failure (exit 5), a 404 (exit 4) and a 500
+    // (exit 5) of the POST must leave the user's text on disk, byte for byte,
+    // in the file the note names.
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let add_text = "# Fix login\n\nmy careful text\n";
+    let add_editor = fx.editor_writing("add-key-check", add_text);
+    let comment_text = "my careful comment\n";
+    let comment_editor = fx.editor_writing("comment-key-check", comment_text);
+
+    let dir = |name: &str| {
+        let dir = fx.tmp.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    };
+    let internal = || Reply::Json {
+        status: 500,
+        headers: vec![],
+        body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.to_string(),
+    };
+
+    // (a) both attempts of `add -e` die before any answer: exit 5, one key
+    // for both, and the POST carried the edited text.
+    let tmpdir = dir("add-key-a");
+    let stub = Stub::start(vec![post_add(Reply::Close), post_add(Reply::Close)]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &add_editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["add", "-e", "T"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    let err = assert_kept_edit_text(&tmpdir, &out, add_text);
+    assert!(
+        err.starts_with(&format!("error: cannot reach {}: ", stub.url())),
+        "{err}"
+    );
+    let kept = temp_files(&tmpdir);
+    assert!(kept[0].starts_with("yman-add-"), "{}", kept[0]);
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(
+        seen[0].body,
+        br#"{"title":"Fix login","body_md":"my careful text"}"#.to_vec()
+    );
+    assert_eq!(sent_key(&seen[0]), sent_key(&seen[1]));
+
+    // (b) the add POST answers 404: exit 4, the text kept.
+    let tmpdir = dir("add-key-b");
+    let stub = Stub::start(vec![post_add(not_found("99"))]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &add_editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["add", "-e", "T"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(
+        assert_kept_edit_text(&tmpdir, &out, add_text),
+        "error: task 99 not found"
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+
+    // (c) the add POST answers 500, never retried: exit 5, the text kept.
+    let tmpdir = dir("add-key-c");
+    let stub = Stub::start(vec![post_add(internal())]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &add_editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["add", "-e", "T"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(
+        assert_kept_edit_text(&tmpdir, &out, add_text),
+        format!("error: {} failed (500): boom", stub.url())
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+
+    // (d) both attempts of the comment POST die before any answer: exit 5,
+    // one key for both, and the POST carried the edited text.
+    let tmpdir = dir("comment-key-d");
+    let stub = Stub::start(vec![
+        task_get("14", edit_detail("14", "Fix login", "old", 7)),
+        comment_post("14", Reply::Close),
+        comment_post("14", Reply::Close),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &comment_editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["comment", "14", "-e"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    let err = assert_kept_edit_text(&tmpdir, &out, comment_text);
+    assert!(
+        err.starts_with(&format!("error: cannot reach {}: ", stub.url())),
+        "{err}"
+    );
+    let kept = temp_files(&tmpdir);
+    assert!(kept[0].starts_with("yman-comment-14-"), "{}", kept[0]);
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    assert_eq!(
+        seen[1].body,
+        br#"{"body_md":"my careful comment"}"#.to_vec()
+    );
+    assert_eq!(sent_key(&seen[1]), sent_key(&seen[2]));
+
+    // (e) the comment POST answers 404: exit 4, the text kept.
+    let tmpdir = dir("comment-key-e");
+    let stub = Stub::start(vec![
+        task_get("14", edit_detail("14", "Fix login", "old", 7)),
+        comment_post("14", not_found("14")),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &comment_editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["comment", "14", "-e"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(
+        assert_kept_edit_text(&tmpdir, &out, comment_text),
+        "error: task 14 not found"
+    );
+    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+
+    // (f) the comment POST answers 500, never retried: exit 5, the text kept.
+    let tmpdir = dir("comment-key-f");
+    let stub = Stub::start(vec![
+        task_get("14", edit_detail("14", "Fix login", "old", 7)),
+        comment_post("14", internal()),
+    ]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("EDITOR", &comment_editor)
+        .env("TMPDIR", &tmpdir)
+        .args(["comment", "14", "-e"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(
+        assert_kept_edit_text(&tmpdir, &out, comment_text),
+        format!("error: {} failed (500): boom", stub.url())
+    );
+    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+}
