@@ -58,7 +58,9 @@ Second and third reviews are paused.
    src/json.rs). Task 1 pushed: 3c07932 (`yman inbox`, S24b-F1/F3). Task 2 pushed: 636d896
    (key-check sweep, S24b-F2). Review approved (`...-f-s25-findings.md`); S25-F1/F2 go into slice 26
    Task 1, F3 no change. Slice 26 (#128) plan written (`...-f-s26-plan.md`, ΣW 5; S25-F1/F2 in
-   Task 2). Task 1 (docs) implementer running (report `...-f-s26-task1-report.md`).
+   Task 2). Task 1 pushed: ceb5896 (agent docs). Task 2 (drift key check + S25-F1/F2) running
+   (report `...-f-s26-task2-report.md`); then review over 636d896..HEAD, close #128, ask user about
+   merge to main + 0.13.0.
    Slice 24 split (ΣW 6, designer BLOCKED): 24a plain `init` in cloud mode (checks + summary,
    deletes the interim-refusal machinery), 24b `init --cloud --project` (flags, U8, write).
    24a plan written (`...-f-s24a-plan.md`, ΣW 5); runs after 23b's review. Slice 25 no longer
