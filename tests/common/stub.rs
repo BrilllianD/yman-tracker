@@ -99,8 +99,11 @@ impl Drop for Stub {
         self.stop.store(true, Ordering::SeqCst);
         // Wake the thread out of `accept`; the stop flag makes it return
         // before reading, so this connection is never recorded. The timeout
-        // keeps a wedged thread from hanging the drop. A failed connect means
-        // nothing is waiting in `accept`, so there is nothing to join either.
+        // keeps a wedged thread from hanging the drop. A failed connect (full
+        // backlog, timeout, or a thread that already died) leaves the handle
+        // detached: a live thread then keeps the listener and its port until
+        // its next connection or the end of the test process. Leaking that
+        // inside the test process is preferred to a drop that can hang.
         let woke = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1)).is_ok();
         if woke && let Some(handle) = self.handle.take() {
             let _ = handle.join();
