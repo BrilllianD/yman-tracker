@@ -6,3 +6,11 @@ why: agents.md is at 74 lines today; cloud facts (.yman.toml, token, login, init
 evidence: measured: wc -l docs/agents.md = 74; tests/cli.rs:8739 asserts <= 74
 result: open
 
+## 2026-12-21T20:41:53Z — Bronnikov Aleksandr
+
+phase: -
+decision: after_help keeps six lines: the two 'Bodies without an editor' lines fold into one, freeing a line for cloud mode
+why: repo rule caps after_help at six lines; no test pins the body lines
+evidence: measured: rg 'Bodies without' tests is empty
+result: open
+
