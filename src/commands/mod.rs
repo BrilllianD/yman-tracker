@@ -291,6 +291,7 @@ fn run_cmd(ctx: &mut Context, cmd: Cmd) -> Result<()> {
         Cmd::Log(a) => log::run(ctx, a),
         Cmd::Status(a) => status::run(ctx, a),
         Cmd::Login(_) => unreachable!("main refuses login in git mode before discovery"),
+        Cmd::Inbox(_) => unreachable!("main refuses inbox in git mode before discovery"),
         Cmd::Tags(a) => tags::run(ctx, a),
         Cmd::State(a) => state::run(ctx, a),
         // `main` answers documentation commands and `merge-driver` before

@@ -9,6 +9,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `yman inbox` lists your cloud notifications (`--all`, `-n`, `--json`) and `yman inbox read
+  <id>... | --all` marks them read; git mode refuses both.
 - `yman init` works in cloud mode: it checks the token and the project on the server and prints
   a short summary; it writes nothing.
 - `yman init --cloud <url> --project <KEY>` points a repository at a cloud tracker: it checks the

@@ -130,11 +130,12 @@ A build without cloud support refuses every cloud command with
 `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud
 support; reinstall without --no-default-features: cargo install yman-tracker`, exit 1, except
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
-silent and exits 0, a detection error included. The default build serves `status`, `login`, `ls`,
-`show`, `plan`, `log`, `tags`, `state`, `add`, `set`, `start`, `done`, `move`, `cancel`, `reopen`,
-`prio`, `rm`, `attach`, `detach`, `cat`, `comment`, `edit`, `tags rename`, `tags rm`,
-`state set` and `init` from the server (see their sections below; the tag edits, `state set`,
-`attach` and `detach` write through the server). `sync`, `refresh` and `hooks status` succeed
+silent and exits 0, a detection error included. The default build serves `status`, `login`,
+`inbox`, `inbox read`, `ls`, `show`, `plan`, `log`, `tags`, `state`, `add`, `set`, `start`, `done`,
+`move`, `cancel`, `reopen`, `prio`, `rm`, `attach`, `detach`, `cat`, `comment`, `edit`,
+`tags rename`, `tags rm`, `state set` and `init` from the server (see their sections below; the tag
+edits, `state set`, `attach` and `detach` write through the server). `sync`, `refresh` and
+`hooks status` succeed
 without a request, and `path`, `git`, `hooks install`,
 `hooks remove`, `decisions` and `decide` refuse with their own lines ([errors.md](errors.md)).
 
@@ -180,6 +181,47 @@ file; it prints `logged out of <url>` and exits 0, whether or not a token was st
 
 Git mode refuses either form with `yman login needs cloud mode; git mode uses no token`. A build
 without the `cloud` feature refuses it with the built-without-cloud-support line above.
+
+### `inbox`
+
+`yman inbox` lists your cloud notifications (cloud mode only). The listing is
+one page of `GET /inbox`, newest first, at most 50 by default: the query carries
+`unread=true` unless `--all`, and `limit=<N>` when `-n` is given (`N` is 1 to
+200). There is no paging through `next`; `--all` includes the notifications
+already read. The notifications of every project the token can see are listed,
+not only the configured one.
+
+One line per notification, in the server's order, two spaces between fields:
+
+```
+<id>  <created_at>  <reason>  <event kind>
+```
+
+`<created_at>` is parsed as RFC 3339 and printed in UTC as
+`<YYYY-MM-DDTHH:MM:SSZ>`. A notification already read gains a trailing
+`  (read)`; the unread count and the `next` id are not printed in text mode. An
+empty page prints nothing, exit 0.
+
+`--json` prints the server's answer as one line through yman's own JSON writer:
+the top-level keys `notifications`, `unread`, `next`, and for each item `id`,
+`reason`, `event_seq`, `project_id`, `task_id`, `created_at`, `read_at`,
+`event`, in api §18's order. Inside `event` every object's keys are sorted, at
+every depth, and arrays keep their order; the times stay the server's text as
+received.
+
+`yman inbox read <id>...` marks the listed notifications read and
+`yman inbox read --all` marks every unread one the list would return. Either is
+one `POST /inbox/read`, with `{"ids":[...]}` or `{"all":true}`, and prints
+`read <n>, unread <m>` where `<n>` changed and `<m>` remains. Ids the server
+skips — not yours, already read, or outside the token's projects — are not an
+error. The two forms are exclusive and at least one is required (`inbox read`
+with neither, and `inbox read <id> --all`, are usage errors, exit 2), as is a
+flag before the subcommand (`inbox --all read <id>`).
+
+Git mode refuses every form with
+`yman inbox needs cloud mode; notifications live on the server`, exit 1,
+before any repository discovery. A build without the `cloud` feature refuses a
+cloud target with the built-without-cloud-support line above.
 
 ## 2. Commit messages
 
@@ -692,7 +734,7 @@ goes to the repository root, or to the current directory outside one; a linked w
 into its own root. `YMAN_URL` and `YMAN_PROJECT` are not consulted. `--cloud` conflicts with the
 git-only flags at the clap level (usage error, exit 2), and the server errors are those of plain
 cloud `init`. Even a converted clone that still has a left-over `.yman` is refused; plain
-`yman init` repairs that clone.
+`yman init` serves that clone (and warns about the left-over `.yman`).
 
 ### `add`
 

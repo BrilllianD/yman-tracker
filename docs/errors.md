@@ -225,6 +225,7 @@ commit.
 | no token in `YMAN_TOKEN` or the credentials file | `no token for <url>; set YMAN_TOKEN or run: yman login` — exit 1, sent before any request |
 | the credentials file has a bit of `0o077` set | `<path> is readable by others; run: chmod 600 <path>` — exit 1; Unix only, any of the bits `0o077`, checked before the file is read |
 | `yman login` in git mode | `yman login needs cloud mode; git mode uses no token` — exit 1, `--logout` included |
+| `yman inbox` in git mode | `yman inbox needs cloud mode; notifications live on the server` — exit 1, every form included (`inbox`, `inbox --all`, `inbox read <id>...`, `inbox read --all`) |
 | `yman login` with a blank token on stdin | `empty token` — exit 1, before any request |
 | `yman login` cannot read the token from stdin or the terminal prompt | `cannot read the token: <io error>` — exit 1, before any request; stdin that is not UTF-8 is the common case |
 | `yman login` cannot place the credentials file | `cannot locate the credentials file; set XDG_CONFIG_HOME or HOME` — exit 1, neither an absolute `XDG_CONFIG_HOME` nor `HOME` is set |

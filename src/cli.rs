@@ -79,6 +79,8 @@ pub enum Cmd {
     Status(StatusArgs),
     /// Store a cloud token for this server (cloud mode only)
     Login(LoginArgs),
+    /// List your cloud notifications (cloud mode only)
+    Inbox(InboxArgs),
     /// Fast-forward .yman onto the already-fetched remote state
     Refresh(RefreshArgs),
     /// Manage the git hooks that refresh .yman automatically
@@ -634,6 +636,38 @@ pub struct LoginArgs {
 }
 
 #[derive(Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct InboxArgs {
+    #[command(subcommand)]
+    pub action: Option<InboxAction>,
+    /// Include notifications already read
+    #[arg(long)]
+    pub all: bool,
+    /// Show at most N notifications (1 to 200; the server's default is 50)
+    #[arg(short = 'n', long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=200))]
+    pub number: Option<u32>,
+    /// Print the server's answer as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum InboxAction {
+    /// Mark notifications read
+    Read(InboxReadArgs),
+}
+
+#[derive(Args, Debug)]
+#[command(group(ArgGroup::new("which").required(true).multiple(false).args(["ids", "all"])))]
+pub struct InboxReadArgs {
+    /// Notification ids
+    pub ids: Vec<String>,
+    /// Mark every unread notification read
+    #[arg(long)]
+    pub all: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct SyncArgs {
     /// Finish a sync whose merge had conflicts
     #[arg(long = "continue", conflicts_with = "abort")]
@@ -718,6 +752,7 @@ impl Cmd {
             | Cmd::Decisions(_)
             | Cmd::Status(_)
             | Cmd::Login(_)
+            | Cmd::Inbox(_)
             | Cmd::Refresh(_)
             | Cmd::Hooks(_)
             | Cmd::Sync(_)

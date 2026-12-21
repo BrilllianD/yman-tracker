@@ -704,7 +704,8 @@ fn cloud_init_cloud_writes_the_file_and_switches_mode() {
     );
 
     // (b) Plain `init` in the root: detection reads the file, so the same
-    // summary prints with no token or URL in the environment.
+    // summary prints with the token in the environment but no URL or project
+    // there.
     let out = fx
         .yman(&root)
         .env("YMAN_TOKEN", "ymc_test")
@@ -8982,4 +8983,265 @@ fn cloud_key_check_editor_writes_keep_the_text() {
         format!("error: {} failed (500): boom", stub.url())
     );
     assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+}
+
+/// One inbox item as `GET /inbox` returns it (api §18), in api order.
+fn inbox_item(id: &str, kind: &str, created_at: &str, read_at: Option<&str>) -> String {
+    let read = read_at.map_or("null".to_string(), |t| format!("\"{t}\""));
+    format!(
+        r#"{{"id":"{id}","reason":"mention","event_seq":1,"project_id":"0190f0a0-0000-7000-8000-000000000001","task_id":"0190f0a0-0000-7000-8000-000000000015","created_at":"{created_at}","read_at":{read},"event":{{"kind":"{kind}","seq":1}}}}"#
+    )
+}
+
+/// A `GET /inbox` page around `items`, keeping the server's order.
+fn inbox_page(items: &[String]) -> String {
+    format!(
+        r#"{{"notifications":[{}],"unread":3,"next":null}}"#,
+        items.join(",")
+    )
+}
+
+#[test]
+fn cloud_inbox_lists_notifications() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let items = [
+        inbox_item("n1", "created", "2026-12-21T10:00:00Z", None),
+        inbox_item(
+            "n2",
+            "status_changed",
+            "2026-12-21T10:00:00Z",
+            Some("2026-12-21T11:00:00Z"),
+        ),
+    ];
+    let lines = "n1  2026-12-21T10:00:00Z  mention  created\n\
+                 n2  2026-12-21T10:00:00Z  mention  status_changed  (read)\n";
+
+    let cases: [(&[&str], &str); 3] = [
+        (&["inbox"], "/api/v1/inbox?unread=true"),
+        (&["inbox", "-n", "2"], "/api/v1/inbox?unread=true&limit=2"),
+        (&["inbox", "--all"], "/api/v1/inbox"),
+    ];
+    for (args, path) in cases {
+        let stub = Stub::start(vec![Exchange::new(
+            "GET",
+            path,
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body: inbox_page(&items),
+            },
+        )]);
+        let out = fx.cloud(&plain, &stub).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), lines, "{args:?}");
+        assert_eq!(stderr(&out), "", "{args:?}");
+        let seen = stub.seen();
+        assert_eq!(seen.len(), 1, "{args:?}: {seen:?}");
+        assert_eq!(seen[0].method, "GET");
+        assert_eq!(seen[0].path_and_query, path, "{args:?}");
+    }
+}
+
+#[test]
+fn cloud_inbox_json() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    // Item and `event` keys in a shuffled order; `changes` nests one level
+    // deeper, `row` is null, the reason needs escapes, `read_at` is null.
+    let body = concat!(
+        r#"{"next":null,"unread":2,"notifications":[{"event":{"seq":7,"tags":["b","a"],"kind":"status_changed","#,
+        r#""changes":{"status":{"new":"done","old":"todo"}},"row":null},"read_at":null,"#,
+        r#""created_at":"2026-12-21T10:00:00Z","#,
+        r#""task_id":"0190f0a0-0000-7000-8000-000000000015","#,
+        r#""project_id":"0190f0a0-0000-7000-8000-000000000001","event_seq":7,"#,
+        r#""reason":"quoted \"reason\"\nnext","id":"0190f0a0-0000-7000-8000-0000000000aa"}]}"#
+    );
+    let want = concat!(
+        r#"{"notifications":[{"id":"0190f0a0-0000-7000-8000-0000000000aa","reason":"quoted \"reason\"\nnext","#,
+        r#""event_seq":7,"project_id":"0190f0a0-0000-7000-8000-000000000001","#,
+        r#""task_id":"0190f0a0-0000-7000-8000-000000000015","created_at":"2026-12-21T10:00:00Z","read_at":null,"#,
+        r#""event":{"changes":{"status":{"new":"done","old":"todo"}},"kind":"status_changed","row":null,"seq":7,"tags":["b","a"]}}],"unread":2,"next":null}"#,
+    );
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/inbox?unread=true",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: body.to_string(),
+        },
+    )]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["inbox", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), format!("{want}\n"));
+    assert_eq!(stderr(&out), "");
+    let got: serde_json::Value = serde_json::from_str(stdout(&out).trim_end()).unwrap();
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(got, body);
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_inbox_empty_page() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/inbox?unread=true",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: r#"{"notifications":[],"unread":0,"next":null}"#.into(),
+        },
+    )]);
+
+    let out = fx.cloud(&plain, &stub).arg("inbox").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "");
+}
+
+#[test]
+fn cloud_inbox_unexpected_answer() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let bad = inbox_page(&[inbox_item("n1", "created", "yesterday", None)]);
+    for body in [r#"{"items":[]}"#.to_string(), bad] {
+        let stub = Stub::start(vec![Exchange::new(
+            "GET",
+            "/api/v1/inbox?unread=true",
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body,
+            },
+        )]);
+        let out = fx.cloud(&plain, &stub).arg("inbox").output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "");
+        assert_eq!(
+            stderr(&out),
+            format!(
+                "error: unexpected answer from {}; the server may be newer than this yman\n",
+                stub.url()
+            )
+        );
+    }
+}
+
+#[test]
+fn cloud_inbox_read_ids_and_all() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        Exchange::new(
+            "POST",
+            "/api/v1/inbox/read",
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body: r#"{"read":2,"unread":1}"#.into(),
+            },
+        ),
+        Exchange::new(
+            "POST",
+            "/api/v1/inbox/read",
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body: r#"{"read":3,"unread":0}"#.into(),
+            },
+        ),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["inbox", "read", "n1", "n2"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "read 2, unread 1\n");
+    assert_eq!(stderr(&out), "");
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["inbox", "read", "--all"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "read 3, unread 0\n");
+    assert_eq!(stderr(&out), "");
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path_and_query, "/api/v1/inbox/read");
+    assert_eq!(seen[0].body, br#"{"ids":["n1","n2"]}"#);
+    assert_key_format(&sent_key(&seen[0]));
+    assert_eq!(seen[1].method, "POST");
+    assert_eq!(seen[1].path_and_query, "/api/v1/inbox/read");
+    assert_eq!(seen[1].body, br#"{"all":true}"#);
+    assert_key_format(&sent_key(&seen[1]));
+}
+
+#[test]
+fn cloud_inbox_flag_errors_send_nothing() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+
+    let cases: [&[&str]; 4] = [
+        &["inbox", "read"],
+        &["inbox", "read", "a", "--all"],
+        &["inbox", "-n", "0"],
+        &["inbox", "--all", "read", "a"],
+    ];
+    for args in cases {
+        let out = fx.cloud(&plain, &stub).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "", "{args:?}");
+    }
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
+
+#[test]
+fn git_mode_inbox_refuses() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let invocations: [&[&str]; 3] = [&["inbox"], &["inbox", "--all"], &["inbox", "read", "--all"]];
+    for dir in [fx.a.clone(), plain] {
+        for args in invocations {
+            let out = fx.yman(&dir).args(args).output().unwrap();
+            assert_eq!(
+                out.status.code(),
+                Some(1),
+                "{}: {}",
+                dir.display(),
+                stderr(&out)
+            );
+            assert_eq!(stdout(&out), "", "{}", dir.display());
+            assert_eq!(
+                stderr(&out),
+                "error: yman inbox needs cloud mode; notifications live on the server\n",
+                "{}",
+                dir.display()
+            );
+        }
+    }
 }

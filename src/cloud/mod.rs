@@ -23,6 +23,8 @@ mod comment;
 #[cfg(feature = "cloud")]
 mod edit;
 #[cfg(feature = "cloud")]
+mod inbox;
+#[cfg(feature = "cloud")]
 mod init;
 #[cfg(feature = "cloud")]
 mod log;
@@ -484,6 +486,10 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         Cmd::Login(a) => login::run(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::Login(_) => Err(refuse(target, "login")),
+        #[cfg(feature = "cloud")]
+        Cmd::Inbox(a) => inbox::run(target, a),
+        #[cfg(not(feature = "cloud"))]
+        Cmd::Inbox(_) => Err(refuse(target, "inbox")),
         #[cfg(feature = "cloud")]
         Cmd::Refresh(_) => refresh_note(),
         #[cfg(not(feature = "cloud"))]
@@ -994,6 +1000,46 @@ mod tests {
         assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue);
     }
 
+    fn inbox_error(args: &[&str]) -> clap::error::Error {
+        Cli::try_parse_from(
+            ["yman", "inbox"]
+                .iter()
+                .copied()
+                .chain(args.iter().copied()),
+        )
+        .unwrap_err()
+    }
+
+    #[test]
+    fn inbox_flag_rules() {
+        for (args, kind) in [
+            (
+                &["read"][..],
+                clap::error::ErrorKind::MissingRequiredArgument,
+            ),
+            (
+                &["read", "a", "--all"][..],
+                clap::error::ErrorKind::ArgumentConflict,
+            ),
+            (&["-n", "0"][..], clap::error::ErrorKind::ValueValidation),
+            (&["-n", "201"][..], clap::error::ErrorKind::ValueValidation),
+        ] {
+            assert_eq!(inbox_error(args).kind(), kind, "{args:?}");
+        }
+        for args in [
+            &["-n", "200", "--all", "--json"][..],
+            &["read", "a", "b"][..],
+        ] {
+            Cli::try_parse_from(
+                ["yman", "inbox"]
+                    .iter()
+                    .copied()
+                    .chain(args.iter().copied()),
+            )
+            .unwrap_or_else(|e| panic!("{args:?}: {e}"));
+        }
+    }
+
     #[cfg(not(feature = "cloud"))]
     #[test]
     fn init_cloud_without_the_feature_refuses() {
@@ -1043,7 +1089,7 @@ mod tests {
     const SERVED: &[&str] = &[
         "status", "login", "ls", "plan", "show", "tags", "state", "add", "set", "start", "done",
         "move", "cancel", "reopen", "prio", "rm", "attach", "detach", "cat", "comment", "edit",
-        "log", "init",
+        "log", "init", "inbox",
     ];
     #[cfg(not(feature = "cloud"))]
     const SERVED: &[&str] = &[];
@@ -1089,6 +1135,7 @@ mod tests {
         ("log", &["log"]),
         ("status", &["status"]),
         ("login", &["login"]),
+        ("inbox", &["inbox"]),
         ("refresh", &["refresh"]),
         ("hooks", &["hooks", "status"]),
         ("sync", &["sync"]),
