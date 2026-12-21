@@ -9,6 +9,7 @@ use common::stub::{Exchange, Reply, Stub};
 use common::{stderr, stdout};
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::path::Path;
 
 /// Send `request` to `url` and return every answer byte. A reset after the
 /// server closes the socket counts as the end of the answer.
@@ -267,6 +268,15 @@ fn init_text(url: &str) -> String {
         ),
         url
     )
+}
+
+/// `yman init --cloud <URL> --project LGT` with a test token. `YMAN_URL` and
+/// `YMAN_PROJECT` stay unset: the flags name the target.
+fn init_cloud_cmd(fx: &common::Fx, dir: &Path, url: &str) -> assert_cmd::Command {
+    let mut cmd = fx.yman(dir);
+    cmd.env("YMAN_TOKEN", "ymc_test")
+        .args(["init", "--cloud", url, "--project", "LGT"]);
+    cmd
 }
 
 /// A `429` on `/meta` carrying `retry_after_secs` and the matching header.
@@ -648,6 +658,314 @@ fn cloud_key_check_init_fails_closed_and_writes_nothing() {
         stub.seen()
     );
     unchanged(&before);
+}
+
+#[test]
+fn cloud_init_cloud_writes_the_file_and_switches_mode() {
+    let fx = common::Fx::new();
+    let start = fx.a.join("sub");
+    std::fs::create_dir_all(&start).unwrap();
+    let root = std::fs::canonicalize(&fx.a).unwrap();
+    let toml_path = root.join(".yman.toml");
+    let toml_text =
+        |url: &str| format!("backend = \"cloud\"\nurl = \"{url}\"\nproject = \"LGT\"\n");
+
+    // One stub serves all three runs: the file pins the URL, so a stub on a
+    // new port could not be the one the file names.
+    let script = || vec![meta_answer(), me_answer(), init_project_answer()];
+    let stub = Stub::start([script(), script(), script()].concat());
+
+    // (a) From a subdirectory the file goes to the repository root and the
+    // note names it; the summary prints only after the reads.
+    let out = init_cloud_cmd(&fx, &start, &stub.url()).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), init_text(&stub.url()));
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "note: wrote {}; commit it so every clone uses cloud mode\n",
+            toml_path.display()
+        )
+    );
+    assert_eq!(
+        std::fs::read_to_string(&toml_path).unwrap(),
+        toml_text(&stub.url())
+    );
+    let seen = stub.seen();
+    let paths: Vec<&str> = seen.iter().map(|r| r.path_and_query.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/v1/meta",
+            "/api/v1/auth/me",
+            "/api/v1/projects/LGT?counts=true"
+        ],
+        "{seen:?}"
+    );
+
+    // (b) Plain `init` in the root: detection reads the file, so the same
+    // summary prints with no token or URL in the environment.
+    let out = fx
+        .yman(&root)
+        .env("YMAN_TOKEN", "ymc_test")
+        .arg("init")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), init_text(&stub.url()));
+    assert_eq!(stderr(&out), "");
+    assert_eq!(stub.seen().len(), 6, "{:?}", stub.seen());
+
+    // (c) `init --cloud` again: an identical file is checked, not rewritten,
+    // and prints no note.
+    let bytes = std::fs::read(&toml_path).unwrap();
+    let out = init_cloud_cmd(&fx, &root, &stub.url()).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), init_text(&stub.url()));
+    assert_eq!(stderr(&out), "");
+    assert_eq!(std::fs::read(&toml_path).unwrap(), bytes);
+    assert_eq!(stub.seen().len(), 9, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_key_check_init_cloud_refuses() {
+    // Every case runs against a stub that would answer the whole happy script,
+    // so a local check that went missing would succeed and write.
+    #[derive(Debug, PartialEq, Eq)]
+    struct GitSnapshot {
+        refs: String,
+        status: String,
+        hooks: Vec<String>,
+        config: Vec<u8>,
+    }
+
+    let fx = common::Fx::new();
+    let snapshot = |dir: &Path| {
+        let mut hooks: Vec<String> = std::fs::read_dir(dir.join(".git/hooks"))
+            .expect("read .git/hooks")
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        hooks.sort();
+        GitSnapshot {
+            refs: fx.git(dir, &["for-each-ref"]),
+            status: fx.git(dir, &["status", "--porcelain", "--ignored"]),
+            hooks,
+            config: std::fs::read(dir.join(".git/config")).expect("read .git/config"),
+        }
+    };
+    let happy = || Stub::start(vec![meta_answer(), me_answer(), init_project_answer()]);
+
+    // (a) A git-mode tracker in `.yman`: nothing is sent and nothing is
+    // written; the tracker's refs stay.
+    fx.yman(&fx.a)
+        .args(["init", "--offline"])
+        .assert()
+        .success();
+    let toml_path = fx.a.join(".yman.toml");
+    let before = snapshot(&fx.a);
+    assert!(
+        before.refs.lines().any(|line| line.contains("refs/yman/")),
+        "{:?}",
+        before.refs
+    );
+    let stub = happy();
+    let out = init_cloud_cmd(&fx, &fx.a, &stub.url()).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: .yman holds a git-mode tracker; it is converted on the server, not by init --cloud\n"
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    assert!(!toml_path.exists(), ".yman.toml was written");
+    assert!(fx.a.join(".yman").exists(), ".yman disappeared");
+    assert_eq!(snapshot(&fx.a), before, "the clone changed");
+
+    // (b) A file for another project: refused with its path, bytes untouched.
+    let root = std::fs::canonicalize(&fx.b).unwrap();
+    let toml_path = root.join(".yman.toml");
+    let stub = happy();
+    let text = format!(
+        "backend = \"cloud\"\nurl = \"{}\"\nproject = \"OTHER\"\n",
+        stub.url()
+    );
+    std::fs::write(&toml_path, &text).unwrap();
+    let before = snapshot(&fx.b);
+    let out = init_cloud_cmd(&fx, &fx.b, &stub.url()).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: {} already exists and selects another backend, url or project; edit or remove it first\n",
+            toml_path.display()
+        )
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    assert_eq!(std::fs::read_to_string(&toml_path).unwrap(), text);
+    assert_eq!(snapshot(&fx.b), before, "the clone changed");
+
+    // (c) A non-loopback `http` URL: refused before the file is looked at.
+    std::fs::remove_file(&toml_path).unwrap();
+    let before = snapshot(&fx.b);
+    let stub = happy();
+    let out = init_cloud_cmd(&fx, &fx.b, "http://example.test")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: invalid --cloud: url \"http://example.test\" is not https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)\n"
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    assert!(!toml_path.exists(), ".yman.toml was written");
+    assert_eq!(snapshot(&fx.b), before, "the clone changed");
+}
+
+#[test]
+fn cloud_key_check_init_cloud_writes_after_the_server() {
+    let fx = common::Fx::new();
+    let toml_path = fx.b.join(".yman.toml");
+
+    // (a) No token: the reads cannot start, so no file appears.
+    let stub = Stub::start(vec![]);
+    let out = fx
+        .yman(&fx.b)
+        .env_remove("YMAN_TOKEN")
+        .args(["init", "--cloud", &stub.url(), "--project", "LGT"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: no token for {}; set YMAN_TOKEN or run: yman login\n",
+            stub.url()
+        )
+    );
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    assert!(
+        !toml_path.exists(),
+        ".yman.toml was written without a token"
+    );
+
+    // (b) A 500 on `/auth/me`: exit 5, and still no file.
+    let stub = Stub::start(vec![
+        meta_answer(),
+        Exchange::new(
+            "GET",
+            "/api/v1/auth/me",
+            Reply::Json {
+                status: 500,
+                headers: vec![],
+                body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+            },
+        ),
+    ]);
+    let out = init_cloud_cmd(&fx, &fx.b, &stub.url()).output().unwrap();
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!("error: {} failed (500): boom\n", stub.url())
+    );
+    let paths: Vec<String> = stub
+        .seen()
+        .iter()
+        .map(|r| r.path_and_query.clone())
+        .collect();
+    assert_eq!(
+        paths,
+        ["/api/v1/meta", "/api/v1/auth/me"],
+        "{:?}",
+        stub.seen()
+    );
+    assert!(
+        !toml_path.exists(),
+        ".yman.toml was written after a failed read"
+    );
+
+    // (c) The project is missing: exit 1, and still no file.
+    let stub = Stub::start(vec![
+        meta_answer(),
+        me_answer(),
+        Exchange::new(
+            "GET",
+            "/api/v1/projects/LGT?counts=true",
+            Reply::Json {
+                status: 404,
+                headers: vec![],
+                body:
+                    r#"{"error":{"code":"project_not_found","message":"no project LGT","details":{}}}"#
+                        .into(),
+            },
+        ),
+    ]);
+    let out = init_cloud_cmd(&fx, &fx.b, &stub.url()).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: no project LGT at {}; check .yman.toml\n",
+            stub.url()
+        )
+    );
+    let paths: Vec<String> = stub
+        .seen()
+        .iter()
+        .map(|r| r.path_and_query.clone())
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/v1/meta",
+            "/api/v1/auth/me",
+            "/api/v1/projects/LGT?counts=true"
+        ],
+        "{:?}",
+        stub.seen()
+    );
+    assert!(
+        !toml_path.exists(),
+        ".yman.toml was written after a failed read"
+    );
+}
+
+#[test]
+fn cloud_init_cloud_flag_rules() {
+    let fx = common::Fx::new();
+    let toml_path = fx.b.join(".yman.toml");
+
+    // `--project` without `--cloud`: clap rejects it before `main` runs.
+    let out = fx
+        .yman(&fx.b)
+        .args(["init", "--project", "LGT"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+
+    // A git-only flag with `--cloud`: also a usage error.
+    let out = fx
+        .yman(&fx.b)
+        .args([
+            "init",
+            "--cloud",
+            "https://t.example.com",
+            "--project",
+            "LGT",
+            "--offline",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+
+    assert!(!toml_path.exists(), ".yman.toml was written");
+    assert!(!fx.b.join(".yman").exists(), ".yman was created");
 }
 
 /// Write `<HOME>/.config/yman/credentials.toml` with `text` and `mode`.
