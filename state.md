@@ -46,7 +46,8 @@ Second and third reviews are paused.
    "when the file still exists", stale TempFile comment) folded into the 23b plan.
    Slice 21 closed: 524717d, f34f42c; review approved, three minor client.rs tidy-ups (S21-F1..F3)
    folded into 23b Task 1. Findings `...-f-s21-findings.md`.
-   Slice 23b Task 1 (add -e, comment -e) implementer running (report `...-f-s23b-task1-report.md`).
+   Slice 23b Task 1 pushed: 2314eec (add -e, comment -e + S21-F1..F3). Task 2 (key check) running
+   (report `...-f-s23b-task2-report.md`); then review over f34f42c..HEAD, then 24a.
    Slice 24 split (ΣW 6, designer BLOCKED): 24a plain `init` in cloud mode (checks + summary,
    deletes the interim-refusal machinery), 24b `init --cloud --project` (flags, U8, write).
    24a plan written (`...-f-s24a-plan.md`, ΣW 5); runs after 23b's review. Slice 25 no longer
@@ -71,7 +72,8 @@ Second and third reviews are paused.
    Slice 8 plan's 6 open questions ran on its assumptions; user may still override.
    Exit 5 docs land in slice 15: run it before merging to main.
    User answered U4 (0600 credentials.toml, no keyring), U5 (rpassword) and U8 (wording as written) on 2026-12-21.
-2. Ask the user U9 (inbox subcommand `read`) before slice 25.
+2. U9 (inbox subcommand `read`) asked; user asked what inbox does — explained, awaiting answer.
+   U10 answered 2026-12-21: #120 left out.
 3. At the end: a merge of feat/cloud into main approved by the user, then release 0.13.0.
 
 ## Decisions already taken
