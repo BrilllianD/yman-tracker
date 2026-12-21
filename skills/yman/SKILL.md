@@ -239,7 +239,7 @@ run `yman git` or edit `.yman/state.md`: neither exists; `yman state` and
 `yman state set` go to the server.
 
 The token is `YMAN_TOKEN` when set, else the one `yman login` stored; with
-neither, every command fails with
+neither, every command that asks the server fails with
 `no token for <url>; set YMAN_TOKEN or run: yman login`, exit 1. `yman login`
 reads the token from stdin to EOF when stdin is not a terminal, and prompts
 without echo on a terminal, so an agent pipes it:

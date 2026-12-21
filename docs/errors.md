@@ -171,7 +171,7 @@ commit.
 | `t.md` unparsable after an edit | `t.md invalid after edit: <why>; fix the file then run: yman edit <id>` |
 | `t.md` unparsable after `add -e` | `t.md invalid after edit: <why>; task not added` — the new folder is removed |
 | cloud `add -e` text that does not parse after the editor | `t.md invalid after edit: <why>; task not added` — exit 1, the file is kept and named by the note |
-| cloud `add -e` or `edit` cannot read the temp `t.md` | `t.md invalid after edit: cannot read t.md: <why>` — exit 1; `add -e` appends `; task not added`, `edit` keeps the file |
+| cloud `add -e` or `edit` cannot read the temp `t.md` | `t.md invalid after edit: cannot read t.md: <why>` — exit 1; `add -e` appends `; task not added`; both keep the file and print the note naming it |
 | invalid config | `invalid .yman/config.toml: <why>` (during a pending merge, only for commands other than `sync` and the read-only commands: `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, `cat`, and `state` and `tags` without an action) |
 | the history `init` checks out has no loadable `config.toml` | `<source> is not a yman history (missing or invalid config.toml): <why>` — `<source>` is `refs/tasks/main on origin` when `init` adopted origin's tasks, `refs/yman/local` when it found or repaired a local history; except a tombstone, which prints the moved line alone |
 | `sync` with no `origin` | `no "origin" remote; tasks are local only. Connect one: yman init --remote <url>` |

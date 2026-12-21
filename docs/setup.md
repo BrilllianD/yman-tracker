@@ -211,8 +211,8 @@ overwritten.
 |---|---|
 | `YMAN_ACTOR` | the name recorded as a comment's author and an attachment's `by`. Empty or unset falls back to `git config user.name`, then `unknown`. It does not change the git committer. In cloud mode the token's user acts; a value naming neither that handle nor one of its aliases warns and is ignored |
 | `YMAN_AUTHOR` | prefix for the `author` id scheme when `yman.author` is unset |
-| `YMAN_URL` | with `YMAN_PROJECT` and no `.yman.toml`, selects cloud mode; with the file, overrides its `url` ([commands.md](commands.md)) |
-| `YMAN_PROJECT` | the same for the project key, overriding `project` |
+| `YMAN_URL` | with `YMAN_PROJECT` and no `.yman.toml`, selects cloud mode; in a `backend = "cloud"` file it overrides `url`, while a `backend = "git"` file ignores it ([commands.md](commands.md)) |
+| `YMAN_PROJECT` | the same for the project key: overrides `project` in a cloud file, ignored by a git file |
 | `YMAN_TOKEN` | the cloud token; wins over the credentials file `yman login` writes, which is never opened then ([commands.md](commands.md)) |
 | `VISUAL`, `EDITOR` | the editor `edit`, `add -e` and `comment -e` open. Scripts and agents should use `-m` or `--body-file` instead and never set these |
 

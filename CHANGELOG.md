@@ -75,6 +75,12 @@ under [Releasing](README.md#releasing) in the README.
 - Cloud mode: `ls`, `show` and `plan` steps add `due`, `estimate_minutes` and `url` to each task
   object in `--json`; git-mode `--json` is unchanged.
 
+### Fixed
+
+- The cloud-mode wording matches the code: `add -e` and `edit` both keep the temp file when they
+  cannot read it, `YMAN_URL`/`YMAN_PROJECT` override only a `backend = "cloud"` file, and only
+  commands that ask the server need a token.
+
 ## [0.12.0] - 2026-12-20
 
 ### Changed

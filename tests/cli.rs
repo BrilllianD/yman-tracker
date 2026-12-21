@@ -1,7 +1,7 @@
 mod common;
 
 use common::{Fx, skip, stderr, stdout};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[test]
@@ -8875,19 +8875,18 @@ fn agent_docs_match_the_binary() {
             );
         }
     }
-    for span in backtick_spans(&guide) {
-        let mut rest = span;
-        while let Some(at) = rest.find("yman ") {
-            let after = &rest[at + "yman ".len()..];
-            let word: String = after
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-                .collect();
-            assert!(
-                word.is_empty() || names.contains(&word),
-                "docs/agents.md: `yman {word}` is not a help command"
-            );
-            rest = after;
+    let mut subs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (name, sub) in &nested {
+        subs.entry(name.clone()).or_default().insert(sub.clone());
+    }
+    for line in guide.lines() {
+        if line.starts_with([' ', '\t']) {
+            check_yman_words(line, &names, &subs);
+        }
+        // Pair backticks per line: one stray backtick on a line must not
+        // shift every later span to the text between real spans.
+        for span in backtick_spans(line) {
+            check_yman_words(span, &names, &subs);
         }
     }
 
@@ -8917,10 +8916,7 @@ fn agent_docs_match_the_binary() {
     let mut checked = 0;
     for path in &files {
         let text = std::fs::read_to_string(path).unwrap();
-        let product = match text.find("#[cfg(test)]") {
-            Some(at) => &text[..at],
-            None => &text[..],
-        };
+        let product = product_code(&text);
         for literal in error_literals(product) {
             checked += 1;
             for fragment in literal_fragments(&literal) {
@@ -8933,6 +8929,43 @@ fn agent_docs_match_the_binary() {
         }
     }
     assert!(checked > 50, "scanned only {checked} cloud error literals");
+
+    // Part E: the guide's exit table holds every code the binary's own
+    // `Exit codes:` line lists, and the code that line calls the merge code
+    // says it is git-only. The codes come from the binary, not a hand list.
+    let exit_line = top
+        .lines()
+        .find(|l| l.trim_start().starts_with("Exit codes:"))
+        .expect("help has no `Exit codes:` line");
+    let codes: Vec<(char, String)> = exit_line
+        .split_once(':')
+        .expect("exit line has no colon")
+        .1
+        .split(',')
+        .filter_map(|part| {
+            let part = part.trim().trim_end_matches('.');
+            let mut chars = part.chars();
+            let code = chars.next()?;
+            code.is_ascii_digit()
+                .then(|| (code, chars.as_str().trim().to_string()))
+        })
+        .collect();
+    assert!(codes.len() >= 6, "parsed exit codes {codes:?}");
+    for (code, meaning) in &codes {
+        let row = guide
+            .lines()
+            .find(|l| {
+                let t = l.trim_start();
+                t.starts_with(*code) && t[1..].starts_with("  ")
+            })
+            .unwrap_or_else(|| panic!("docs/agents.md exit table lacks {code}: {meaning}"));
+        if meaning.contains("merge") {
+            assert!(
+                row.contains("git mode only"),
+                "docs/agents.md exit {code} row must say git mode only: {row}"
+            );
+        }
+    }
 }
 
 /// Collapse every run of whitespace to one space, so a surface can be
@@ -8996,6 +9029,59 @@ fn backtick_spans(text: &str) -> Vec<&str> {
     spans
 }
 
+/// Every `yman <cmd> [<sub>]` in `text` names a help command, and a word in
+/// the subcommand position names a subcommand of it. `git` is skipped: the
+/// words after it go to git, not to yman.
+fn check_yman_words(text: &str, names: &[String], subs: &BTreeMap<String, BTreeSet<String>>) {
+    let mut rest = text;
+    while let Some(at) = rest.find("yman ") {
+        let after = &rest[at + "yman ".len()..];
+        let word: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect();
+        assert!(
+            word.is_empty() || names.contains(&word),
+            "docs/agents.md: `yman {word}` is not a help command"
+        );
+        if !word.is_empty() && word != "git" {
+            let tail = after[word.len()..].trim_start();
+            let sub: String = tail
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            if sub.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+                assert!(
+                    subs.get(&word).is_some_and(|set| set.contains(&sub)),
+                    "docs/agents.md: `yman {word} {sub}` is not a help subcommand"
+                );
+            }
+        }
+        rest = after;
+    }
+}
+
+/// The part of a source file before its test module: the first `#[cfg(test)]`
+/// whose next non-blank line opens `mod `. A bare `#[cfg(test)] use` is
+/// product code and stays in the scan (see `src/cloud/status.rs`).
+fn product_code(text: &str) -> &str {
+    let marker = "#[cfg(test)]";
+    let mut from = 0;
+    while let Some(at) = text[from..].find(marker) {
+        let at = from + at;
+        let next = text[at + marker.len()..]
+            .split('\n')
+            .skip(1)
+            .map(str::trim)
+            .find(|l| !l.is_empty());
+        if next.is_some_and(|l| l.starts_with("mod ")) {
+            return &text[..at];
+        }
+        from = at + marker.len();
+    }
+    text
+}
+
 /// The `--flag` tokens a help page or a guide line lists.
 fn help_flags(text: &str) -> Vec<String> {
     let bytes = text.as_bytes();
@@ -9051,8 +9137,18 @@ fn collect_yman_vars(dir: &Path, out: &mut BTreeSet<String>) {
     }
 }
 
-/// Every string literal that starts a `bail!` or `anyhow!` in `text`.
+/// Every string literal that starts a `bail!` or `anyhow!` in `text`. A
+/// same-file `const NAME: &str = "..."` argument is resolved; any other
+/// non-literal argument panics, so a message is never skipped in silence.
+///
+/// Messages built with `format!` outside the macro are not `bail!`/`anyhow!`
+/// literals and this scan does not see them: `Unreachable::new(format!(...))`
+/// in `src/cloud/client.rs` and the `Failure::Unreachable` reasons beside it.
+/// Their text is documented in `docs/errors.md` under the `cannot reach` and
+/// `<url> failed` rows, which `agent_surfaces_list_exit_5` and the docs site
+/// keep honest.
 fn error_literals(text: &str) -> Vec<String> {
+    let consts = string_consts(text);
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
@@ -9071,22 +9167,72 @@ fn error_literals(text: &str) -> Vec<String> {
             while j < bytes.len() && (bytes[j] as char).is_ascii_whitespace() {
                 j += 1;
             }
-            if j < bytes.len()
-                && bytes[j] == b'"'
-                && let Some((literal, end)) = rust_literal(text, j)
-            {
+            if let Some((literal, end)) = string_literal_at(text, j) {
                 out.push(literal);
                 i = end;
                 continue;
             }
+            let ident: String = text[j..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            let literal = consts.get(&ident).unwrap_or_else(|| {
+                panic!(
+                    "bail!/anyhow! at byte {i} builds its message from `{ident}`, \
+                     not a string literal or a same-file const"
+                )
+            });
+            out.push(literal.clone());
         }
         i += len;
     }
     out
 }
 
-/// Read the Rust string literal that opens at `start`. A backslash escapes
-/// the next character; a backslash before a newline joins the lines.
+/// Same-file `const NAME: &str = "..."` definitions, so a `bail!(NAME)` is
+/// scanned rather than skipped.
+fn string_consts(text: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find("const ") {
+        let at = from + at;
+        let boundary = at == 0
+            || !(text.as_bytes()[at - 1].is_ascii_alphanumeric()
+                || text.as_bytes()[at - 1] == b'_');
+        if !boundary {
+            from = at + "const ".len();
+            continue;
+        }
+        let name: String = text[at + "const ".len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if let Some(eq) = text[at..].find('=') {
+            let value = &text[at + eq + 1..];
+            let skip = value.len() - value.trim_start().len();
+            if !name.is_empty()
+                && let Some((literal, _)) = string_literal_at(text, at + eq + 1 + skip)
+            {
+                out.insert(name, literal);
+            }
+        }
+        from = at + "const ".len();
+    }
+    out
+}
+
+/// The Rust string literal that opens at `start`: `"..."`, `r"..."` or
+/// `r#"..."#`.
+fn string_literal_at(text: &str, start: usize) -> Option<(String, usize)> {
+    match text.as_bytes().get(start) {
+        Some(b'"') => rust_literal(text, start),
+        Some(b'r') => raw_literal(text, start),
+        _ => None,
+    }
+}
+
+/// Read the Rust string literal that opens at `start`, decoding the escapes a
+/// message can hold. A backslash before a newline joins the lines.
 fn rust_literal(text: &str, start: usize) -> Option<(String, usize)> {
     let bytes = text.as_bytes();
     let mut i = start + 1;
@@ -9102,11 +9248,49 @@ fn rust_literal(text: &str, start: usize) -> Option<(String, usize)> {
                     out.push('\\');
                     i += 2;
                 }
+                b'\'' => {
+                    out.push('\'');
+                    i += 2;
+                }
+                b'n' => {
+                    out.push('\n');
+                    i += 2;
+                }
+                b'r' => {
+                    out.push('\r');
+                    i += 2;
+                }
+                b't' => {
+                    out.push('\t');
+                    i += 2;
+                }
+                b'0' => {
+                    out.push('\0');
+                    i += 2;
+                }
                 b'\n' => {
                     i += 2;
                     while i < bytes.len() && (bytes[i] as char).is_ascii_whitespace() {
                         i += 1;
                     }
+                }
+                b'u' if bytes.get(i + 2) == Some(&b'{') => {
+                    let mut j = i + 3;
+                    let mut hex = String::new();
+                    while j < bytes.len() && bytes[j] != b'}' {
+                        hex.push(bytes[j] as char);
+                        j += 1;
+                    }
+                    if j >= bytes.len() {
+                        return None;
+                    }
+                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                    i = j + 1;
+                }
+                b'x' => {
+                    let hex = text.get(i + 2..i + 4)?;
+                    out.push(char::from_u32(u32::from_str_radix(hex, 16).ok()?)?);
+                    i += 4;
                 }
                 other => {
                     out.push(other as char);
@@ -9122,6 +9306,41 @@ fn rust_literal(text: &str, start: usize) -> Option<(String, usize)> {
         }
     }
     None
+}
+
+/// Read the raw string literal (`r"..."`, `r#"..."#`, ...) that opens at
+/// `start`; its content is verbatim, with no escapes.
+fn raw_literal(text: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = text.as_bytes();
+    let mut i = start + 1;
+    let mut hashes = 0;
+    while bytes.get(i) == Some(&b'#') {
+        hashes += 1;
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'"') {
+        return None;
+    }
+    i += 1;
+    let content = i;
+    while i < bytes.len() {
+        if bytes[i] == b'"' && (0..hashes).all(|k| bytes.get(i + 1 + k) == Some(&b'#')) {
+            return Some((text[content..i].to_string(), i + 1 + hashes));
+        }
+        i += 1;
+    }
+    None
+}
+
+#[test]
+fn rust_literal_decodes_escapes() {
+    let input = r#""a\nb\tc\\d\"e\u{1F600}""#;
+    let (value, end) = rust_literal(input, 0).unwrap();
+    assert_eq!(value, "a\nb\tc\\d\"e\u{1F600}");
+    assert_eq!(end, input.len());
+    let (joined, _) = rust_literal("\"one\\\n  two\"", 0).unwrap();
+    assert_eq!(joined, "onetwo");
+    assert_eq!(raw_literal(r##"r#"a"b"#"##, 0).unwrap().0, "a\"b");
 }
 
 /// The fixed text of a literal, split on `{...}` placeholders (`{{` and `}}`
