@@ -23,6 +23,9 @@ under [Releasing](README.md#releasing) in the README.
   verifier) and `serde_json`; with it a cloud configuration answers `yman <cmd> is not supported
   in cloud mode by yman <version> yet` until the commands land. `--no-default-features` keeps the
   old dependency set and its built-without-cloud-support refusal.
+- Cloud mode: `yman status` and `status --json` report the backend, server version, project,
+  acting actor and per-status task counts from the server; a server that cannot be reached or
+  answers `5xx` exits 5, a code git mode never produces.
 
 ## [0.12.0] - 2026-12-20
 

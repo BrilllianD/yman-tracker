@@ -1,11 +1,13 @@
 //! Error types and the process exit-code mapping.
 //!
-//! Everything in the crate returns `anyhow::Result`. Two failures carry a
+//! Everything in the crate returns `anyhow::Result`. Three failures carry a
 //! code of their own so scripts can branch without parsing stderr: a command
 //! that cannot finish because a sync merge is unresolved returns a
-//! [`MergePending`] (exit 3), and a task id that matches nothing returns a
-//! [`NotFound`] (exit 4). `main` recognises both by downcasting; returning
-//! the same text as a plain `anyhow` error silently degrades it to 1.
+//! [`MergePending`] (exit 3), a task id that matches nothing returns a
+//! [`NotFound`] (exit 4), and a cloud server that cannot be reached or
+//! answers `5xx` returns an [`Unreachable`] (exit 5, cloud mode only). `main`
+//! recognises them by downcasting; returning the same text as a plain
+//! `anyhow` error silently degrades it to 1.
 
 use std::fmt;
 
@@ -14,6 +16,7 @@ pub mod exit {
     pub const ERROR: i32 = 1;
     pub const MERGE_PENDING: i32 = 3;
     pub const NOT_FOUND: i32 = 4;
+    pub const UNREACHABLE: i32 = 5;
 }
 
 /// Marker error for "a merge is in progress and must be resolved first".
@@ -53,12 +56,36 @@ impl fmt::Display for NotFound {
 
 impl std::error::Error for NotFound {}
 
+/// Marker error for "the cloud server could not be reached or failed". Cloud
+/// mode only: git mode never produces exit 5.
+#[derive(Debug)]
+pub struct Unreachable(pub String);
+
+impl Unreachable {
+    /// Only cloud code constructs this marker; `exit_code_for` recognises it
+    /// in both builds.
+    #[cfg(feature = "cloud")]
+    pub fn new(msg: impl Into<String>) -> Self {
+        Unreachable(msg.into())
+    }
+}
+
+impl fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Unreachable {}
+
 /// The exit code an error should produce.
 pub fn exit_code_for(err: &anyhow::Error) -> i32 {
     if err.downcast_ref::<MergePending>().is_some() {
         exit::MERGE_PENDING
     } else if err.downcast_ref::<NotFound>().is_some() {
         exit::NOT_FOUND
+    } else if err.downcast_ref::<Unreachable>().is_some() {
+        exit::UNREACHABLE
     } else {
         exit::ERROR
     }
@@ -96,6 +123,22 @@ mod tests {
         assert_eq!(
             exit_code_for(&r.context("ctx").unwrap_err()),
             exit::NOT_FOUND
+        );
+    }
+
+    #[cfg(feature = "cloud")]
+    #[test]
+    fn unreachable_keeps_exit_5_through_context() {
+        let one = anyhow::Error::from(Unreachable::new("u")).context("outer");
+        assert_eq!(exit_code_for(&one), exit::UNREACHABLE);
+        let two = anyhow::Error::from(Unreachable::new("u"))
+            .context("a")
+            .context("b");
+        assert_eq!(exit_code_for(&two), exit::UNREACHABLE);
+        let r: anyhow::Result<()> = Err(Unreachable::new("u").into());
+        assert_eq!(
+            exit_code_for(&r.context("ctx").unwrap_err()),
+            exit::UNREACHABLE
         );
     }
 }

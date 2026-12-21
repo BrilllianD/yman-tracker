@@ -40,10 +40,11 @@ suggestion, a `Usage: …` line and `For more information, try '--help'.`
 | `2` | usage error | the argument parser, before anything runs |
 | `3` | a sync merge is unresolved | the `MergePending` marker error |
 | `4` | no task has the given id | the `NotFound` marker error, from `task::find` |
+| `5` | the server could not be reached or failed (cloud mode only) | the `Unreachable` marker error, from the cloud client |
 
 `yman git` is outside this table: it exits with git's own code, which can be
 1, 128 or anything else git uses, or `128 + signal` when git was killed, so a
-`3` or `4` after it means nothing to yman.
+`3`, `4` or `5` after it means nothing to yman.
 
 A write to a closed pipe is not an error either: `yman ls | head -1` ends
 with yman killed by SIGPIPE once `head` has gone, silently, the way git and
@@ -72,10 +73,16 @@ and stays at code 1.
 A verb given several ids exits 4 at the first missing one, with the tasks
 before it already committed (and, under `yman.autosync = push`, pushed).
 
-Codes 3 and 4 travel as distinct error types (`src/errors.rs`) and are
+Codes 3, 4 and 5 travel as distinct error types (`src/errors.rs`) and are
 recognised in `main` by downcasting. Returning the same text as a plain
 `anyhow` error would silently degrade it to code 1, which scripts cannot
 distinguish from a genuine failure.
+
+Code 5 exists only in cloud mode: git mode never produces it. It means the
+server gave no usable answer — a refused, reset, unresolvable or timed-out
+connection (retried once), or any `5xx` (never retried). A TLS certificate
+failure is code 1, because retrying will not help. Every other server error is
+code 1 too.
 
 Every error prints as `error: {message}`, using anyhow's `{:#}` so the whole
 context chain is shown.
@@ -194,7 +201,21 @@ commit.
 | `.yman.toml` that cannot be read | `cannot read <path>: <io error>` |
 | both `YMAN_URL` and `YMAN_PROJECT` set, no `.yman.toml`, in a repository with `.yman` | `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in git (.yman); unset them, or add a .yman.toml` — exit 1 |
 | a cloud configuration in a build without the `cloud` feature (`--no-default-features`) | `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet` |
-| a cloud command this build does not carry yet (interim, until every command has its cloud arm) | `yman <cmd> is not supported in cloud mode by yman <version> yet` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `<cmd>` is the subcommand, `<version>` the yman version |
+| a cloud command this build does not carry yet (interim, until every command has its cloud arm) | `yman <cmd> is not supported in cloud mode by yman <version> yet` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver`, `refresh --quiet` and `status`; `<cmd>` is the subcommand, `<version>` the yman version |
+| the cloud server cannot be reached: connection refused, reset or failed, host not found, or a timeout (after the one retry) | `cannot reach <url>: <why>` — exit 5; `<why>` is the transport reason, and names the proxy as `(proxy <host>:<port>)` when one is in use |
+| the cloud server answers `5xx` (never retried) | `<url> failed (<status>): <message>`, or `<url> failed (<status>)` when the body is not the error envelope (a proxy's HTML page is not printed) — exit 5 |
+| a TLS certificate or handshake failure | `cannot reach <url>: <why>` — exit 1 |
+| the cloud server answers `401` | `not authenticated at <url>; set YMAN_TOKEN or run: yman login` — exit 1 |
+| `403` with reason `token_projects` | `this token has no access to project <KEY>` — exit 1 |
+| `403` with reason `level`, carrying `level` and `required` | `you have <level> access to project <KEY>; this needs <required>` — exit 1 |
+| `404 project_not_found` (also a project the token cannot see) | `no project <KEY> at <url>; check .yman.toml` — exit 1 |
+| `409 project_archived` | `project <KEY> is archived` — exit 1 |
+| `409 git_project` | `project <KEY> is mirrored from git; use git mode in its repository` — exit 1 |
+| `426 client_too_old` with `minimum` | `yman <version> is too old for <url> (needs <minimum> or newer)` — exit 1 |
+| `429 rate_limited` with `retry_after_secs` over 10, or on the second answer | `too many requests to <url>; retry in <n> s` — exit 1 |
+| a `2xx` body the client cannot parse, or any other non-`2xx` answer that is not the error envelope | `unexpected answer from <url>; the server may be newer than this yman` — exit 1 |
+| any other server error code, or a row above missing its detail key | the server's `message` — exit 1 |
+| `404 task_not_found` | `task <sent id> not found` — exit 4, decided by the error code, never by the status |
 
 ### Exit-code-3 messages
 

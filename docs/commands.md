@@ -130,9 +130,10 @@ A build without cloud support refuses every cloud command with
 `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud
 support; reinstall without --no-default-features: cargo install yman-tracker`, exit 1, except
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
-silent and exits 0, a detection error included. The default build refuses the same commands with
-`yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
-exceptions; `<cmd>` is the subcommand and `<version>` the yman version.
+silent and exits 0, a detection error included. The default build refuses the remaining commands
+with `yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
+exceptions; `<cmd>` is the subcommand and `<version>` the yman version. `status` is not refused:
+it answers from the server (see [`status`](#status)).
 
 ## 2. Commit messages
 
@@ -375,6 +376,25 @@ text form prints `remote: none (no "origin"; tasks are local only)` instead of
 `not fetched yet`. The per-status counts are nested under `by_status`
 so a status named `other` or `broken` cannot collide with the two totals beside
 it.
+
+In cloud mode `status` answers from the server instead: three requests (`GET
+/meta`, `GET /auth/me`, `GET /projects/<KEY>?counts=true`), then four lines —
+
+```
+backend: cloud  <url>  (server <server version>)
+project: <KEY>  <name>
+actor:   <handle> (<kind>, token "<token name>")
+tasks:   <status> <n>  <status> <n>  ...
+```
+
+The actor line drops `, token "<name>"` when the token has no name. The tasks
+line lists the counts per status in `statuses.list` order and appends `other
+<n>` when tasks sit in unlisted statuses; there is no `broken` note. `--json`
+keeps every git-mode key with a neutral value (`local` and `remote` null,
+`refresh` `"manual"`, `autosync` `"off"`, `hooks` false, `worktree.dirty` 0,
+`merge.in_progress` false with no unmerged files, `tasks.broken` 0) and adds
+`cloud: {url, project, actor, server_version}`. An unreachable server or any
+`5xx` answer exits 5 ([errors.md](errors.md#exit-codes)).
 
 ### `state`
 

@@ -209,3 +209,280 @@ fn refused_url_refuses_connections() {
         "{url} accepted a connection"
     );
 }
+
+/// The three answers `yman status` needs, in request order.
+fn status_stub() -> Stub {
+    Stub::start(vec![
+        Exchange::new(
+            "GET",
+            "/api/v1/meta",
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body: r#"{"server_version":"0.4.0"}"#.into(),
+            },
+        ),
+        Exchange::new(
+            "GET",
+            "/api/v1/auth/me",
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body: concat!(
+                    r#"{"actor":{"handle":"claude","kind":"agent"},"auth":"token","#,
+                    r#""token":{"name":"logistic laptop"}}"#
+                )
+                .into(),
+            },
+        ),
+        Exchange::new(
+            "GET",
+            "/api/v1/projects/LGT?counts=true",
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body: concat!(
+                    r#"{"key":"LGT","name":"Logistic","statuses":{"list":["#,
+                    r#"{"name":"todo"},{"name":"doing"},{"name":"blocked"},"#,
+                    r#"{"name":"done"},{"name":"cancelled"}]},"#,
+                    r#""task_counts":{"todo":31,"doing":2,"blocked":1,"done":420,"cancelled":12}}"#
+                )
+                .into(),
+            },
+        ),
+    ])
+}
+
+fn status_text(url: &str) -> String {
+    format!(
+        "backend: cloud  {url}  (server 0.4.0)\n\
+         project: LGT  Logistic\n\
+         actor:   claude (agent, token \"logistic laptop\")\n\
+         tasks:   todo 31  doing 2  blocked 1  done 420  cancelled 12\n"
+    )
+}
+
+fn status_json(url: &str) -> String {
+    format!(
+        concat!(
+            r#"{{"local":null,"remote":null,"refresh":"manual","autosync":"off","hooks":false,"#,
+            r#""worktree":{{"dirty":0}},"merge":{{"in_progress":false,"unmerged":[]}},"#,
+            r#""tasks":{{"by_status":{{"todo":31,"doing":2,"blocked":1,"done":420,"cancelled":12}},"#,
+            r#""other":0,"broken":0}},"cloud":{{"url":"{}","#,
+            r#""project":"LGT","actor":"claude","server_version":"0.4.0"}}}}"#
+        ),
+        url
+    )
+}
+
+#[test]
+fn cloud_status_prints_the_four_lines() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = status_stub();
+
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), status_text(&stub.url()));
+    assert_eq!(stderr(&out), "");
+
+    let seen = stub.seen();
+    let paths: Vec<&str> = seen.iter().map(|s| s.path_and_query.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "/api/v1/meta",
+            "/api/v1/auth/me",
+            "/api/v1/projects/LGT?counts=true"
+        ],
+        "{seen:?}"
+    );
+    for request in &seen {
+        let header = |name: &str| {
+            request
+                .headers
+                .iter()
+                .find(|(n, _)| n == name)
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(
+            header("authorization"),
+            Some("Bearer ymc_test"),
+            "{request:?}"
+        );
+        assert_eq!(
+            header("user-agent"),
+            Some(concat!("yman/", env!("CARGO_PKG_VERSION"))),
+            "{request:?}"
+        );
+        assert_eq!(header("accept"), Some("application/json"), "{request:?}");
+    }
+}
+
+#[test]
+fn cloud_status_json_keeps_the_git_keys() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = status_stub();
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["status", "--json"])
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), format!("{}\n", status_json(&stub.url())));
+    assert_eq!(stderr(&out), "");
+}
+
+#[test]
+fn cloud_status_without_token_sends_no_authorization() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        Exchange::new(
+            "GET",
+            "/api/v1/meta",
+            Reply::Json {
+                status: 200,
+                headers: vec![],
+                body: r#"{"server_version":"0.4.0"}"#.into(),
+            },
+        ),
+        Exchange::new(
+            "GET",
+            "/api/v1/auth/me",
+            Reply::Json {
+                status: 401,
+                headers: vec![],
+                body: r#"{"error":{"code":"unauthenticated","message":"no token","details":{}}}"#
+                    .into(),
+            },
+        ),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env_remove("YMAN_TOKEN")
+        .arg("status")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: not authenticated at {}; set YMAN_TOKEN or run: yman login\n",
+            stub.url()
+        )
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(
+        seen.iter().all(|request| !request
+            .headers
+            .iter()
+            .any(|(name, _)| name == "authorization")),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn cloud_refused_connection_exits_5() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let url = common::stub::refused_url();
+
+    let out = fx
+        .yman(&plain)
+        .env("YMAN_URL", &url)
+        .env("YMAN_PROJECT", "LGT")
+        .arg("status")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert!(
+        stderr(&out).starts_with(&format!("error: cannot reach {url}: ")),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn cloud_reset_twice_exits_5() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        Exchange::new("GET", "/api/v1/meta", Reply::Close),
+        Exchange::new("GET", "/api/v1/meta", Reply::Close),
+    ]);
+
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert!(
+        stderr(&out).starts_with(&format!("error: cannot reach {}: ", stub.url())),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_loopback_ignores_the_proxy() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = status_stub();
+    let proxy = common::stub::refused_url();
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("HTTPS_PROXY", &proxy)
+        .env("HTTP_PROXY", &proxy)
+        .arg("status")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), status_text(&stub.url()));
+}
+
+#[test]
+fn cloud_proxy_failure_names_the_proxy() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let proxy = common::stub::refused_url();
+    let proxy_authority = proxy.strip_prefix("http://").expect("http:// proxy");
+
+    let out = fx
+        .yman(&plain)
+        .env("YMAN_URL", "https://t.example.test")
+        .env("YMAN_PROJECT", "LGT")
+        .env("HTTPS_PROXY", &proxy)
+        .arg("status")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert!(
+        stderr(&out)
+            .trim_end()
+            .ends_with(&format!(" (proxy {proxy_authority})")),
+        "{}",
+        stderr(&out)
+    );
+}

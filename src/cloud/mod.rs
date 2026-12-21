@@ -9,6 +9,11 @@
 //! the §2.4 line; with it, it refuses with the not-yet line until each
 //! command's cloud arm lands.
 
+#[cfg(feature = "cloud")]
+mod client;
+#[cfg(feature = "cloud")]
+mod status;
+
 use crate::cli::Cmd;
 use anyhow::{Result, anyhow, bail};
 use std::path::{Path, PathBuf};
@@ -17,15 +22,7 @@ use std::path::{Path, PathBuf};
 /// walk reached a repository that still holds a `.yman` work tree.
 #[derive(Debug)]
 pub struct Target {
-    #[cfg_attr(
-        all(feature = "cloud", not(test)),
-        expect(dead_code, reason = "read by the cloud client from Slice 8")
-    )]
     pub url: String,
-    #[cfg_attr(
-        all(feature = "cloud", not(test)),
-        expect(dead_code, reason = "read by the cloud client from Slice 8")
-    )]
     pub project: String,
     pub leftover: bool,
 }
@@ -345,6 +342,9 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         Cmd::Tags(_) => Err(refuse(target, "tags")),
         Cmd::State(_) => Err(refuse(target, "state")),
         Cmd::Log(_) => Err(refuse(target, "log")),
+        #[cfg(feature = "cloud")]
+        Cmd::Status(a) => status::run(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Status(_) => Err(refuse(target, "status")),
         Cmd::Refresh(_) => Err(refuse(target, "refresh")),
         Cmd::Hooks(_) => Err(refuse(target, "hooks")),
@@ -768,6 +768,13 @@ mod tests {
 
     #[test]
     fn dispatch_refuses_every_command() {
+        // Commands with a cloud arm: their names stay in the exhaustive set
+        // below, but `dispatch` must not run (it would ask the network).
+        #[cfg(feature = "cloud")]
+        const SERVED: &[&str] = &["status"];
+        #[cfg(not(feature = "cloud"))]
+        const SERVED: &[&str] = &[];
+
         let target = Target {
             url: "https://t.example.test".to_string(),
             project: "LGT".to_string(),
@@ -820,6 +827,9 @@ mod tests {
         for (name, argv) in table {
             let cli = Cli::try_parse_from(["yman"].iter().copied().chain(argv.iter().copied()))
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
+            if SERVED.contains(name) {
+                continue;
+            }
             let err = dispatch(&target, cli.cmd).unwrap_err().to_string();
             assert_eq!(err, refusal_line(name), "{name}");
         }
