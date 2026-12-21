@@ -14,13 +14,15 @@ Second and third reviews are paused.
   split a bracketed host before the port check, add it to the accept matrix.
 - Pre-existing: clippy warns `package.homepage` redundant (Cargo.toml:9); out of slice scope.
 - Flaky `ls_into_a_closed_pipe_exits_quietly` fixed in c5a85b7 (#134 done; fork race).
+- Slice 7 smoke scenario uses `yman log` (U7 refusal): slice 22 must move it, slice 25 deletes it.
 - Slice 6 F3 accepted until slice 8: cargo warns unused deps `ureq`/`serde_json`; slice 8 also
   removes the `expect(dead_code)` on `Target.url`/`project`.
 
 ## Next
 1. P2: slice 6 done (083aecc, 9f88a04, fix 13d6c72, F2 follow-up 4a10073; re-review
-   `2026-12-21-cloud-f-s6-rereview.md`). Slice 7 (loopback stub): scout map running to
-   `2026-12-21-cloud-f-s7-plan-map.md`, then designer, implementer, review.
+   `2026-12-21-cloud-f-s6-rereview.md`). Slice 7 (loopback stub, one task W4): plan
+   `2026-12-21-cloud-f-s7-plan.md`; implementer running, report `...-f-s7-task1-report.md`.
+   Then gate, push, reviewer, then slice 8 (client, exit 5, cloud status, #117).
 2. Ask the user U4 (token storage) before slice 9, U8 (git-mode refusal wording for `login` and
    `init --cloud`) before slices 10 and 24, U9 (inbox subcommand `read`) before slice 25.
 3. At the end: a merge of feat/cloud into main approved by the user, then release 0.13.0.
