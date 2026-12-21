@@ -1147,6 +1147,8 @@ fn cloud_login_write_failure_keeps_the_old_file() {
         stderr(&out)
     );
     assert_eq!(std::fs::read_to_string(&path).unwrap(), old);
+    // The token check ran, so the failure is in the write step, not earlier.
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 }
 
 #[cfg(unix)]

@@ -30,12 +30,8 @@ under [Releasing](README.md#releasing) in the README.
   (one table per server url); the file is refused when group or others can access it, and a
   missing token fails before any request.
 - `yman login` stores a cloud token for the server in the credentials file (mode 0600, other
-  servers kept) after checking it; `--logout` removes it; git mode refuses.
-
-### Fixed
-
-- A token `yman login` cannot read from stdin or the terminal prompt is reported as
-  `cannot read the token: <io error>` instead of a bare I/O error.
+  servers kept) after checking it; `--logout` removes it; git mode refuses. A token it cannot
+  read from stdin or the terminal prompt fails with `cannot read the token: <io error>`.
 
 ## [0.12.0] - 2026-12-20
 
