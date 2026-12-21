@@ -54,8 +54,8 @@ Second and third reviews are paused.
    Slice 24b plan written (`...-f-s24b-plan.md`, ΣW 5; new strings accepted). Task 1 pushed: f2a6f6e
    (`init --cloud`, S24a-F1/F2 done). Task 2 pushed: 809fa3d (binary scenarios). Review approved
    (`...-f-s24b-findings.md`); S24b-F1..F3 (minor) go into slice 25 Task 1. #127 done.
-   Next: slice 25 (inbox) needs U9 answer (`read` recommended vs `ack`); scout map
-   `...-f-s25-plan-map.md` written.
+   U9 answered 2026-12-21: `read`. Slice 25 designer running (map `...-f-s25-plan-map.md`,
+   plan `...-f-s25-plan.md`).
    Slice 24 split (ΣW 6, designer BLOCKED): 24a plain `init` in cloud mode (checks + summary,
    deletes the interim-refusal machinery), 24b `init --cloud --project` (flags, U8, write).
    24a plan written (`...-f-s24a-plan.md`, ΣW 5); runs after 23b's review. Slice 25 no longer
