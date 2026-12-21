@@ -1,11 +1,14 @@
 //! Two clones of one bare remote, on local disk. Nothing here touches the
-//! network or the developer's real git configuration.
+//! network or the developer's real git configuration, except the loopback stub
+//! in `stub.rs`, which listens on `127.0.0.1` only.
 
 #![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tempfile::TempDir;
+
+pub mod stub;
 
 /// Removed from every child's environment: what `LEAKY_ENV` in `src/git.rs`
 /// strips (keep the two in step, and the `unset` lists in `scripts/*.sh`), the author and committer overrides, which
@@ -36,6 +39,20 @@ pub const SCRUBBED_ENV: [&str; 23] = [
     "GIT_COMMITTER_EMAIL",
     "GIT_COMMITTER_DATE",
     "GIT_DEFAULT_REF_FORMAT",
+];
+
+/// Proxy variables removed from every child, so a developer's proxy cannot
+/// divert a cloud scenario away from its loopback stub. Kept out of
+/// `SCRUBBED_ENV`: no `src/` list mirrors these.
+pub const PROXY_ENV: [&str; 8] = [
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
 ];
 
 pub struct Fx {
@@ -114,6 +131,9 @@ impl Fx {
         for key in SCRUBBED_ENV {
             cmd.env_remove(key);
         }
+        for key in PROXY_ENV {
+            cmd.env_remove(key);
+        }
         // Discovery stops before the tempdir's parent, so a scenario that runs
         // outside any clone cannot find a repository the tempdir sits in.
         let ceiling = self.tmp.path().parent().unwrap_or(self.tmp.path());
@@ -168,6 +188,15 @@ impl Fx {
         cmd.current_dir(dir);
         self.sandbox(&mut cmd);
         assert_cmd::Command::from_std(cmd)
+    }
+
+    /// [`Fx::yman`] pointed at `stub`: cloud mode with a test token.
+    pub fn cloud(&self, dir: &Path, stub: &stub::Stub) -> assert_cmd::Command {
+        let mut cmd = self.yman(dir);
+        cmd.env("YMAN_URL", stub.url())
+            .env("YMAN_PROJECT", "LGT")
+            .env("YMAN_TOKEN", "ymc_test");
+        cmd
     }
 
     /// The setup most two-clone scenarios start from: `init` in `a`, then

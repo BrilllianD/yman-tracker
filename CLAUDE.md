@@ -12,7 +12,7 @@ Knowledge base: ~/mem/projects/yman/README.md (search: qmd search "<terms>" -c m
 ## Commands
 
 ```sh
-cargo test                                  # unit tests in src/, scenarios in tests/cli.rs
+cargo test                                  # unit tests in src/, scenarios in tests/cli.rs and tests/cloud.rs
 cargo clippy --all-targets -- -D warnings   # must be clean; CI runs it too
 cargo fmt                                   # run before committing
 sh scripts/spike-symref.sh                  # re-proves the git invariant below
@@ -56,12 +56,16 @@ past it, bump it in its own `ci:` commit that also fixes any new clippy lints.
 - **`Git::commit` treats "nothing to commit" as success.** Re-applying an
   identical change inside the same second stages nothing, and that is a no-op,
   not a failure.
-- **Integration tests must never touch the network or real git config.** The
-  fixture in `tests/common/mod.rs` builds a bare remote plus two clones in a
-  tempdir and pins `HOME`, `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM`. It
+- **Integration tests must never touch the network or real git config;
+  loopback is the only exception.** The fixture in `tests/common/mod.rs`
+  builds a bare remote plus two clones in a tempdir and pins `HOME`,
+  `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM`. It
   also pins `XDG_CONFIG_HOME` and `GIT_ATTR_NOSYSTEM`, and drops every
   inherited `GIT_*` variable. Add scenarios there rather than reaching for a
-  live repo.
+  live repo. Cloud scenarios live in `tests/cloud.rs` and talk only to the stub
+  in `tests/common/stub.rs`, a `std::net` server bound to `127.0.0.1:0`.
+  `Fx::sandbox` also removes the proxy variables (`PROXY_ENV`), so no request
+  can leave the machine.
 
 ## Dependencies
 
