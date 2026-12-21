@@ -135,6 +135,47 @@ fn stub_answers_599_to_an_unexpected_request_and_keeps_its_place() {
 }
 
 #[test]
+fn stub_599s_a_transfer_encoded_request_and_keeps_its_place() {
+    let stub = Stub::start(vec![Exchange::new(
+        "POST",
+        "/a",
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: "{}".into(),
+        },
+    )]);
+
+    let refused = raw(
+        &stub.url(),
+        b"POST /a HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+    );
+    let refused = String::from_utf8(refused).expect("599 response is text");
+    assert!(refused.starts_with("HTTP/1.1 599 "), "{refused}");
+    assert!(
+        refused.contains("Transfer-Encoding is not supported"),
+        "{refused}"
+    );
+
+    // The expected exchange was not consumed: the same request without a
+    // transfer encoding gets its answer.
+    let expected = raw(&stub.url(), b"POST /a HTTP/1.1\r\n\r\n");
+    let expected = String::from_utf8(expected).expect("200 response is text");
+    assert!(expected.starts_with("HTTP/1.1 200 "), "{expected}");
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert!(
+        seen[0]
+            .headers
+            .contains(&("transfer-encoding".to_string(), "chunked".to_string())),
+        "{seen:?}"
+    );
+    assert!(seen[0].body.is_empty(), "{seen:?}");
+    assert_eq!(seen[1].path_and_query, "/a");
+}
+
+#[test]
 fn stub_close_drops_the_connection_without_an_answer() {
     let stub = Stub::start(vec![
         Exchange::new("GET", "/a", Reply::Close),

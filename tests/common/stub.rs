@@ -98,9 +98,11 @@ impl Drop for Stub {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         // Wake the thread out of `accept`; the stop flag makes it return
-        // before reading, so this connection is never recorded.
-        let _ = TcpStream::connect(self.addr);
-        if let Some(handle) = self.handle.take() {
+        // before reading, so this connection is never recorded. The timeout
+        // keeps a wedged thread from hanging the drop. A failed connect means
+        // nothing is waiting in `accept`, so there is nothing to join either.
+        let woke = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1)).is_ok();
+        if woke && let Some(handle) = self.handle.take() {
             let _ = handle.join();
         }
     }
@@ -135,10 +137,28 @@ fn serve(
 
         seen.lock().expect("stub seen lock").push(request.clone());
 
-        let matched = script.front().is_some_and(|head| {
-            head.expect.0 == request.method && head.expect.1 == request.path_and_query
-        });
-        let reply = if matched {
+        // A transfer-encoded body is not supported: answer 599 without
+        // consuming the exchange, so a client that starts chunking gets a
+        // clear stub error instead of an empty `body` and a transport error.
+        let transfer_encoded = request
+            .headers
+            .iter()
+            .any(|(name, _)| name == "transfer-encoding");
+        let matched = !transfer_encoded
+            && script.front().is_some_and(|head| {
+                head.expect.0 == request.method && head.expect.1 == request.path_and_query
+            });
+        let reply = if transfer_encoded {
+            Reply::Bytes {
+                status: 599,
+                headers: Vec::new(),
+                body: format!(
+                    "stub: Transfer-Encoding is not supported: {} {}",
+                    request.method, request.path_and_query
+                )
+                .into_bytes(),
+            }
+        } else if matched {
             script.pop_front().expect("front checked").reply
         } else {
             Reply::Bytes {
@@ -191,12 +211,35 @@ fn read_request(stream: &TcpStream) -> Option<Seen> {
         headers.push((name.to_ascii_lowercase(), value.trim().to_string()));
     }
 
-    let len = match headers.iter().find(|(name, _)| name == "content-length") {
-        Some((_, value)) => value.parse::<usize>().ok()?,
-        None => 0,
-    };
-    let mut body = vec![0; len];
-    reader.read_exact(&mut body).ok()?;
+    let transfer_encoded = headers.iter().any(|(name, _)| name == "transfer-encoding");
+    let mut body = Vec::new();
+    if transfer_encoded {
+        // Chunked bodies are not supported. Drain whatever body bytes the
+        // client has already sent so the socket closes with FIN, not RST:
+        // otherwise the 599 reply can be lost in a transport error.
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+        let mut sink = [0u8; 1024];
+        loop {
+            match reader.read(&mut sink) {
+                Ok(0) => break,
+                Ok(_) => continue,
+                Err(e)
+                    if e.kind() == std::io::ErrorKind::WouldBlock
+                        || e.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    break;
+                }
+                Err(_) => break,
+            }
+        }
+    } else {
+        let len = match headers.iter().find(|(name, _)| name == "content-length") {
+            Some((_, value)) => value.parse::<usize>().ok()?,
+            None => 0,
+        };
+        body.resize(len, 0);
+        reader.read_exact(&mut body).ok()?;
+    }
 
     Some(Seen {
         method,
