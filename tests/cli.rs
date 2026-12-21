@@ -279,24 +279,40 @@ fn ls_into_a_closed_pipe_exits_quietly() {
         fx.yman(&fx.a).args(["add", title]).assert().success();
     }
 
+    // Another test thread that forks between our spawn and its own exec
+    // briefly holds a copy of this pipe's read end. A write in that window
+    // succeeds and yman exits 0, so one run cannot demand SIGPIPE. Every run
+    // must be quiet; at least one of several must die of SIGPIPE.
     for args in [&["ls"][..], &["ls", "--json"][..]] {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_yman"));
-        fx.sandbox(&mut cmd)
-            .current_dir(&fx.a)
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd.spawn().unwrap();
-        // Close the read end before yman can write anything, so every write
-        // it attempts hits a pipe with no reader.
-        drop(child.stdout.take());
-        let out = child.wait_with_output().unwrap();
-        assert_eq!(stderr(&out), "", "{args:?}");
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::ExitStatusExt;
-            assert_eq!(out.status.signal(), Some(13), "{args:?}: {:?}", out.status);
+        let mut sigpipes = 0;
+        for _ in 0..5 {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_yman"));
+            fx.sandbox(&mut cmd)
+                .current_dir(&fx.a)
+                .args(args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let mut child = cmd.spawn().unwrap();
+            // Close the read end before yman can write anything, so every
+            // write it attempts hits a pipe with no reader.
+            drop(child.stdout.take());
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(stderr(&out), "", "{args:?}");
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                match out.status.signal() {
+                    Some(13) => sigpipes += 1,
+                    None if out.status.success() => {}
+                    _ => panic!("{args:?}: {:?}", out.status),
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                sigpipes += 1;
+            }
         }
+        assert!(sigpipes > 0, "{args:?}: no run died of SIGPIPE");
     }
 }
 
