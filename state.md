@@ -27,9 +27,10 @@ Second and third reviews are paused.
    Slice 13b CLOSED: 9e08cc9, a1af62b, 1869327, re-review approved (comment-time UTC check -> slice 19).
    Slice 16 (cloud add): ce5504e + tests-only fix f1cc64f (YMAN_ACTOR-proof key test, /auth/me 503
    scenario, no-token tag check), pushed; CLOSED, re-review approved.
-   Slice 17 (plan `...-f-s17-plan.md`, ΣW 5): Task 1 fixes slice 16's `wire::Created` (real server
-   write row has no project_key, local_id/dir optional; add likely failed live) - implementer running;
-   Task 2 = cloud set (one PATCH). Then one reviewer over f1cc64f..HEAD.
+   Slice 17 CLOSED: e5074a2 (add reads real server write row: no project_key), f4c8a8c (cloud set,
+   one PATCH); review approved, minor test F1/F2 folded into slice 18. Server bug filed: server yman
+   #102 (write row lacks project_key; moved note never prints until fixed).
+   Slice 18 (verbs, move, prio, bulk atomic:false): map done, designer writing `...-f-s18-plan.md`.
    Constraints amended: Idempotency-Key per `send` call, not per Client (server 422 on reuse).
    Open server question: no `url` in CLI row; CLI builds `<url>/tasks/<KEY>-<n>`. Server #101 handles.
    Bug #135: flaky refused_url_refuses_connections (port race).
