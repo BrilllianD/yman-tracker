@@ -840,6 +840,17 @@ tasks before it are already committed, and what their closes freed is reported
 (below) before the error. `set`, `edit`, `show`, `plan`, `path`, `cat`, `rm`,
 `attach`, `detach`, `decide` and `comment` take exactly one id, and `log` at most one.
 
+In cloud mode one id is one request: `start`, `done`, `cancel` and `reopen`
+send `POST /projects/<KEY>/tasks/<id>/<verb>`, while `move` and `prio` send a
+plain `PATCH /projects/<KEY>/tasks/<id>` with `status` or `priority`. Several
+ids are one `POST /projects/<KEY>/tasks/bulk` with `atomic: false`, carrying
+the verb as `op` or, for `move` and `prio`, its fields under `set`. The change
+lines of the applied ids print in request order, then the server's notes, then
+the error of the id that stopped the run, with git mode's exit codes. The
+cancel status, the reopen check and the status name are the server's, so their
+messages are the server's. An empty id or a blank `-m` is refused before any
+request, for every id at once.
+
 `cancel` has no fallback on purpose: picking one of several closed statuses by
 position is the guesswork the named roles exist to remove.
 

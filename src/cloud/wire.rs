@@ -182,6 +182,61 @@ pub(super) struct Patched {
     pub(super) notes: Vec<Note>,
 }
 
+/// The body of `POST /projects/<KEY>/tasks/<id>/<verb>` (api §8.3): `{}` or
+/// `{"comment":"x"}`.
+#[derive(Serialize)]
+pub(super) struct VerbBody {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) comment: Option<String>,
+}
+
+/// The body of `POST /projects/<KEY>/tasks/bulk` (api §8.4). Fields in the
+/// server's order; `atomic` is always written, because the server's default
+/// is `true`.
+#[derive(Serialize)]
+pub(super) struct Bulk {
+    pub(super) tasks: Vec<String>,
+    pub(super) op: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) set: Option<BulkSet>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) comment: Option<String>,
+    pub(super) atomic: bool,
+}
+
+/// The `set` of a bulk `move` or `prio`: the plain `PATCH` fields a bulk can
+/// carry (api §8.4).
+#[derive(Serialize)]
+pub(super) struct BulkSet {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) priority: Option<u8>,
+}
+
+/// The answer of a bulk write with `atomic: false` (api §8.4): the tasks the
+/// server applied, their change pairs, the notes and the first failure that
+/// stopped the run.
+#[derive(Deserialize)]
+pub(super) struct BulkDone {
+    pub(super) tasks: Vec<Created>,
+    pub(super) changes: Vec<serde_json::Map<String, serde_json::Value>>,
+    #[serde(default)]
+    pub(super) notes: Vec<Note>,
+    #[serde(default)]
+    pub(super) failed: Option<Failed>,
+}
+
+/// The id a bulk write stopped on and its error object. `_task` keeps the
+/// server's field name without being read: the error's message already names
+/// the reference.
+#[derive(Deserialize)]
+pub(super) struct Failed {
+    #[serde(rename = "task")]
+    pub(super) _task: String,
+    pub(super) error: serde_json::Value,
+}
+
 /// The name of an actor: the handle of the uuid, else the raw name the server
 /// kept, else `None`.
 pub(super) fn actor_name(
@@ -747,5 +802,84 @@ mod tests {
         assert!(!answer.commented);
         assert!(serde_json::from_str::<Patched>(r#"{"task":{},"commented":false}"#).is_err());
         assert!(serde_json::from_str::<Patched>(r#"{"task":{},"changes":{}}"#).is_err());
+    }
+
+    #[test]
+    fn a_verb_body_is_empty_or_a_comment() {
+        assert_eq!(
+            serde_json::to_string(&VerbBody { comment: None }).unwrap(),
+            "{}"
+        );
+        assert_eq!(
+            serde_json::to_string(&VerbBody {
+                comment: Some("x".to_string())
+            })
+            .unwrap(),
+            r#"{"comment":"x"}"#
+        );
+    }
+
+    /// `atomic` is always written: the server's default is `true`, so a
+    /// skipped field would make every multi-id verb all-or-none.
+    #[test]
+    fn a_bulk_body_writes_atomic_last() {
+        let done = Bulk {
+            tasks: vec!["1".to_string(), "2".to_string()],
+            op: "done",
+            set: None,
+            comment: Some("x".to_string()),
+            atomic: false,
+        };
+        assert_eq!(
+            serde_json::to_string(&done).unwrap(),
+            r#"{"tasks":["1","2"],"op":"done","comment":"x","atomic":false}"#
+        );
+        let moved = Bulk {
+            tasks: vec!["1".to_string(), "2".to_string()],
+            op: "set",
+            set: Some(BulkSet {
+                status: Some("doing".to_string()),
+                priority: None,
+            }),
+            comment: None,
+            atomic: false,
+        };
+        assert_eq!(
+            serde_json::to_string(&moved).unwrap(),
+            r#"{"tasks":["1","2"],"op":"set","set":{"status":"doing"},"atomic":false}"#
+        );
+    }
+
+    #[test]
+    fn a_bulk_answer_parses_with_and_without_a_failure() {
+        let ok: BulkDone = serde_json::from_str(
+            r#"{"tasks":[{"local_id":"1"}],"changes":[{"status":["todo","done"]}],
+                "notes":[],"failed":null}"#,
+        )
+        .unwrap();
+        assert_eq!(ok.tasks.len(), 1);
+        assert_eq!(ok.changes[0]["status"][1], "done");
+        assert!(ok.notes.is_empty());
+        assert!(ok.failed.is_none());
+
+        let stopped: BulkDone = serde_json::from_str(
+            r#"{"tasks":[{"local_id":"1"}],"changes":[{}],
+                "notes":[{"level":"note","message":"m"}],
+                "failed":{"task":"99","error":{"code":"task_not_found",
+                    "message":"task 99 not found","details":{"ref":"99","task":"99"}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            stopped.failed.as_ref().unwrap().error["code"],
+            "task_not_found"
+        );
+        assert_eq!(stopped.notes[0].message, "m");
+    }
+
+    #[test]
+    fn a_bulk_answer_needs_its_changes() {
+        assert!(
+            serde_json::from_str::<BulkDone>(r#"{"tasks":[],"notes":[],"failed":null}"#).is_err()
+        );
     }
 }

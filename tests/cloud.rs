@@ -4235,3 +4235,496 @@ fn cloud_set_pure_refusals_match_git_and_send_nothing() {
         assert!(stub.seen().is_empty(), "{argv:?}: {:?}", stub.seen());
     }
 }
+
+/// One `POST /api/v1/projects/LGT/tasks/<id>/<verb>` with `reply`.
+fn verb_post(id: &str, verb: &str, reply: Reply) -> Exchange {
+    Exchange::new(
+        "POST",
+        &format!("/api/v1/projects/LGT/tasks/{id}/{verb}"),
+        reply,
+    )
+}
+
+/// One `POST /api/v1/projects/LGT/tasks/bulk` with `reply`.
+fn bulk_post(reply: Reply) -> Exchange {
+    Exchange::new("POST", "/api/v1/projects/LGT/tasks/bulk", reply)
+}
+
+/// A `200 {tasks, changes, notes, failed}` bulk answer, keys in the server's
+/// order; `failed` is `null` unless given.
+fn bulk_answer(tasks: &[String], changes: &[String], notes: &str, failed: Option<&str>) -> Reply {
+    Reply::Json {
+        status: 200,
+        headers: vec![],
+        body: format!(
+            r#"{{"tasks":[{}],"changes":[{}],"notes":[{}],"failed":{}}}"#,
+            tasks.join(","),
+            changes.join(","),
+            notes,
+            failed.unwrap_or("null")
+        ),
+    }
+}
+
+/// The `notes` entry the server sends for a git folder note: git prints
+/// `note: <message>`, the server sends `{"level":"note",...,"message":<message>}`.
+fn folder_note(line: &str) -> String {
+    let message = line.strip_prefix("note: ").expect("a folder note");
+    format!(r#"{{"level":"note","code":"folder_moved","message":"{message}"}}"#)
+}
+
+#[test]
+fn cloud_verbs_single_id_sends_one_request() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        verb_post(
+            "14",
+            "start",
+            patched(r#"{"status":["todo","doing"]}"#, false, ""),
+        ),
+        verb_post(
+            "14",
+            "done",
+            patched(
+                r#"{"category":["open","done"],"closed_at":[null,"2026-12-21T10:00:00Z"],
+                    "status":["todo","done"]}"#,
+                true,
+                r#"{"level":"note","code":"folder_moved","message":"task folder is now done/2.14.t"}"#,
+            ),
+        ),
+    ]);
+
+    let start = fx
+        .cloud(&plain, &stub)
+        .args(["start", "14"])
+        .output()
+        .unwrap();
+    assert_eq!(start.status.code(), Some(0), "{}", stderr(&start));
+    assert_eq!(stdout(&start), "14: status todo -> doing\n");
+    assert_eq!(stderr(&start), "");
+
+    let done = fx
+        .cloud(&plain, &stub)
+        .args(["done", "14", "-m", " x "])
+        .output()
+        .unwrap();
+    assert_eq!(done.status.code(), Some(0), "{}", stderr(&done));
+    assert_eq!(stdout(&done), "14: status todo -> done\n14: commented\n");
+    assert_eq!(stderr(&done), "note: task folder is now done/2.14.t\n");
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(
+        seen[0].path_and_query,
+        "/api/v1/projects/LGT/tasks/14/start"
+    );
+    assert_eq!(String::from_utf8_lossy(&seen[0].body), "{}");
+    assert_eq!(seen[1].method, "POST");
+    assert_eq!(seen[1].path_and_query, "/api/v1/projects/LGT/tasks/14/done");
+    assert_eq!(String::from_utf8_lossy(&seen[1].body), r#"{"comment":"x"}"#);
+}
+
+#[test]
+fn cloud_verbs_move_and_prio_are_patches() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        patch_14(patched(r#"{"status":["todo","doing"]}"#, true, "")),
+        patch_14(patched(r#"{"priority":[2,3]}"#, false, "")),
+    ]);
+
+    let moved = fx
+        .cloud(&plain, &stub)
+        .args(["move", "14", "doing", "-m", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(moved.status.code(), Some(0), "{}", stderr(&moved));
+    assert_eq!(stdout(&moved), "14: status todo -> doing\n14: commented\n");
+    assert_eq!(stderr(&moved), "");
+
+    let prio = fx
+        .cloud(&plain, &stub)
+        .args(["prio", "14", "3"])
+        .output()
+        .unwrap();
+    assert_eq!(prio.status.code(), Some(0), "{}", stderr(&prio));
+    assert_eq!(stdout(&prio), "14: priority 2 -> 3\n");
+    assert_eq!(stderr(&prio), "");
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].method, "PATCH");
+    assert_eq!(
+        String::from_utf8_lossy(&seen[0].body),
+        r#"{"status":"doing","comment":"x"}"#
+    );
+    assert_eq!(seen[1].method, "PATCH");
+    assert_eq!(String::from_utf8_lossy(&seen[1].body), r#"{"priority":3}"#);
+}
+
+#[test]
+fn cloud_verbs_print_the_server_refusals() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        verb_post(
+            "14",
+            "cancel",
+            Reply::Json {
+                status: 422,
+                headers: vec![],
+                body: r#"{"error":{"code":"no_cancel_status",
+                    "message":"the project has no cancel status","details":{}}}"#
+                    .into(),
+            },
+        ),
+        verb_post(
+            "14",
+            "reopen",
+            Reply::Json {
+                status: 422,
+                headers: vec![],
+                body: r#"{"error":{"code":"not_closed",
+                    "message":"task status todo is not closed",
+                    "details":{"status":"todo","closed":["done","cancelled"]}}}"#
+                    .into(),
+            },
+        ),
+    ]);
+
+    let cancel = fx
+        .cloud(&plain, &stub)
+        .args(["cancel", "14"])
+        .output()
+        .unwrap();
+    assert_eq!(cancel.status.code(), Some(1), "{}", stderr(&cancel));
+    assert_eq!(stdout(&cancel), "");
+    assert_eq!(stderr(&cancel), "error: the project has no cancel status\n");
+
+    let reopen = fx
+        .cloud(&plain, &stub)
+        .args(["reopen", "14"])
+        .output()
+        .unwrap();
+    assert_eq!(reopen.status.code(), Some(1), "{}", stderr(&reopen));
+    assert_eq!(stdout(&reopen), "");
+    assert_eq!(stderr(&reopen), "error: task status todo is not closed\n");
+}
+
+#[test]
+fn cloud_verbs_bulk_parity() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "A"]).assert().success();
+    fx.yman(&fx.a).args(["add", "B"]).assert().success();
+
+    let git = fx
+        .yman(&fx.a)
+        .args(["done", "1", "2", "-m", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(git.status.code(), Some(0), "{}", stderr(&git));
+    let notes: Vec<String> = stderr(&git).lines().map(folder_note).collect();
+    assert_eq!(notes.len(), 2, "{}", stderr(&git));
+
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let done_changes = r#"{"category":["open","done"],"status":["todo","done"]}"#;
+    let stub = Stub::start(vec![bulk_post(bulk_answer(
+        &[set_row("1"), set_row("2")],
+        &[done_changes.to_string(), done_changes.to_string()],
+        &notes.join(","),
+        None,
+    ))]);
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["done", "1", "2", "-m", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(cloud.status.code(), Some(0), "{}", stderr(&cloud));
+    assert_eq!(stdout(&cloud), stdout(&git));
+    assert_eq!(stderr(&cloud), stderr(&git));
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks/bulk");
+    assert_eq!(
+        String::from_utf8_lossy(&seen[0].body),
+        r#"{"tasks":["1","2"],"op":"done","comment":"x","atomic":false}"#
+    );
+
+    let moved_changes = r#"{"category":["open","started"],"status":["todo","doing"]}"#;
+    let stub = Stub::start(vec![bulk_post(bulk_answer(
+        &[set_row("1"), set_row("2")],
+        &[moved_changes.to_string(), moved_changes.to_string()],
+        "",
+        None,
+    ))]);
+    let moved = fx
+        .cloud(&plain, &stub)
+        .args(["move", "1", "2", "doing"])
+        .output()
+        .unwrap();
+    assert_eq!(moved.status.code(), Some(0), "{}", stderr(&moved));
+    assert_eq!(
+        stdout(&moved),
+        "1: status todo -> doing\n2: status todo -> doing\n"
+    );
+    assert_eq!(stderr(&moved), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&seen[0].body),
+        r#"{"tasks":["1","2"],"op":"set","set":{"status":"doing"},"atomic":false}"#
+    );
+
+    let stub = Stub::start(vec![bulk_post(bulk_answer(
+        &[set_row("1"), set_row("2")],
+        &[
+            r#"{"priority":[2,3]}"#.to_string(),
+            r#"{"priority":[2,3]}"#.to_string(),
+        ],
+        "",
+        None,
+    ))]);
+    let prio = fx
+        .cloud(&plain, &stub)
+        .args(["prio", "1", "2", "3"])
+        .output()
+        .unwrap();
+    assert_eq!(prio.status.code(), Some(0), "{}", stderr(&prio));
+    assert_eq!(stdout(&prio), "1: priority 2 -> 3\n2: priority 2 -> 3\n");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&seen[0].body),
+        r#"{"tasks":["1","2"],"op":"set","set":{"priority":3},"atomic":false}"#
+    );
+}
+
+#[test]
+fn cloud_verbs_bulk_partial_failure_matches_git() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "A"]).assert().success();
+    fx.yman(&fx.a).args(["add", "B"]).assert().success();
+
+    let git = fx
+        .yman(&fx.a)
+        .args(["done", "1", "99", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(git.status.code(), Some(4), "{}", stderr(&git));
+    assert_eq!(stdout(&git), "1: status todo -> done\n");
+    assert!(
+        stderr(&git).ends_with("error: task 99 not found\n"),
+        "{}",
+        stderr(&git)
+    );
+    let note = folder_note(stderr(&git).lines().next().unwrap());
+
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let failed = r#"{"task":"99","error":{"code":"task_not_found",
+        "message":"task 99 not found","details":{"ref":"99","task":"99"}}}"#;
+    let stub = Stub::start(vec![bulk_post(bulk_answer(
+        &[set_row("1")],
+        &[r#"{"category":["open","done"],"status":["todo","done"]}"#.to_string()],
+        &note,
+        Some(failed),
+    ))]);
+    let cloud = fx
+        .cloud(&plain, &stub)
+        .args(["done", "1", "99", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(cloud.status.code(), Some(4), "{}", stderr(&cloud));
+    assert_eq!(stdout(&cloud), stdout(&git));
+    assert_eq!(stderr(&cloud), stderr(&git));
+}
+
+#[test]
+fn cloud_verbs_bulk_failure_without_a_token_exits_1() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let failed = r#"{"task":"2","error":{"code":"unauthenticated",
+        "message":"authentication required","details":{}}}"#;
+    let stub = Stub::start(vec![bulk_post(bulk_answer(
+        &[set_row("1")],
+        &[r#"{"status":["todo","done"]}"#.to_string()],
+        "",
+        Some(failed),
+    ))]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["done", "1", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "1: status todo -> done\n");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: not authenticated at {}; set YMAN_TOKEN or run: yman login\n",
+            stub.url()
+        )
+    );
+}
+
+#[test]
+fn cloud_verbs_bulk_retry_keeps_the_key_and_prints_once() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let changes = r#"{"status":["todo","done"]}"#;
+    let stub = Stub::start(vec![
+        bulk_post(Reply::Close),
+        bulk_post(bulk_answer(
+            &[set_row("1"), set_row("2")],
+            &[changes.to_string(), changes.to_string()],
+            "",
+            None,
+        )),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["done", "1", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "1: status todo -> done\n2: status todo -> done\n"
+    );
+    assert_eq!(stderr(&out), "");
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[1].method, "POST");
+    assert_eq!(seen[0].path_and_query, seen[1].path_and_query);
+    assert_eq!(sent_key(&seen[0]), sent_key(&seen[1]));
+}
+
+#[test]
+fn cloud_verbs_bulk_failures_print_nothing() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let stub = Stub::start(vec![bulk_post(Reply::Json {
+        status: 503,
+        headers: vec![],
+        body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+    })]);
+    let unreachable = fx
+        .cloud(&plain, &stub)
+        .args(["done", "1", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        unreachable.status.code(),
+        Some(5),
+        "{}",
+        stderr(&unreachable)
+    );
+    assert_eq!(stdout(&unreachable), "");
+    assert_eq!(
+        stderr(&unreachable),
+        format!("error: {} failed (503): boom\n", stub.url())
+    );
+
+    let stub = Stub::start(vec![bulk_post(Reply::Json {
+        status: 422,
+        headers: vec![],
+        body: r#"{"error":{"code":"validation_failed","message":"tasks are required",
+            "details":{"fields":{"tasks":["required"]}}}}"#
+            .into(),
+    })]);
+    let refused = fx
+        .cloud(&plain, &stub)
+        .args(["done", "1", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(refused.status.code(), Some(1), "{}", stderr(&refused));
+    assert_eq!(stdout(&refused), "");
+    assert_eq!(stderr(&refused), "error: tasks are required\n");
+}
+
+#[test]
+fn cloud_verbs_bulk_mismatched_answer_is_refused() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![bulk_post(bulk_answer(
+        &[set_row("1")],
+        &["{}".to_string()],
+        "",
+        None,
+    ))]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["done", "1", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: unexpected answer from {}; the server may be newer than this yman\n",
+            stub.url()
+        )
+    );
+}
+
+#[test]
+fn cloud_verbs_pure_refusals_match_git_and_send_nothing() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "T"]).assert().success();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    for argv in [
+        &["done", "1", "-m", "  "][..],
+        &["start", ""][..],
+        &["move", "", "done"][..],
+        &["prio", "", "3"][..],
+    ] {
+        let stub = Stub::start(vec![]);
+        let cloud = fx.cloud(&plain, &stub).args(argv).output().unwrap();
+        let git = fx.yman(&fx.a).args(argv).output().unwrap();
+        assert_eq!(
+            cloud.status.code(),
+            git.status.code(),
+            "{argv:?}: cloud {:?} vs git {:?}",
+            stderr(&cloud),
+            stderr(&git)
+        );
+        assert_eq!(stderr(&cloud), stderr(&git), "{argv:?}");
+        assert_eq!(stdout(&cloud), "", "{argv:?}");
+        assert!(stub.seen().is_empty(), "{argv:?}: {:?}", stub.seen());
+    }
+
+    // Git would commit task 1 and then fail on the empty id; cloud refuses
+    // the whole call before any request.
+    let stub = Stub::start(vec![]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["done", "1", ""])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "error: task  not found\n");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}

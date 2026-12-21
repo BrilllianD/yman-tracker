@@ -34,6 +34,8 @@ mod tags;
 #[cfg(feature = "cloud")]
 mod token;
 #[cfg(feature = "cloud")]
+mod verbs;
+#[cfg(feature = "cloud")]
 mod wire;
 
 use crate::cli::Cmd;
@@ -366,11 +368,29 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         Cmd::Set(a) => set::run(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::Set(_) => Err(refuse(target, "set")),
+        #[cfg(feature = "cloud")]
+        Cmd::Start(a) => verbs::verb(target, "start", a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Start(_) => Err(refuse(target, "start")),
+        #[cfg(feature = "cloud")]
+        Cmd::Done(a) => verbs::verb(target, "done", a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Done(_) => Err(refuse(target, "done")),
+        #[cfg(feature = "cloud")]
+        Cmd::Move(a) => verbs::run_move(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Move(_) => Err(refuse(target, "move")),
+        #[cfg(feature = "cloud")]
+        Cmd::Cancel(a) => verbs::verb(target, "cancel", a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Cancel(_) => Err(refuse(target, "cancel")),
+        #[cfg(feature = "cloud")]
+        Cmd::Reopen(a) => verbs::verb(target, "reopen", a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Reopen(_) => Err(refuse(target, "reopen")),
+        #[cfg(feature = "cloud")]
+        Cmd::Prio(a) => verbs::run_prio(target, a),
+        #[cfg(not(feature = "cloud"))]
         Cmd::Prio(_) => Err(refuse(target, "prio")),
         Cmd::Rm(_) => Err(refuse(target, "rm")),
         Cmd::Attach(_) => Err(refuse(target, "attach")),
@@ -933,7 +953,8 @@ mod tests {
         // below, but `dispatch` must not run (it would ask the network).
         #[cfg(feature = "cloud")]
         const SERVED: &[&str] = &[
-            "status", "login", "ls", "plan", "show", "tags", "state", "add", "set",
+            "status", "login", "ls", "plan", "show", "tags", "state", "add", "set", "start",
+            "done", "move", "cancel", "reopen", "prio",
         ];
         #[cfg(not(feature = "cloud"))]
         const SERVED: &[&str] = &[];
