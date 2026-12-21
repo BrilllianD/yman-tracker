@@ -16,7 +16,7 @@ use crate::json;
 use anyhow::{Result, anyhow};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use ureq::http::Method;
 
 /// `GET /inbox`: one page, the unread count of every project the token can
@@ -135,7 +135,7 @@ fn page_json(page: &Page) -> String {
 }
 
 fn item_json(item: &Item) -> String {
-    let event = value(&Value::Object(item.event.clone()));
+    let event = object(&item.event);
     json::Object::new()
         .str("id", &item.id)
         .str("reason", &item.reason)
@@ -162,16 +162,20 @@ fn value(v: &Value) -> String {
             .unwrap_or_else(|| "null".to_string()),
         Value::String(s) => json::string(s),
         Value::Array(items) => json::array(items.iter().map(value)),
-        Value::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            let mut out = json::Object::new();
-            for key in keys {
-                out = out.raw(key, value(&map[key]));
-            }
-            out.finish()
-        }
+        Value::Object(map) => object(map),
     }
+}
+
+/// A JSON object rendered with `src/json.rs`; keys sorted by byte order at
+/// every depth, arrays keep their received order.
+fn object(map: &Map<String, Value>) -> String {
+    let mut keys: Vec<&String> = map.keys().collect();
+    keys.sort();
+    let mut out = json::Object::new();
+    for key in keys {
+        out = out.raw(key, value(&map[key]));
+    }
+    out.finish()
 }
 
 fn unexpected(target: &Target) -> anyhow::Error {

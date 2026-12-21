@@ -9271,15 +9271,38 @@ fn cloud_key_check_every_command_is_served() {
 
     let help = fx.yman(&plain).arg("--help").output().unwrap();
     assert_eq!(help.status.code(), Some(0), "{}", stderr(&help));
-    let help_text = stdout(&help);
-    let mut named: Vec<&str> = help_text
-        .lines()
-        .skip_while(|line| line.trim_end() != "Commands:")
-        .skip(1)
-        .take_while(|line| !line.is_empty())
-        .map(|line| line.split_whitespace().next().expect("a command name"))
-        .filter(|name| !["guide", "completions", "man"].contains(name))
+    let commands = |text: &str| -> Vec<String> {
+        text.lines()
+            .skip_while(|line| line.trim_end() != "Commands:")
+            .skip(1)
+            .take_while(|line| !line.is_empty())
+            .map(|line| {
+                line.split_whitespace()
+                    .next()
+                    .expect("a command name")
+                    .to_string()
+            })
+            .filter(|name| name != "help")
+            .collect()
+    };
+    let mut named: Vec<String> = commands(&stdout(&help))
+        .into_iter()
+        .filter(|name| !["guide", "completions", "man"].contains(&name.as_str()))
         .collect();
+    for name in named.clone() {
+        if name == "git" {
+            continue;
+        }
+        let page = fx
+            .yman(&plain)
+            .args([name.as_str(), "--help"])
+            .output()
+            .unwrap();
+        assert_eq!(page.status.code(), Some(0), "{name}: {}", stderr(&page));
+        for sub in commands(&stdout(&page)) {
+            named.push(format!("{name} {sub}"));
+        }
+    }
     named.sort_unstable();
     named.dedup();
 
@@ -9303,13 +9326,16 @@ fn cloud_key_check_every_command_is_served() {
         ("cat", &["cat", "1", "n"], Want::Reach),
         ("comment", &["comment", "1", "-m", "x"], Want::Reach),
         ("tags", &["tags"], Want::Reach),
+        ("tags rename", &["tags", "rename", "a", "b"], Want::Reach),
+        ("tags rm", &["tags", "rm", "a", "-f"], Want::Reach),
         ("state", &["state"], Want::Reach),
+        ("state set", &["state", "set", "-m", "x"], Want::Reach),
         ("log", &["log"], Want::Reach),
         ("status", &["status"], Want::Reach),
         ("login", &["login"], Want::Reach),
         ("inbox", &["inbox"], Want::Reach),
-        ("inbox", &["inbox", "read", "--all"], Want::Reach),
-        ("inbox", &["inbox", "read", "n1"], Want::Reach),
+        ("inbox read", &["inbox", "read", "--all"], Want::Reach),
+        ("inbox read", &["inbox", "read", "n1"], Want::Reach),
         (
             "decide",
             &[
@@ -9328,6 +9354,9 @@ fn cloud_key_check_every_command_is_served() {
         ("path", &["path", "1"], Want::Local(1)),
         ("git", &["git", "status"], Want::Local(1)),
         ("hooks", &["hooks", "status"], Want::Local(0)),
+        ("hooks install", &["hooks", "install"], Want::Local(1)),
+        ("hooks remove", &["hooks", "remove"], Want::Local(1)),
+        ("hooks status", &["hooks", "status"], Want::Local(0)),
         ("sync", &["sync"], Want::Local(0)),
         ("refresh", &["refresh"], Want::Local(0)),
     ];
@@ -9363,7 +9392,7 @@ fn cloud_key_check_every_command_is_served() {
         assert!(!err.contains("needs cloud mode"), "{name}: {err}");
     }
 
-    let mut rows: Vec<&str> = table.iter().map(|(name, _, _)| *name).collect();
+    let mut rows: Vec<String> = table.iter().map(|(name, _, _)| name.to_string()).collect();
     rows.sort_unstable();
     rows.dedup();
     assert_eq!(rows, named, "the table and `yman --help` disagree");

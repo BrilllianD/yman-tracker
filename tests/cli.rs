@@ -1,6 +1,7 @@
 mod common;
 
 use common::{Fx, skip, stderr, stdout};
+use std::collections::BTreeSet;
 use std::path::Path;
 
 #[test]
@@ -8767,6 +8768,406 @@ fn agent_surfaces_list_exit_5() {
             assert!(flat.contains(phrase), "{name}: {phrase}");
         }
     }
+}
+
+/// The manual the binary ships, the skill and the README repeat what the
+/// binary does: every cloud-only command, every flag the guide names, every
+/// `YMAN_*` variable the source reads and every cloud error literal must be
+/// documented. Each fact is derived from the binary or the source, so a new
+/// command, flag or literal goes red until its docs catch up.
+#[test]
+fn agent_docs_match_the_binary() {
+    let fx = Fx::new();
+    let nowhere = tempfile::tempdir().unwrap();
+    let top = stdout(&fx.yman(nowhere.path()).arg("--help").output().unwrap());
+    let root = env!("CARGO_MANIFEST_DIR");
+    let read = |rel: &str| std::fs::read_to_string(format!("{root}/{rel}")).unwrap();
+
+    // Part A: every cloud-only command and fact is on every agent surface.
+    let cloud_only: Vec<String> = top
+        .lines()
+        .skip_while(|l| l.trim_end() != "Commands:")
+        .skip(1)
+        .take_while(|l| l.starts_with("  "))
+        .filter(|l| l.trim_end().ends_with("(cloud mode only)"))
+        .map(|l| l.split_whitespace().next().unwrap().to_string())
+        .collect();
+    assert!(cloud_only.contains(&"login".to_string()), "{cloud_only:?}");
+    assert!(cloud_only.contains(&"inbox".to_string()), "{cloud_only:?}");
+
+    let surfaces = [
+        ("docs/agents.md", flatten_ws(&read("docs/agents.md"))),
+        (
+            "skills/yman/SKILL.md",
+            flatten_ws(&read("skills/yman/SKILL.md")),
+        ),
+        (
+            "README.md ### Scripts and agents",
+            flatten_ws(&readme_scripts_section(&read("README.md"))),
+        ),
+    ];
+    let tokens = [
+        ".yman.toml",
+        "YMAN_URL",
+        "YMAN_PROJECT",
+        "YMAN_TOKEN",
+        "init --cloud",
+        "--logout",
+        "inbox read",
+    ];
+    for (surface, flat) in &surfaces {
+        for token in tokens {
+            assert!(flat.contains(token), "{surface} lacks {token}");
+        }
+        for name in &cloud_only {
+            assert!(
+                mentions_command(flat, name),
+                "{surface} lacks `{name}` or `yman {name}`"
+            );
+        }
+    }
+    let help_flat = flatten_ws(&after_help_text(&top));
+    for token in [".yman.toml", "YMAN_TOKEN", "init --cloud"] {
+        assert!(help_flat.contains(token), "after_help lacks {token}");
+    }
+    for name in &cloud_only {
+        assert!(help_flat.contains(name.as_str()), "after_help lacks {name}");
+    }
+
+    // Part B: every flag and `yman <cmd>` the guide names exists in this
+    // binary. `git` is skipped: its arguments go to git.
+    let mut flags: BTreeSet<String> = help_flags(&top).into_iter().collect();
+    let names = help_commands(&top);
+    let mut nested = Vec::new();
+    for name in &names {
+        if name == "git" {
+            continue;
+        }
+        let page = stdout(
+            &fx.yman(nowhere.path())
+                .args([name.as_str(), "--help"])
+                .output()
+                .unwrap(),
+        );
+        flags.extend(help_flags(&page));
+        for sub in help_commands(&page) {
+            nested.push((name.clone(), sub));
+        }
+    }
+    for (name, sub) in &nested {
+        let page = stdout(
+            &fx.yman(nowhere.path())
+                .args([name.as_str(), sub.as_str(), "--help"])
+                .output()
+                .unwrap(),
+        );
+        flags.extend(help_flags(&page));
+    }
+    let guide = read("docs/agents.md");
+    for line in guide.lines() {
+        if line.contains("yman git ") || line.contains("git worktree") {
+            continue;
+        }
+        for flag in help_flags(line) {
+            assert!(
+                flags.contains(&flag),
+                "docs/agents.md names {flag}, no help page lists it"
+            );
+        }
+    }
+    for span in backtick_spans(&guide) {
+        let mut rest = span;
+        while let Some(at) = rest.find("yman ") {
+            let after = &rest[at + "yman ".len()..];
+            let word: String = after
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            assert!(
+                word.is_empty() || names.contains(&word),
+                "docs/agents.md: `yman {word}` is not a help command"
+            );
+            rest = after;
+        }
+    }
+
+    // Part C: every `YMAN_*` variable the source reads has a setup.md row.
+    let mut vars = BTreeSet::new();
+    collect_yman_vars(&Path::new(root).join("src"), &mut vars);
+    let setup = read("docs/setup.md");
+    for name in &vars {
+        let row = format!("`{name}`");
+        assert!(
+            setup
+                .lines()
+                .any(|l| l.starts_with("| ") && l.contains(&row)),
+            "docs/setup.md has no row for {name}"
+        );
+    }
+
+    // Part D: every cloud error literal is in docs/errors.md.
+    let errors = flatten_ws(&read("docs/errors.md").replace("\\|", "|"));
+    let mut files = vec![Path::new(root).join("src/main.rs")];
+    for entry in std::fs::read_dir(Path::new(root).join("src/cloud")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            files.push(path);
+        }
+    }
+    let mut checked = 0;
+    for path in &files {
+        let text = std::fs::read_to_string(path).unwrap();
+        let product = match text.find("#[cfg(test)]") {
+            Some(at) => &text[..at],
+            None => &text[..],
+        };
+        for literal in error_literals(product) {
+            checked += 1;
+            for fragment in literal_fragments(&literal) {
+                assert!(
+                    errors.contains(&fragment),
+                    "{}: literal {literal:?}: {fragment:?} is not in docs/errors.md",
+                    path.display()
+                );
+            }
+        }
+    }
+    assert!(checked > 50, "scanned only {checked} cloud error literals");
+}
+
+/// Collapse every run of whitespace to one space, so a surface can be
+/// searched by a phrase that a line break split.
+fn flatten_ws(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The README's `### Scripts and agents` section, up to the next heading.
+fn readme_scripts_section(text: &str) -> String {
+    let mut lines = text.lines().skip_while(|l| *l != "### Scripts and agents");
+    assert!(
+        lines.next().is_some(),
+        "README has no ### Scripts and agents"
+    );
+    lines
+        .take_while(|l| !(l.starts_with("## ") || l.starts_with("### ")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The `after_help` block of `yman --help`, from its first line to the end.
+fn after_help_text(help: &str) -> String {
+    let block: Vec<&str> = help
+        .lines()
+        .skip_while(|l| !l.starts_with("stdout is data"))
+        .collect();
+    assert!(!block.is_empty(), "help has no after_help block");
+    block.join("\n")
+}
+
+/// Does `flat` name the command `name` as `` `name` ``, `` `name ...` `` or
+/// `yman name`?
+fn mentions_command(flat: &str, name: &str) -> bool {
+    let mut from = 0;
+    while let Some(at) = flat[from..].find(name) {
+        let at = from + at;
+        let before = &flat[..at];
+        let after = flat[at + name.len()..].chars().next();
+        let opening = before.ends_with('`') || before.ends_with("yman ");
+        let closing = after.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        if opening && closing {
+            return true;
+        }
+        from = at + name.len();
+    }
+    false
+}
+
+/// The text between each pair of backticks; an unmatched backtick ends the
+/// walk.
+fn backtick_spans(text: &str) -> Vec<&str> {
+    let mut spans = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('`') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('`') else { break };
+        spans.push(&after[..end]);
+        rest = &after[end + 1..];
+    }
+    spans
+}
+
+/// The `--flag` tokens a help page or a guide line lists.
+fn help_flags(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut flags = Vec::new();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] != b'-' || bytes[i + 1] != b'-' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 2;
+        if i < bytes.len() && bytes[i].is_ascii_lowercase() {
+            while i < bytes.len()
+                && (bytes[i].is_ascii_lowercase() || bytes[i].is_ascii_digit() || bytes[i] == b'-')
+            {
+                i += 1;
+            }
+            flags.push(text[start..i].to_string());
+        }
+    }
+    flags
+}
+
+/// Collect every `"YMAN_*"` string literal under `dir`. Two names are not
+/// variables: the unit-test sandbox marker and the file name `sync` looks for.
+fn collect_yman_vars(dir: &Path, out: &mut BTreeSet<String>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_yman_vars(&path, out);
+            continue;
+        }
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("\"YMAN_") {
+            let after = &rest[at + "\"YMAN_".len()..];
+            let suffix: String = after
+                .chars()
+                .take_while(|c| c.is_ascii_uppercase() || *c == '_')
+                .collect();
+            if !suffix.is_empty() && after[suffix.len()..].starts_with('"') {
+                let name = format!("YMAN_{suffix}");
+                if name != "YMAN_UNIT_SANDBOXED" && name != "YMAN_MARKED" {
+                    out.insert(name);
+                }
+            }
+            rest = after;
+        }
+    }
+}
+
+/// Every string literal that starts a `bail!` or `anyhow!` in `text`.
+fn error_literals(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let len = if bytes[i..].starts_with(b"bail!(") {
+            "bail!(".len()
+        } else if bytes[i..].starts_with(b"anyhow!(") {
+            "anyhow!(".len()
+        } else {
+            i += 1;
+            continue;
+        };
+        let boundary = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if boundary {
+            let mut j = i + len;
+            while j < bytes.len() && (bytes[j] as char).is_ascii_whitespace() {
+                j += 1;
+            }
+            if j < bytes.len()
+                && bytes[j] == b'"'
+                && let Some((literal, end)) = rust_literal(text, j)
+            {
+                out.push(literal);
+                i = end;
+                continue;
+            }
+        }
+        i += len;
+    }
+    out
+}
+
+/// Read the Rust string literal that opens at `start`. A backslash escapes
+/// the next character; a backslash before a newline joins the lines.
+fn rust_literal(text: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = text.as_bytes();
+    let mut i = start + 1;
+    let mut out = String::new();
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => match *bytes.get(i + 1)? {
+                b'"' => {
+                    out.push('"');
+                    i += 2;
+                }
+                b'\\' => {
+                    out.push('\\');
+                    i += 2;
+                }
+                b'\n' => {
+                    i += 2;
+                    while i < bytes.len() && (bytes[i] as char).is_ascii_whitespace() {
+                        i += 1;
+                    }
+                }
+                other => {
+                    out.push(other as char);
+                    i += 2;
+                }
+            },
+            b'"' => return Some((out, i + 1)),
+            _ => {
+                let ch = text[i..].chars().next()?;
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+    None
+}
+
+/// The fixed text of a literal, split on `{...}` placeholders (`{{` and `}}`
+/// are literal braces) and trimmed of punctuation no message can be searched
+/// for on its own.
+fn literal_fragments(literal: &str) -> Vec<String> {
+    let mut fragments = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0u32;
+    let mut chars = literal.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                if depth == 0 {
+                    current.push('{');
+                }
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+                if depth == 0 {
+                    current.push('}');
+                }
+            }
+            '{' => {
+                if depth == 0 && !current.is_empty() {
+                    fragments.push(std::mem::take(&mut current));
+                }
+                depth += 1;
+            }
+            '}' => depth = depth.saturating_sub(1),
+            c if depth == 0 => current.push(c),
+            _ => {}
+        }
+    }
+    if !current.is_empty() {
+        fragments.push(current);
+    }
+    fragments
+        .into_iter()
+        .map(|f| {
+            f.trim_matches(|c: char| c.is_whitespace() || ":;,.()".contains(c))
+                .to_string()
+        })
+        .filter(|f| f.chars().count() >= 4)
+        .collect()
 }
 
 /// The subcommands a `--help` page lists under `Commands:`, without `help`.
