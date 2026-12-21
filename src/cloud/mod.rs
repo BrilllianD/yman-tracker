@@ -1077,20 +1077,23 @@ mod tests {
 
         // A backticked span that begins with a subcommand is a command name;
         // `cloud`, `<cmd>`, `<version>` and the prose stay out.
-        let mut named: BTreeSet<String> = BTreeSet::new();
-        let mut rest = list;
-        while let Some(start) = rest.find('`') {
-            let after = &rest[start + 1..];
-            let Some(end) = after.find('`') else { break };
-            let span = &after[..end];
-            if span
-                .split_whitespace()
-                .next()
-                .is_some_and(|first| commands.contains(first))
-            {
-                named.insert(span.to_string());
+        fn named_in(list: &str, commands: &BTreeSet<String>) -> BTreeSet<String> {
+            let mut named: BTreeSet<String> = BTreeSet::new();
+            let mut rest = list;
+            while let Some(start) = rest.find('`') {
+                let after = &rest[start + 1..];
+                let Some(end) = after.find('`') else { break };
+                let span = &after[..end];
+                if span
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|first| commands.contains(first))
+                {
+                    named.insert(span.to_string());
+                }
+                rest = &after[end + 1..];
             }
-            rest = &after[end + 1..];
+            named
         }
 
         // Every command `dispatch` refuses with the interim line: the plain
@@ -1107,6 +1110,27 @@ mod tests {
                 .map(str::to_string),
         );
 
-        assert_eq!(named, expected, "docs/errors.md: the interim refusal row");
+        assert_eq!(
+            named_in(list, &commands),
+            expected,
+            "docs/errors.md: the interim refusal row"
+        );
+
+        // `docs/commands.md` repeats the same refused list in its cloud
+        // overview; the two docs must name exactly the same set.
+        let overview = include_str!("../../docs/commands.md").replace('\n', " ");
+        let start = overview
+            .find(" and refuses ")
+            .expect("docs/commands.md: the cloud overview refused list")
+            + " and refuses ".len();
+        let rest = &overview[start..];
+        let end = rest
+            .find(" with `yman ")
+            .expect("docs/commands.md: the refused list runs to the refusal line");
+        assert_eq!(
+            named_in(&rest[..end], &commands),
+            expected,
+            "docs/commands.md: the cloud overview refused list"
+        );
     }
 }

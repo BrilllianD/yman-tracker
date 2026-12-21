@@ -5632,7 +5632,10 @@ fn cloud_tags_and_state_retry_and_exit_5() {
         .unwrap();
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
     assert_eq!(stdout(&out), "");
-    assert!(stderr(&out).starts_with("error: "), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        format!("error: {} failed (503): service unavailable\n", stub.url())
+    );
 }
 
 #[test]

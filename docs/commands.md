@@ -132,13 +132,13 @@ support; reinstall without --no-default-features: cargo install yman-tracker`, e
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
 silent and exits 0, a detection error included. The default build serves `status`, `login`, `ls`,
 `show`, `plan`, `tags`, `state`, `add`, `set`, `start`, `done`, `move`, `cancel`, `reopen`, `prio`,
-`rm` and `comment` from the server (see their sections below), and refuses `init`, `edit`,
-`attach`, `detach`, `cat`, `log`, `add -e`, `comment -e`, `tags rename`, `tags rm` and `state set`
+`rm`, `comment`, `tags rename`, `tags rm` and `state set` from the server (see their sections
+below; the tag edits and `state set` write through the server), and refuses `init`, `edit`,
+`attach`, `detach`, `cat`, `log`, `add -e` and `comment -e`
 with `yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
-exceptions; `<cmd>` is the subcommand, the action for `tags rename`, `tags rm` and `state set`, or
-the flag form `add -e` and `comment -e`. `sync`, `refresh` and `hooks status` succeed without a
-request, and `path`, `git`, `hooks install`, `hooks remove`, `decisions` and `decide` refuse with
-their own lines ([errors.md](errors.md)).
+exceptions; `<cmd>` is the subcommand or the flag form `add -e` and `comment -e`. `sync`,
+`refresh` and `hooks status` succeed without a request, and `path`, `git`, `hooks install`,
+`hooks remove`, `decisions` and `decide` refuse with their own lines ([errors.md](errors.md)).
 
 ### Token
 
