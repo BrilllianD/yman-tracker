@@ -40,8 +40,9 @@ Second and third reviews are paused.
    re-review approved. F2 (tasks(n) copy) and F3 (no pty test of tags rm prompt) ruled no change.
    #126 stays open: its Done when needs an agent loop run against a local server, and the release.
    Slice 20 CLOSED: 3a879db (cloud attach, detach), fix a0a8815; re-review approved.
-   Slice 22 pushed: e53a41a (cloud log), 2e3e8a2 (key check). Reviewer running over a0a8815..2e3e8a2;
-   then fix wave and re-review.
+   Slice 22 closed: e53a41a, 2e3e8a2; review approved, one minor finding F1 (needless /actors read
+   for commit lines) folded into slice 23a Task 1. Findings `...-f-s22-findings.md`.
+   Slice 23a Task 1 (cloud edit + F1) implementer running (report `...-f-s23a-task1-report.md`).
    Slice 23 split (ΣW 6) into 23a (cloud edit, ΣW 5, Depends on 22) and 23b (add -e, comment -e,
    ΣW 3); rulings in `...-f-s23-design-notes.md`; 23a plan written (`...-f-s23a-plan.md`, ΣW 5;
    assumptions accepted: server body_md from a 409 is not shown; PATCH goes to the id as typed).
