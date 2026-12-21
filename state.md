@@ -21,8 +21,9 @@ Second and third reviews are paused.
 ## Next
 1. P2: slice 6 done (083aecc, 9f88a04, fix 13d6c72, F2 follow-up 4a10073; re-review
    `2026-12-21-cloud-f-s6-rereview.md`). Slice 7 (loopback stub) closed: 69f788f, aabadb1, a04d0d9 (F4 comment), re-reviewed.
-   Slice 8 (client, exit 5, cloud status, #117): plan `2026-12-21-cloud-f-s8-plan.md` (2 tasks, ΣW 5);
-   Task 1 implementer running (report `...-f-s8-task1-report.md`), then Task 2 (key check).
+   Slice 8 (client, exit 5, cloud status, #117 done): plan `2026-12-21-cloud-f-s8-plan.md`;
+   Task 1 4fd7d73, Task 2 32474b2, flake fix 036e3f1 (slice 7 F3), all pushed, gates green.
+   Reviewer running over a04d0d9..036e3f1; findings go to `...-f-s8-findings.md`. Then slice 9 (U4 first).
    Plan's 6 open questions run on its assumptions (3 requests incl. /meta; two-space tasks line;
    no token = 401 line); user may override. Exit 5 docs land in slice 15: run it before merging to main.
 2. Ask the user U4 (token storage) before slice 9, U8 (git-mode refusal wording for `login` and
