@@ -509,6 +509,37 @@ fn cloud_5xx_is_not_retried_and_exits_5() {
 }
 
 #[test]
+fn cloud_redirect_is_not_followed() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    // The envelope body would map to the server's message if the redirect went
+    // to `error_for`; the body of a redirect is not an answer.
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/v1/meta",
+        Reply::Json {
+            status: 302,
+            headers: vec![("Location".into(), "/api/v1/moved".into())],
+            body: r#"{"error":{"code":"moved","message":"see elsewhere","details":{}}}"#.into(),
+        },
+    )]);
+
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: unexpected answer from {}; the server may be newer than this yman\n",
+            stub.url()
+        )
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
 fn cloud_reset_once_is_retried() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");

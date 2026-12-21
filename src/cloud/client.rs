@@ -119,12 +119,10 @@ impl Client {
             break (status, body);
         };
         if (200..300).contains(&status) {
-            serde_json::from_str::<T>(&body).map_err(|_| {
-                anyhow!(
-                    "unexpected answer from {}; the server may be newer than this yman",
-                    self.url
-                )
-            })
+            serde_json::from_str::<T>(&body).map_err(|_| unexpected(&self.url))
+        } else if (300..400).contains(&status) {
+            // A redirect is never followed, so its body is not an answer.
+            Err(unexpected(&self.url))
         } else {
             Err(error_for(&self.url, &self.project, sent_id, status, &body))
         }
@@ -173,9 +171,7 @@ fn proxy_for(url: &str) -> Result<Option<Proxy>> {
     let Some(proxy) = Proxy::try_from_env() else {
         return Ok(None);
     };
-    let uri: ureq::http::Uri = url
-        .parse()
-        .map_err(|_| anyhow!("invalid cloud url {url}"))?;
+    let uri = parse_url(url)?;
     let loopback = matches!(
         uri.host(),
         Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
@@ -184,6 +180,17 @@ fn proxy_for(url: &str) -> Result<Option<Proxy>> {
         return Ok(None);
     }
     Ok(Some(proxy))
+}
+
+/// The configured URL as a URI, for the loopback and `NO_PROXY` checks.
+fn parse_url(url: &str) -> Result<ureq::http::Uri> {
+    url.parse().map_err(|_| anyhow!("invalid cloud url {url}"))
+}
+
+/// The answer when the body is not the shape expected: a `2xx` that does not
+/// parse, or a `3xx` (never followed, so its body is not an answer).
+fn unexpected(url: &str) -> anyhow::Error {
+    anyhow!("unexpected answer from {url}; the server may be newer than this yman")
 }
 
 /// Whether a transport failure means no usable answer (exit 5) or a local
@@ -470,6 +477,19 @@ mod tests {
             assert_eq!(err.to_string(), want_message, "{status} {body}");
             assert_eq!(exit_code_for(&err), want_exit, "{status} {body}");
         }
+    }
+
+    /// `check_url` rejects a bad URL before the client exists, so this line is
+    /// reachable only through the URL parse itself.
+    #[test]
+    fn an_unparsable_cloud_url_is_a_plain_error() {
+        let err = parse_url("not a url").unwrap_err();
+        assert_eq!(err.to_string(), "invalid cloud url not a url");
+        assert_eq!(exit_code_for(&err), exit::ERROR);
+        assert_eq!(
+            parse_url("http://127.0.0.1:8080").unwrap().host(),
+            Some("127.0.0.1")
+        );
     }
 
     #[test]

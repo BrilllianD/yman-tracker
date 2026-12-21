@@ -197,6 +197,7 @@ commit.
 | `.yman.toml` key that is not a string | `invalid <path>: <key> must be a string` — `<key>` is `backend`, `url` or `project` |
 | cloud file without `url` or `project` | `invalid <path>: backend "cloud" needs <key>` — an empty string counts as absent |
 | bad `url`, in `.yman.toml` or `YMAN_URL` | `invalid <source>: url "<v>" is not https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)` — `<source>` is the file path, or `YMAN_URL` when the environment supplied the value |
+| a configured cloud `url` the client cannot parse when the proxy lookup needs it | `invalid cloud url <url>` — exit 1; `check_url` rejects such a value first, so the line is not reachable through the CLI |
 | `.yman.toml` that is not valid TOML | `invalid <path>: <first line of the TOML error>: <message>` — the parser's message trimmed and folded into one line with `; ` |
 | `.yman.toml` that cannot be read | `cannot read <path>: <io error>` |
 | both `YMAN_URL` and `YMAN_PROJECT` set, no `.yman.toml`, in a repository with `.yman` | `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in git (.yman); unset them, or add a .yman.toml` — exit 1 |
@@ -213,7 +214,7 @@ commit.
 | `409 git_project` | `project <KEY> is mirrored from git; use git mode in its repository` — exit 1 |
 | `426 client_too_old` with `minimum` | `yman <version> is too old for <url> (needs <minimum> or newer)` — exit 1 |
 | `429 rate_limited` with `retry_after_secs` over 10, or on the second answer | `too many requests to <url>; retry in <n> s` — exit 1 |
-| a `2xx` body the client cannot parse, or any other non-`2xx` answer that is not the error envelope | `unexpected answer from <url>; the server may be newer than this yman` — exit 1 |
+| a `2xx` body the client cannot parse, a `3xx` answer (never followed), or any other non-`2xx` answer that is not the error envelope | `unexpected answer from <url>; the server may be newer than this yman` — exit 1 |
 | any other server error code, or a row above missing its detail key | the server's `message` — exit 1 |
 | `404 task_not_found` | `task <sent id> not found` — exit 4, decided by the error code, never by the status |
 

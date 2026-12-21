@@ -387,7 +387,7 @@ actor:   <handle> (<kind>, token "<token name>")
 tasks:   <status> <n>  <status> <n>  ...
 ```
 
-The actor line drops `, token "<name>"` when the token has no name. The tasks
+The actor line drops `, token "<name>"` when the server reports no token. The tasks
 line lists the counts per status in `statuses.list` order and appends `other
 <n>` when tasks sit in unlisted statuses; there is no `broken` note. `--json`
 keeps every git-mode key with a neutral value (`local` and `remote` null,
