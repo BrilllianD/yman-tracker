@@ -24,10 +24,11 @@ Second and third reviews are paused.
    Slice 8 (client, exit 5, cloud status, #117 done) closed: 4fd7d73, 32474b2, 036e3f1, fix 870e2a0,
    re-review approved, all pushed. Slice 9 (token storage) closed: fd1e645 + fix e242979, re-review approved (F4 accepted).
    Slices 10 and 10b CLOSED (607f657..46650ad; F4 login stdin hazard deferred to slice 26).
-   Progress comment on #125 (stays open until slice 15).
-   Slice 11 implementer running (plan `...-f-s11-plan.md`, report `...-f-s11-task1-report.md`).
-   Slice 14 (depends 1, 8) scout mapping `...-f-s14-plan-map.md`; designer next.
-   Slice 12 designer waits for slice 11 (Depends on: 11).
+   Slice 11 CLOSED (3a752f4, fix cc8ca3f; re-review clean). Progress comment on #125.
+   Slice 14 task 1 implementer running (plan `...-f-s14-plan.md`, report `...-f-s14-task1-report.md`);
+   task 2 (key check) next, then review.
+   Slice 15 plan ready (`...-f-s15-plan.md`, W3); implementer after slice 14 re-review.
+   Slice 12 designer writing `...-f-s12-plan.md` (told: no Row.id; use wire::common_query).
    Outline: slice 13 gained task "cloud --json extras due/estimate_minutes/url" (gap, ΣW 5).
    Slice 8 plan's 6 open questions ran on its assumptions; user may still override.
    Exit 5 docs land in slice 15: run it before merging to main.
