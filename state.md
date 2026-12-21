@@ -28,8 +28,7 @@ Second and third reviews are paused.
    Slice 8 plan's 6 open questions ran on its assumptions; user may still override.
    Exit 5 docs land in slice 15: run it before merging to main.
    User answered U4 (0600 credentials.toml, no keyring), U5 (rpassword) and U8 (wording as written) on 2026-12-21.
-2. Ask the user U4 (token storage) before slice 9, U8 (git-mode refusal wording for `login` and
-   `init --cloud`) before slices 10 and 24, U9 (inbox subcommand `read`) before slice 25.
+2. Ask the user U9 (inbox subcommand `read`) before slice 25.
 3. At the end: a merge of feat/cloud into main approved by the user, then release 0.13.0.
 
 ## Decisions already taken
