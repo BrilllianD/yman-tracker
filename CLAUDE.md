@@ -19,11 +19,15 @@ sh scripts/spike-symref.sh                  # re-proves the git invariant below
 cargo test --test cli <name>                # one integration scenario
 YMAN_TEST_NO_SKIP=1 cargo test              # a scenario that would skip fails instead
 sh scripts/book.sh                          # docs site; fails on broken links
+cargo test --no-default-features            # the git-mode build, without the cloud feature
+cargo clippy --all-targets --no-default-features -- -D warnings  # both builds must be clean
+# opt-out dependency tree check: the verify skill includes it
 ```
 
-`.github/workflows/ci.yml` runs the same five checks as the `verify` skill
-(`.claude/skills/verify/SKILL.md`): fmt, clippy, tests, the symref spike and
-`scripts/book.sh`, on every push and pull request, in that skill's order.
+`.github/workflows/ci.yml` runs the same eight checks as the `verify` skill
+(`.claude/skills/verify/SKILL.md`): fmt, clippy and tests in both builds, the
+opt-out dependency tree, the symref spike and `scripts/book.sh`, on every push
+and pull request, in that skill's order.
 Changing a gate means changing both. CI pins the Rust toolchain
 (`RUST_TOOLCHAIN` in `ci.yml`) to a stable release; when local stable moves
 past it, bump it in its own `ci:` commit that also fixes any new clippy lints.
