@@ -44,7 +44,8 @@ Second and third reviews are paused.
    for commit lines) folded into slice 23a Task 1. Findings `...-f-s22-findings.md`.
    Slice 23a closed: e2293f5, 859111d; review approved, three minor findings (docs temp-file name,
    "when the file still exists", stale TempFile comment) folded into the 23b plan.
-   Slice 21 Task 1 (cloud cat) implementer running (report `...-f-s21-task1-report.md`).
+   Slice 21 Task 1 pushed: 524717d (cloud cat). Task 2 (byte round-trip key check) implementer
+   running (report `...-f-s21-task2-report.md`); then review over 859111d..HEAD.
    Slice 23b plan written (`...-f-s23b-plan.md`, ΣW 5; STILL_REFUSED deleted, drift test kept;
    assumptions accepted). Runs after slice 21's review. Slice 24 must move or delete
    `cloud_interim_refusal_sends_no_request` when it serves `init`.
