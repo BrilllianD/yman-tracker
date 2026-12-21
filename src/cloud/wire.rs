@@ -227,13 +227,10 @@ pub(super) struct BulkDone {
     pub(super) failed: Option<Failed>,
 }
 
-/// The id a bulk write stopped on and its error object. `_task` keeps the
-/// server's field name without being read: the error's message already names
-/// the reference.
+/// The error a bulk write stopped on. The server's sibling `task` field is
+/// not read: the error's message already names the reference.
 #[derive(Deserialize)]
 pub(super) struct Failed {
-    #[serde(rename = "task")]
-    pub(super) _task: String,
     pub(super) error: serde_json::Value,
 }
 

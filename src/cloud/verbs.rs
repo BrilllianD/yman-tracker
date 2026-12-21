@@ -145,6 +145,7 @@ fn bulk(
     if applied != answer.changes.len()
         || applied > ids.len()
         || (answer.failed.is_none() && applied < ids.len())
+        || (answer.failed.is_some() && applied == ids.len())
     {
         return Err(anyhow!(
             "unexpected answer from {}; the server may be newer than this yman",

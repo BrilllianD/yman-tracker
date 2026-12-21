@@ -4434,7 +4434,8 @@ fn cloud_verbs_bulk_parity() {
 
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let done_changes = r#"{"category":["open","done"],"status":["todo","done"]}"#;
+    let done_changes = r#"{"category":["open","done"],"closed_at":[null,"2026-12-21T10:00:00Z"],
+        "status":["todo","done"]}"#;
     let stub = Stub::start(vec![bulk_post(bulk_answer(
         &[set_row("1"), set_row("2")],
         &[done_changes.to_string(), done_changes.to_string()],
@@ -4534,7 +4535,11 @@ fn cloud_verbs_bulk_partial_failure_matches_git() {
         "message":"task 99 not found","details":{"ref":"99","task":"99"}}}"#;
     let stub = Stub::start(vec![bulk_post(bulk_answer(
         &[set_row("1")],
-        &[r#"{"category":["open","done"],"status":["todo","done"]}"#.to_string()],
+        &[
+            r#"{"category":["open","done"],"closed_at":[null,"2026-12-21T10:00:00Z"],
+            "status":["todo","done"]}"#
+                .to_string(),
+        ],
         &note,
         Some(failed),
     ))]);
@@ -4622,7 +4627,8 @@ fn cloud_verbs_bulk_failures_print_nothing() {
     let stub = Stub::start(vec![bulk_post(Reply::Json {
         status: 503,
         headers: vec![],
-        body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+        body: r#"{"error":{"code":"unavailable","message":"service unavailable","details":{}}}"#
+            .into(),
     })]);
     let unreachable = fx
         .cloud(&plain, &stub)
@@ -4638,14 +4644,14 @@ fn cloud_verbs_bulk_failures_print_nothing() {
     assert_eq!(stdout(&unreachable), "");
     assert_eq!(
         stderr(&unreachable),
-        format!("error: {} failed (503): boom\n", stub.url())
+        format!("error: {} failed (503): service unavailable\n", stub.url())
     );
 
     let stub = Stub::start(vec![bulk_post(Reply::Json {
         status: 422,
         headers: vec![],
-        body: r#"{"error":{"code":"validation_failed","message":"tasks are required",
-            "details":{"fields":{"tasks":["required"]}}}}"#
+        body: r#"{"error":{"code":"validation_failed","message":"validation failed",
+            "details":{"fields":[{"field":"tasks","reason":"required"}]}}}"#
             .into(),
     })]);
     let refused = fx
@@ -4655,7 +4661,7 @@ fn cloud_verbs_bulk_failures_print_nothing() {
         .unwrap();
     assert_eq!(refused.status.code(), Some(1), "{}", stderr(&refused));
     assert_eq!(stdout(&refused), "");
-    assert_eq!(stderr(&refused), "error: tasks are required\n");
+    assert_eq!(stderr(&refused), "error: validation failed\n");
 }
 
 #[test]
@@ -4668,6 +4674,39 @@ fn cloud_verbs_bulk_mismatched_answer_is_refused() {
         &["{}".to_string()],
         "",
         None,
+    ))]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["done", "1", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: unexpected answer from {}; the server may be newer than this yman\n",
+            stub.url()
+        )
+    );
+}
+
+#[test]
+fn cloud_verbs_bulk_failure_after_every_id_applied_is_refused() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    // A failure means at least one id was not processed, so `failed` with
+    // every id applied cannot happen.
+    let failed = r#"{"task":"2","error":{"code":"not_closed",
+        "message":"task status todo is not closed","details":{}}}"#;
+    let changes = r#"{"status":["todo","done"]}"#;
+    let stub = Stub::start(vec![bulk_post(bulk_answer(
+        &[set_row("1"), set_row("2")],
+        &[changes.to_string(), changes.to_string()],
+        "",
+        Some(failed),
     ))]);
 
     let out = fx
