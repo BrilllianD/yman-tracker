@@ -38,3 +38,11 @@ why: the plan pins fn classify(e: &ureq::Error) -> Failure, and proxy host:port 
 evidence: inferred: src/cloud/client.rs:149-157 wraps classify; unit tests call classify directly
 result: open
 
+## 2026-12-21T04:44:13Z — Bronnikov Aleksandr
+
+phase: -
+decision: Unreachable::new and its exit-5 unit test are gated on the cloud feature
+why: the opt-out build constructs no Unreachable; the constraints forbid #[allow(dead_code)], and exit_code_for still recognises the marker in both builds
+evidence: measured: cargo clippy --all-targets --no-default-features -- -D warnings exits 0
+result: open
+
