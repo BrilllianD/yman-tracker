@@ -9,8 +9,9 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
-- `config.toml` accepts `[mirror] poke_url` (the mirroring server's poke URL) without an
-  unknown-key warning; the key is not acted on yet.
+- `yman sync` pokes `[mirror] poke_url` (the mirroring server's poke URL) once after a sync that
+  pushed; a failed poke is a warning, never an exit code. Builds without the `cloud` feature read
+  and ignore the key.
 - A tracker the server converted (a `config.toml` with `version = 0` and `moved_to`) now
   stops every command, `sync` and `init` with `this tracker moved to <url> (project <KEY>);
   pull the repository to get .yman.toml` instead of `unsupported version 0`.

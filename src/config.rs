@@ -29,6 +29,27 @@ impl fmt::Display for TrackerMoved {
 
 impl std::error::Error for TrackerMoved {}
 
+/// `[mirror] poke_url` from the raw TOML: a string kept exactly as written,
+/// so an unusable URL fails at poke time with a warning rather than at load.
+/// A missing table, a non-table `mirror`, a missing key or text that is not
+/// TOML (the typed parse already reported that) gives `None`; a key of any
+/// other type fails the load, since the skipped field cannot report it.
+fn poke_url(text: &str) -> Result<Option<String>> {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Ok(None);
+    };
+    let Some(mirror) = table.get("mirror").and_then(|value| value.as_table()) else {
+        return Ok(None);
+    };
+    match mirror.get("poke_url") {
+        None => Ok(None),
+        Some(value) => match value.as_str() {
+            Some(url) => Ok(Some(url.to_string())),
+            None => bail!("invalid .yman/config.toml: mirror.poke_url must be a string"),
+        },
+    }
+}
+
 /// The tombstone `text` describes, if it is one: `version` is the integer
 /// `0`, and `moved_to` is a string whose last `#` splits it into a non-empty
 /// URL and a non-empty project key. Read off the raw TOML, before the typed
@@ -64,6 +85,9 @@ pub struct Config {
     /// Not part of the file: `parse` fills it, `warn_unknown` reports it.
     #[serde(skip)]
     pub unknown: Vec<String>,
+    /// `[mirror] poke_url`; `parse` fills it, `sync` pokes it.
+    #[serde(skip)]
+    pub mirror_poke_url: Option<String>,
 }
 
 /// Every key `config.toml` defines: top-level keys, and for a table the
@@ -204,6 +228,7 @@ impl Config {
             priorities: PrioCfg::default(),
             slug: SlugCfg::default(),
             unknown: Vec::new(),
+            mirror_poke_url: None,
         }
     }
 
@@ -474,6 +499,7 @@ impl Config {
             Err(e) => bail!("invalid .yman/config.toml: {}", first_line(&e.to_string())),
         };
         cfg.validate()?;
+        cfg.mirror_poke_url = poke_url(text)?;
         cfg.unknown = unknown_keys(text);
         Ok(cfg)
     }
@@ -1086,6 +1112,30 @@ mod tests {
             base()
         );
         assert!(Config::parse(&text).unwrap().unknown.is_empty());
+    }
+
+    #[test]
+    fn a_mirror_poke_url_is_read() {
+        let url = " HTTP://127.0.0.1:9/api/v1/Mirror/poke/Key ";
+        let text = format!("{}\n[mirror]\npoke_url = \"{url}\"\n", base());
+        let cfg = Config::parse(&text).unwrap();
+        assert_eq!(cfg.mirror_poke_url.as_deref(), Some(url));
+    }
+
+    #[test]
+    fn no_mirror_table_reads_as_no_poke_url() {
+        let fresh = Config::new(Scheme::Seq).render();
+        assert!(Config::parse(&fresh).unwrap().mirror_poke_url.is_none());
+    }
+
+    #[test]
+    fn a_non_string_poke_url_fails_the_load() {
+        let text = format!("{}\n[mirror]\npoke_url = 1\n", base());
+        let err = Config::parse(&text).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid .yman/config.toml: mirror.poke_url must be a string"
+        );
     }
 
     #[test]

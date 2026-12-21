@@ -110,6 +110,7 @@ commit.
 | bad status | `unknown status "<s>"; allowed: <list joined by ", ">` |
 | bad type | `unknown type "<v>"; allowed: bug, feature, chore, epic` — an `m.yml` value, making the task broken; `--type` with a bad value is a usage error (exit 2): `error: invalid value '<v>' for '--type <TYPE>'` then `  [possible values: bug, feature, chore, epic]` |
 | unsupported config version | `invalid .yman/config.toml: unsupported version <n> (this yman understands 1 and 2)` |
+| a non-string `mirror.poke_url` | `invalid .yman/config.toml: mirror.poke_url must be a string` |
 | tracker moved to a server (`config.toml` is a tombstone: `version = 0` and `moved_to = "<url>#<KEY>"`) | `this tracker moved to <url> (project <KEY>); pull the repository to get .yman.toml` — exit 1; `<KEY>` is after the last `#`; from every config load, `init` included (no `is not a yman history` prefix); inside a sync merge it starts the exit 3 message |
 | a status role on a version 1 config | `invalid .yman/config.toml: statuses.<key> needs version = 2; bump version in .yman/config.toml` |
 | a status role outside the list | `invalid .yman/config.toml: statuses.<start\|done\|cancel> "<s>" is not in statuses.list` |
@@ -262,6 +263,7 @@ Never fatal, always stderr:
 | `warning: installing into core.hooksPath=<p>` | hooks redirected away from `.git/hooks` (a whitespace-only value included, untrimmed); `<p>` is the directory as git resolves it (`~/` expanded, a relative value joined onto the toplevel) |
 | `warning: cannot read <path>: <why>` | `hooks status` or `hooks remove` met a hook it cannot read; it reports the hook as `unreadable` and leaves it alone |
 | `warning: .yman/config.toml: unknown key <key> ignored` | a key `config.toml` does not define; one line per key, dotted and sorted, from every command that loads the config except `refresh --quiet` (so not `init`, `hooks`, `git`, `guide`, `completions`, `man` or `merge-driver`) |
+| `warning: cannot poke <url>: <why>` | after a `sync` that pushed, the poke to `[mirror] poke_url` failed: `invalid url`, the transport error, or `unexpected status <n>`; exit unchanged |
 | `warning: .yman.toml: unknown key <key> ignored` | a key other than `backend`, `url` and `project`; one line per key, in table order |
 | `warning: .yman.toml selects the cloud backend; .yman is left over from git mode, remove it with: git worktree remove --force .yman` | cloud mode found `.yman` in the repository the walk reached; printed before every command except `refresh --quiet`, which prints nothing |
 | `note: YMAN_URL is set but YMAN_PROJECT is not; the cloud backend needs both` | git mode failed with `not inside a git repository`, no `.yman.toml` was found, and only `YMAN_URL` is set |

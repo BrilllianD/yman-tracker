@@ -4,7 +4,9 @@
 //! `Accept` header, no redirect following (the bearer token must not travel to
 //! another host), and the proxy from the environment except for loopback.
 //! [`Client::get`] then either parses a `2xx` body with `serde_json` or hands
-//! status and body to [`error_for`], the single §7 mapping.
+//! status and body to [`error_for`], the single §7 mapping. [`poke`] is the
+//! one request outside `Client`: a credential-free `POST` to the mirror's
+//! poke URL.
 //!
 //! Transport failures are classified by [`classify`], which decides exit 5
 //! (retried once) from exit 1; a pure function, so the timeout and TLS cases
@@ -26,6 +28,9 @@ use ureq::{Agent, Proxy};
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Whole-request timeout, cloud §4.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Whole-request timeout for a mirror poke: an unreachable mirror may delay
+/// `sync` by this much, never fail it (git-mirror §5).
+const POKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest `429` wait the client takes on itself, cloud §4.
 const MAX_RETRY_AFTER: u64 = 10;
 
@@ -50,24 +55,8 @@ impl Client {
     pub fn with_token(target: &Target, token: String) -> Result<Client> {
         let proxy = proxy_for(&target.url)?;
         let proxy_note = proxy.as_ref().map(|p| format!("{}:{}", p.host(), p.port()));
-        let config = Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(CONNECT_TIMEOUT))
-            .timeout_global(Some(REQUEST_TIMEOUT))
-            .user_agent(format!("yman/{}", env!("CARGO_PKG_VERSION")))
-            .accept("application/json")
-            .max_redirects(0)
-            .max_redirects_will_error(false)
-            .tls_config(
-                TlsConfig::builder()
-                    .provider(TlsProvider::Rustls)
-                    .root_certs(RootCerts::PlatformVerifier)
-                    .build(),
-            )
-            .proxy(proxy)
-            .build();
         Ok(Client {
-            agent: config.new_agent(),
+            agent: agent(proxy, REQUEST_TIMEOUT),
             url: target.url.clone(),
             project: target.project.clone(),
             token,
@@ -179,6 +168,53 @@ impl Client {
             Failure::Fatal(why) => anyhow!("cannot reach {}: {why}", self.url),
         }
     }
+}
+
+/// One `POST` to the mirroring server's poke URL: no credential, no body, one
+/// attempt. The server always answers `202`; any other status is a failure.
+pub fn poke(url: &str) -> Result<()> {
+    url.parse::<ureq::http::Uri>()
+        .map_err(|_| anyhow!("invalid url"))?;
+    let proxy = proxy_for(url)?;
+    let proxy_note = proxy.as_ref().map(|p| format!("{}:{}", p.host(), p.port()));
+    let response = match agent(proxy, POKE_TIMEOUT).post(url).send_empty() {
+        Ok(response) => response,
+        Err(e) => {
+            let why = match &proxy_note {
+                Some(note) => format!("{e} (proxy {note})"),
+                None => e.to_string(),
+            };
+            return Err(anyhow!("{why}"));
+        }
+    };
+    let status = response.status().as_u16();
+    if status == 202 {
+        Ok(())
+    } else {
+        Err(anyhow!("unexpected status {status}"))
+    }
+}
+
+/// The `ureq` agent every request goes through: the timeouts, the user agent
+/// and `Accept` header, no redirect following, and the caller's proxy.
+fn agent(proxy: Option<Proxy>, timeout: Duration) -> Agent {
+    Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_global(Some(timeout))
+        .user_agent(format!("yman/{}", env!("CARGO_PKG_VERSION")))
+        .accept("application/json")
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .tls_config(
+            TlsConfig::builder()
+                .provider(TlsProvider::Rustls)
+                .root_certs(RootCerts::PlatformVerifier)
+                .build(),
+        )
+        .proxy(proxy)
+        .build()
+        .new_agent()
 }
 
 /// The proxy from the environment, unless the target is loopback or listed in

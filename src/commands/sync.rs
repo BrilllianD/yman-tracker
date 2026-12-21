@@ -875,7 +875,32 @@ fn summary(ctx: &Context, totals: &Totals, no_push: bool) -> Result<()> {
         "synced  pulled {}, pushed {}, renumbered {}   {LOCAL} @ {head}",
         totals.pulled, pushed, totals.renumbered
     );
+    if !no_push && totals.pushed > 0 {
+        poke_mirror(ctx);
+    }
     Ok(())
+}
+
+/// Tell the mirroring server to fetch early, after a sync that pushed. The
+/// `()` return type is on purpose: a poke failure must never change `sync`'s
+/// exit code, which git-mode scripts depend on (git-mirror §5).
+fn poke_mirror(ctx: &Context) {
+    let Some(url) = ctx
+        .config
+        .as_ref()
+        .and_then(|c| c.mirror_poke_url.as_deref())
+    else {
+        return;
+    };
+    #[cfg(feature = "cloud")]
+    {
+        if let Err(e) = crate::cloud::poke(url) {
+            eprintln!("warning: cannot poke {url}: {e:#}");
+        }
+    }
+    // No HTTP client in this build: the key is read and ignored (git-mirror §5).
+    #[cfg(not(feature = "cloud"))]
+    let _ = url;
 }
 
 #[cfg(test)]

@@ -1103,6 +1103,11 @@ exit 1.
    and fails with `push failed` after git's stderr and its
    `  ! [remote rejected] refs/yman/local -> refs/tasks/main (<reason>)` line.
 9. Report `synced  pulled N, pushed N, renumbered N   refs/yman/local @ <sha>`.
+10. When `[mirror] poke_url` is set and step 8 pushed at least one commit (never
+    with `--no-push`): one `POST` to it with no credential and no body, after
+    the `synced` line, using the config as it stands after the sync. A failure
+    prints `warning: cannot poke <url>: <why>` and the exit code stays 0. A
+    build without the `cloud` feature ignores the key.
 
 After a successful push, `REMOTE` is set to the commit that was pushed, so
 `status` and `refresh` agree with what origin now holds. A commit another
@@ -1203,7 +1208,9 @@ stays unmerged until the user stages a version, and `--continue` says so:
 every task folder the merge touched still loads and is marker-free, that no
 id has two folders, stages
 everything, commits with `--no-edit` (through the same commit path as every
-other yman commit, so a missing identity gets the same hint), and pushes. Its
+other yman commit, so a missing identity gets the same hint), and pushes;
+that push then pokes the mirror as in [step 10](#normal-path), unless
+`--no-push`, and only when it sent at least one commit. Its
 summary counts as `pulled` the commits the merge brought in
 (`HEAD..MERGE_HEAD`); `renumbered` is always 0, since any renumber was done,
 and printed, by the `sync` that stopped. The marker scan skips symlinks.

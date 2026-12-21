@@ -12,6 +12,8 @@
 #[cfg(feature = "cloud")]
 mod client;
 #[cfg(feature = "cloud")]
+pub(crate) use client::poke;
+#[cfg(feature = "cloud")]
 mod login;
 #[cfg(feature = "cloud")]
 mod ls;

@@ -1841,3 +1841,72 @@ fn cloud_plan_unknown_id_exits_4() {
     assert_eq!(stderr(&out), "error: task 9 not found\n");
     assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 }
+
+#[test]
+fn a_sync_that_pushed_pokes_the_mirror_once() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let stub = Stub::start(vec![Exchange::new(
+        "POST",
+        "/api/v1/mirror/poke/k",
+        Reply::Bytes {
+            status: 202,
+            headers: vec![],
+            body: vec![],
+        },
+    )]);
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    fx.set_config(
+        &fx.a,
+        &format!(
+            "{text}\n[mirror]\npoke_url = \"{}/api/v1/mirror/poke/k\"\n",
+            stub.url()
+        ),
+    );
+
+    let out = fx.yman(&fx.a).arg("sync").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    assert!(
+        stdout(&out).starts_with("synced  pulled "),
+        "{}",
+        stdout(&out)
+    );
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path_and_query, "/api/v1/mirror/poke/k");
+    assert!(seen[0].body.is_empty(), "{seen:?}");
+    assert!(
+        !seen[0]
+            .headers
+            .iter()
+            .any(|(name, _)| name == "authorization"),
+        "{seen:?}"
+    );
+}
+
+#[test]
+fn a_failed_poke_warns_and_sync_still_exits_0() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let url = format!("{}/api/v1/mirror/poke/k", common::stub::refused_url());
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    fx.set_config(&fx.a, &format!("{text}\n[mirror]\npoke_url = \"{url}\"\n"));
+
+    let out = fx.yman(&fx.a).arg("sync").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stdout(&out).starts_with("synced  pulled "),
+        "{}",
+        stdout(&out)
+    );
+    let err = stderr(&out);
+    assert!(
+        err.starts_with(&format!("warning: cannot poke {url}: ")),
+        "{err:?}"
+    );
+    assert!(err.ends_with('\n'), "{err:?}");
+    assert_eq!(err.lines().count(), 1, "{err:?}");
+}
