@@ -14,3 +14,11 @@ why: a helper with no Result cannot change sync's exit code; summary() is the on
 evidence: inferred: src/commands/sync.rs normal() and resume() both end in summary(), which is reached only after a successful push
 result: open
 
+## 2026-12-21T12:32:30Z — Bronnikov Aleksandr
+
+phase: -
+decision: Poke uses its own 10 s whole-request timeout (connect 5 s), one attempt, no retry; only 202 counts as success
+why: sync holds the lock while it pokes; 30 s on a dead mirror is too long for a best-effort call; the server always answers 202 so anything else is a wrong URL or a proxy
+evidence: inferred: api.md section 10 keyed poke always answers 202, git-mirror.md section 5 says one POST
+result: open
+
