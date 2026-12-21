@@ -130,9 +130,9 @@ A build without cloud support refuses every cloud command with
 `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud
 support; reinstall without --no-default-features: cargo install yman-tracker`, exit 1, except
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
-silent and exits 0, a detection error included. The default build refuses each cloud command
-except `refresh --quiet` with `error: yman <cmd> is not supported in cloud mode by yman <version>
-yet`, exit 1; `<cmd>` is the subcommand and `<version>` the yman version.
+silent and exits 0, a detection error included. The default build refuses the same commands with
+`yman <cmd> is not supported in cloud mode by yman <version> yet`, exit 1, with the same
+exceptions; `<cmd>` is the subcommand and `<version>` the yman version.
 
 ## 2. Commit messages
 
