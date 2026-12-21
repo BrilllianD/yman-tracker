@@ -1888,6 +1888,122 @@ fn a_sync_that_pushed_pokes_the_mirror_once() {
 }
 
 #[test]
+fn a_sync_that_pushed_nothing_does_not_poke() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let stub = Stub::start(vec![Exchange::new(
+        "POST",
+        "/api/v1/mirror/poke/k",
+        Reply::Bytes {
+            status: 202,
+            headers: vec![],
+            body: vec![],
+        },
+    )]);
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    fx.set_config(
+        &fx.a,
+        &format!(
+            "{text}\n[mirror]\npoke_url = \"{}/api/v1/mirror/poke/k\"\n",
+            stub.url()
+        ),
+    );
+
+    let first = fx.yman(&fx.a).arg("sync").output().unwrap();
+    assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+    let second = fx.yman(&fx.a).arg("sync").output().unwrap();
+    assert_eq!(second.status.code(), Some(0), "{}", stderr(&second));
+    assert_eq!(stderr(&second), "");
+    // The one scripted exchange is consumed by the first sync. A second
+    // request would be answered 599 and recorded, so this counts pokes.
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn sync_no_push_does_not_poke() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    // A commit to push exists: `set_config` commits the new key.
+    let stub = Stub::start(vec![]);
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    fx.set_config(
+        &fx.a,
+        &format!(
+            "{text}\n[mirror]\npoke_url = \"{}/api/v1/mirror/poke/k\"\n",
+            stub.url()
+        ),
+    );
+
+    let out = fx.yman(&fx.a).args(["sync", "--no-push"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
+
+#[test]
+fn a_poke_answered_500_warns_and_sync_exits_0() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let stub = Stub::start(vec![Exchange::new(
+        "POST",
+        "/api/v1/mirror/poke/k",
+        Reply::Bytes {
+            status: 500,
+            headers: vec![],
+            body: vec![],
+        },
+    )]);
+    let url = format!("{}/api/v1/mirror/poke/k", stub.url());
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    fx.set_config(&fx.a, &format!("{text}\n[mirror]\npoke_url = \"{url}\"\n"));
+
+    let out = fx.yman(&fx.a).arg("sync").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stdout(&out).starts_with("synced  pulled "),
+        "{}",
+        stdout(&out)
+    );
+    assert_eq!(
+        stderr(&out),
+        format!("warning: cannot poke {url}: unexpected status 500\n")
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn a_poke_answered_200_warns() {
+    let fx = common::Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let stub = Stub::start(vec![Exchange::new(
+        "POST",
+        "/api/v1/mirror/poke/k",
+        Reply::Bytes {
+            status: 200,
+            headers: vec![],
+            body: vec![],
+        },
+    )]);
+    let url = format!("{}/api/v1/mirror/poke/k", stub.url());
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    fx.set_config(&fx.a, &format!("{text}\n[mirror]\npoke_url = \"{url}\"\n"));
+
+    // Only 202 is success: any other 2xx is a wrong URL or an intermediary.
+    let out = fx.yman(&fx.a).arg("sync").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stdout(&out).starts_with("synced  pulled "),
+        "{}",
+        stdout(&out)
+    );
+    assert_eq!(
+        stderr(&out),
+        format!("warning: cannot poke {url}: unexpected status 200\n")
+    );
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
 fn a_failed_poke_warns_and_sync_still_exits_0() {
     let fx = common::Fx::new();
     fx.yman(&fx.a).arg("init").assert().success();

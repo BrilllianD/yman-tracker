@@ -14742,3 +14742,21 @@ fn show_counts_decisions() {
         .unwrap();
     assert_eq!(stdout(&after_json), stdout(&before_json));
 }
+
+/// The git-mode build has no HTTP client: `[mirror] poke_url` is read and
+/// ignored after a sync, so nothing leaves the machine (git-mirror §5).
+#[cfg(not(feature = "cloud"))]
+#[test]
+fn a_build_without_cloud_ignores_poke_url_on_sync() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let stub = common::stub::Stub::start(vec![]);
+    let url = format!("{}/api/v1/mirror/poke/k", stub.url());
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    fx.set_config(&fx.a, &format!("{text}\n[mirror]\npoke_url = \"{url}\"\n"));
+
+    let out = fx.yman(&fx.a).arg("sync").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
