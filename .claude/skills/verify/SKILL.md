@@ -37,9 +37,10 @@ sh scripts/book.sh         # the docs site; fails on any broken local link
   missing or misplaced: the git-mode tree must compile without `ureq` and
   `serde_json`, and a scenario that asserts the §2.4 refusal must carry
   `#[cfg(not(feature = "cloud"))]`.
-- **the opt-out dependency tree** — a cloud crate lost `optional = true`, or a
-  feature enables it by default for the `--no-default-features` build, so the
-  opt-out now pulls it.
+- **the opt-out dependency tree** — a cloud crate that lost `optional = true`
+  while `[features]` still names it as `dep:<crate>` fails at manifest parse, so
+  `cargo tree` exits 1. The `grep` catches a crate the opt-out tree pulls some
+  other way, for example one a feature enables by default.
 - **`scripts/spike-symref.sh`** — this failing is serious: it means committing
   inside the `.yman` worktree no longer moves `refs/yman/local`, or the ref
   became visible to `git branch`. Say so loudly rather than working around it;

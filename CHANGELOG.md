@@ -22,7 +22,7 @@ under [Releasing](README.md#releasing) in the README.
 - The `cloud` cargo feature, on by default, adds `ureq` (rustls with the platform certificate
   verifier) and `serde_json`; with it a cloud configuration answers `yman <cmd> is not supported
   in cloud mode by yman <version> yet` until the commands land. `--no-default-features` keeps the
-  old dependency set and the `--no-default-features` refusal.
+  old dependency set and its built-without-cloud-support refusal.
 
 ## [0.12.0] - 2026-12-20
 
