@@ -130,7 +130,7 @@ pub(crate) fn print_json(head: &Row, counts: &[(String, usize)], steps: &[Step],
         if long {
             obj = obj.str("body", r.body.trim_matches('\n'));
         }
-        obj.finish()
+        super::cloud_keys(obj, r).finish()
     }));
     println!(
         "{}",

@@ -14,10 +14,10 @@ use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum, ValueHint};
     color = clap::ColorChoice::Never,
     after_help = "\
 stdout is data; errors, warnings and notes go to stderr.
-Exit codes: 0 ok, 1 error, 2 usage, 3 sync merge unresolved, 4 no such task.
+Exit codes: 0 ok, 1 error, 2 usage, 3 sync merge unresolved, 4 no such task, 5 cloud server down.
 start/done/move/cancel/reopen/prio take several ids and -m <comment>.
-Bodies without an editor: add -m <text> | --body-file <path|->,
-  set --body <text> | --body-file <path|->.
+Bodies without an editor: add -m <text>, set --body <text>, either --body-file <path|->.
+Cloud mode (.yman.toml, YMAN_TOKEN): init --cloud <URL> --project <KEY>, login, inbox [read].
 Scripts and agents:  yman guide"
 )]
 pub struct Cli {
@@ -59,6 +59,8 @@ pub enum Cmd {
     Attach(AttachArgs),
     /// Remove an attachment from a task
     Detach(DetachArgs),
+    /// Write an attachment's bytes to stdout
+    Cat(CatArgs),
     /// Append a comment to a task's discussion
     Comment(CommentArgs),
     /// Record a decision on a task
@@ -75,6 +77,10 @@ pub enum Cmd {
     Log(LogArgs),
     /// Report the state of .yman and its remote
     Status(StatusArgs),
+    /// Store a cloud token for this server (cloud mode only)
+    Login(LoginArgs),
+    /// List your cloud notifications (cloud mode only)
+    Inbox(InboxArgs),
     /// Fast-forward .yman onto the already-fetched remote state
     Refresh(RefreshArgs),
     /// Manage the git hooks that refresh .yman automatically
@@ -188,6 +194,12 @@ pub struct InitArgs {
     /// Push task commits to origin after every change
     #[arg(long, value_name = "WHEN")]
     pub autosync: Option<AutosyncPolicy>,
+    /// Use the cloud tracker at URL: check it, then write .yman.toml
+    #[arg(long, value_name = "URL", requires = "project", conflicts_with_all = ["id_scheme", "author", "remote", "offline", "hooks", "refresh", "autosync"])]
+    pub cloud: Option<String>,
+    /// Project key on the cloud server (with --cloud)
+    #[arg(long, value_name = "KEY", requires = "cloud", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub project: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -440,6 +452,14 @@ pub struct DetachArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct CatArgs {
+    /// Task id
+    pub id: String,
+    /// Attachment name
+    pub name: String,
+}
+
+#[derive(Args, Debug)]
 pub struct CommentArgs {
     /// Task id
     pub id: String,
@@ -609,6 +629,45 @@ pub struct StatusArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct LoginArgs {
+    /// Remove this server's token from the credentials file
+    #[arg(long)]
+    pub logout: bool,
+}
+
+#[derive(Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct InboxArgs {
+    #[command(subcommand)]
+    pub action: Option<InboxAction>,
+    /// Include notifications already read
+    #[arg(long)]
+    pub all: bool,
+    /// Show at most N notifications (1 to 200; the server's default is 50)
+    #[arg(short = 'n', long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..=200))]
+    pub number: Option<u32>,
+    /// Print the server's answer as JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum InboxAction {
+    /// Mark notifications read
+    Read(InboxReadArgs),
+}
+
+#[derive(Args, Debug)]
+#[command(group(ArgGroup::new("which").required(true).multiple(false).args(["ids", "all"])))]
+pub struct InboxReadArgs {
+    /// Notification ids
+    pub ids: Vec<String>,
+    /// Mark every unread notification read
+    #[arg(long)]
+    pub all: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct SyncArgs {
     /// Finish a sync whose merge had conflicts
     #[arg(long = "continue", conflicts_with = "abort")]
@@ -688,9 +747,12 @@ impl Cmd {
             | Cmd::Show(_)
             | Cmd::Plan(_)
             | Cmd::Path(_)
+            | Cmd::Cat(_)
             | Cmd::Log(_)
             | Cmd::Decisions(_)
             | Cmd::Status(_)
+            | Cmd::Login(_)
+            | Cmd::Inbox(_)
             | Cmd::Refresh(_)
             | Cmd::Hooks(_)
             | Cmd::Sync(_)
@@ -731,8 +793,8 @@ impl Cmd {
     /// load. `sync` exists to finish or abandon that merge, so it runs
     /// without a config. The read-only commands, which are what an agent
     /// reaches for to see what happened, use the config committed at `HEAD`:
-    /// `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, and `state` and `tags`
-    /// without an action. `refresh` writes, so it fails like the rest.
+    /// `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, `cat`, and `state` and
+    /// `tags` without an action. `refresh` writes, so it fails like the rest.
     pub fn merge_config(&self) -> MergeConfig {
         match self {
             Cmd::Sync(_) => MergeConfig::Skip,
@@ -742,7 +804,8 @@ impl Cmd {
             | Cmd::Plan(_)
             | Cmd::Log(_)
             | Cmd::Decisions(_)
-            | Cmd::Path(_) => MergeConfig::Committed,
+            | Cmd::Path(_)
+            | Cmd::Cat(_) => MergeConfig::Committed,
             Cmd::State(a) if a.action.is_none() => MergeConfig::Committed,
             Cmd::Tags(a) if a.action.is_none() => MergeConfig::Committed,
             _ => MergeConfig::Strict,

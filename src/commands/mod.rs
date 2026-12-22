@@ -2,6 +2,7 @@
 
 pub mod add;
 pub mod attach;
+pub mod cat;
 pub mod comment;
 pub mod completions;
 pub mod decide;
@@ -73,6 +74,22 @@ pub fn task_json(r: &ls::Row) -> crate::json::Object {
         .str("type", &r.task_type)
         .raw("tags", crate::json::strings(&r.tags))
         .opt("assignee", r.assignee.as_deref())
+}
+
+/// The three keys cloud mode adds to every task object (cloud §5), in this
+/// order, after the keys git mode writes: `due`, `estimate_minutes` (a bare
+/// number or `null`) and `url`. A git row leaves `url` `None`, so its object
+/// is returned unchanged.
+pub fn cloud_keys(obj: crate::json::Object, r: &ls::Row) -> crate::json::Object {
+    let Some(url) = r.url.as_deref() else {
+        return obj;
+    };
+    let estimate = r
+        .estimate_minutes
+        .map_or_else(|| "null".to_string(), |n| n.to_string());
+    obj.opt("due", r.due.as_deref())
+        .raw("estimate_minutes", estimate)
+        .str("url", url)
 }
 
 /// Body text for `add --body-file` and `set --body-file`: a path, or `-` for
@@ -266,12 +283,15 @@ fn run_cmd(ctx: &mut Context, cmd: Cmd) -> Result<()> {
         Cmd::Rm(a) => rm::run(ctx, a),
         Cmd::Attach(a) => attach::run(ctx, a),
         Cmd::Detach(a) => attach::run_detach(ctx, a),
+        Cmd::Cat(a) => cat::run(ctx, a),
         Cmd::Comment(a) => comment::run(ctx, a),
         Cmd::Decide(a) => decide::run(ctx, a),
         Cmd::Decisions(a) => decisions::run(ctx, a),
         Cmd::Path(a) => path::run(ctx, &a.id),
         Cmd::Log(a) => log::run(ctx, a),
         Cmd::Status(a) => status::run(ctx, a),
+        Cmd::Login(_) => unreachable!("main refuses login in git mode before discovery"),
+        Cmd::Inbox(_) => unreachable!("main refuses inbox in git mode before discovery"),
         Cmd::Tags(a) => tags::run(ctx, a),
         Cmd::State(a) => state::run(ctx, a),
         // `main` answers documentation commands and `merge-driver` before

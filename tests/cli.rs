@@ -1,6 +1,7 @@
 mod common;
 
 use common::{Fx, skip, stderr, stdout};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[test]
@@ -279,24 +280,40 @@ fn ls_into_a_closed_pipe_exits_quietly() {
         fx.yman(&fx.a).args(["add", title]).assert().success();
     }
 
+    // Another test thread that forks between our spawn and its own exec
+    // briefly holds a copy of this pipe's read end. A write in that window
+    // succeeds and yman exits 0, so one run cannot demand SIGPIPE. Every run
+    // must be quiet; at least one of several must die of SIGPIPE.
     for args in [&["ls"][..], &["ls", "--json"][..]] {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_yman"));
-        fx.sandbox(&mut cmd)
-            .current_dir(&fx.a)
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd.spawn().unwrap();
-        // Close the read end before yman can write anything, so every write
-        // it attempts hits a pipe with no reader.
-        drop(child.stdout.take());
-        let out = child.wait_with_output().unwrap();
-        assert_eq!(stderr(&out), "", "{args:?}");
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::ExitStatusExt;
-            assert_eq!(out.status.signal(), Some(13), "{args:?}: {:?}", out.status);
+        let mut sigpipes = 0;
+        for _ in 0..5 {
+            let mut cmd = Command::new(env!("CARGO_BIN_EXE_yman"));
+            fx.sandbox(&mut cmd)
+                .current_dir(&fx.a)
+                .args(args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let mut child = cmd.spawn().unwrap();
+            // Close the read end before yman can write anything, so every
+            // write it attempts hits a pipe with no reader.
+            drop(child.stdout.take());
+            let out = child.wait_with_output().unwrap();
+            assert_eq!(stderr(&out), "", "{args:?}");
+            #[cfg(unix)]
+            {
+                use std::os::unix::process::ExitStatusExt;
+                match out.status.signal() {
+                    Some(13) => sigpipes += 1,
+                    None if out.status.success() => {}
+                    _ => panic!("{args:?}: {:?}", out.status),
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                sigpipes += 1;
+            }
         }
+        assert!(sigpipes > 0, "{args:?}: no run died of SIGPIPE");
     }
 }
 
@@ -672,6 +689,164 @@ fn detach_matches_names_ignoring_case() {
     let log = fx.git(&fx.a.join(".yman"), &["log", "-1", "--format=%s"]);
     assert_eq!(log, "task(1): detach a.png");
     assert_eq!(fx.git(&fx.a, &["-C", ".yman", "status", "--porcelain"]), "");
+}
+
+/// `cat` writes the file under `f/` exactly as stored, adding no newline and
+/// doing no decoding. The name matches as in `detach`, ignoring case, and cat
+/// is a reader, so the history stays as it was.
+#[test]
+fn cat_prints_an_attachment() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let src = fx.tmp.path().join("notes.txt");
+    fx.write(&src, "line one\nline two");
+    fx.yman(&fx.a)
+        .args(["attach", "1", src.to_str().unwrap()])
+        .assert()
+        .success();
+
+    for name in ["notes.txt", "NOTES.TXT"] {
+        let out = fx.yman(&fx.a).args(["cat", "1", name]).output().unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(out.stdout, b"line one\nline two", "{name}");
+    }
+
+    assert_eq!(fx.git(&fx.a, &["-C", ".yman", "status", "--porcelain"]), "");
+    let log = fx.git(&fx.a, &["-C", ".yman", "log", "-1", "--format=%s"]);
+    assert_eq!(log, "task(1): attach notes.txt");
+}
+
+/// Both halves of a lookup that finds nothing: the task first (exit 4), then
+/// the name on a task that exists (exit 1). Neither writes to stdout.
+#[test]
+fn cat_refuses_unknown_task_and_name() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let src = fx.tmp.path().join("a.png");
+    fx.write(&src, "one");
+    fx.yman(&fx.a)
+        .args(["attach", "1", src.to_str().unwrap()])
+        .assert()
+        .success();
+
+    let out = fx.yman(&fx.a).args(["cat", "9", "a.png"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(4));
+    assert!(
+        stderr(&out).contains("task 9 not found"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(out.stdout.is_empty());
+
+    let out = fx.yman(&fx.a).args(["cat", "1", "b.png"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("no attachment \"b.png\" on task 1"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(out.stdout.is_empty());
+}
+
+/// The `m.yml` entry outlives the file when someone deletes it outside yman.
+/// `cat` says so under the stored spelling and exits 1.
+#[test]
+fn cat_reports_an_entry_without_a_file() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let src = fx.tmp.path().join("a.png");
+    fx.write(&src, "one");
+    fx.yman(&fx.a)
+        .args(["attach", "1", src.to_str().unwrap()])
+        .assert()
+        .success();
+
+    std::fs::remove_file(fx.a.join(".yman/5.1.fix-login/f/a.png")).unwrap();
+
+    let out = fx.yman(&fx.a).args(["cat", "1", "A.PNG"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out).contains("attachment \"a.png\" on task 1 has no file"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(out.stdout.is_empty());
+}
+
+/// A hand-edited name that is not a plain file name is refused before
+/// anything is read, so `cat 1 ../t.md` cannot print `t.md`.
+#[test]
+fn cat_refuses_an_attachment_name_that_escapes_f() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let src = fx.tmp.path().join("a.png");
+    fx.write(&src, "one");
+    fx.yman(&fx.a)
+        .args(["attach", "1", src.to_str().unwrap()])
+        .assert()
+        .success();
+    let dir = fx.task_dir(&fx.a, "1");
+    let meta = dir.join("m.yml");
+    let text = std::fs::read_to_string(&meta).unwrap();
+    assert!(text.contains("name: a.png"), "{text}");
+    fx.write(&meta, &text.replace("name: a.png", "name: ../t.md"));
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["cat", "1", "../t.md"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        stderr(&out)
+            .contains("task 1 has an attachment named \"../t.md\", which is not a plain file name"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(out.stdout.is_empty());
+}
+
+/// The bytes a text path would damage: invalid UTF-8, NULs, a CRLF and no
+/// trailing newline. `cat` must hand them back unchanged, and the case-folded
+/// name has to find the entry.
+#[test]
+fn cat_returns_attached_bytes_unchanged() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    const BYTES: &[u8] = b"\xff\xfe\x00bin\r\nline\x80\xc3(\x00end";
+    let src = fx.tmp.path().join("Photo.BIN");
+    std::fs::write(&src, BYTES).unwrap();
+    fx.yman(&fx.a)
+        .args(["attach", "1", src.to_str().unwrap()])
+        .assert()
+        .success();
+
+    // An attach fault would already show here, before cat is involved.
+    let stored = std::fs::read(fx.a.join(".yman/5.1.fix-login/f/Photo.BIN")).unwrap();
+    assert_eq!(
+        stored, BYTES,
+        "stored file under f/ differs from the source"
+    );
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["cat", "1", "photo.bin"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        out.stdout.as_slice(),
+        BYTES,
+        "stdout {:?}, expected {:?}",
+        out.stdout,
+        BYTES
+    );
+    assert_eq!(out.stdout.len(), BYTES.len());
 }
 
 /// Names a Windows checkout cannot hold are refused before anything is copied.
@@ -2429,6 +2604,703 @@ fn an_unknown_config_key_is_warned() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(stderr(&out), "");
+}
+
+/// Make `a`'s `config.toml` a tombstone pointing at `moved_to`, and publish
+/// it as origin's tasks.
+fn push_tombstone(fx: &Fx, moved_to: &str) {
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    assert!(text.contains("version = 2\n"), "{text}");
+    fx.set_config(
+        &fx.a,
+        &text.replacen(
+            "version = 2\n",
+            &format!("version = 0\nmoved_to = \"{moved_to}\"\n"),
+            1,
+        ),
+    );
+    fx.git(
+        &fx.a,
+        &["push", "origin", "refs/yman/local:refs/tasks/main"],
+    );
+}
+
+/// The first `error: ` line on stderr; the whole stderr when there is none.
+fn error_line(out: &std::process::Output) -> String {
+    let err = stderr(out);
+    err.lines()
+        .find(|l| l.starts_with("error: "))
+        .unwrap_or_else(|| panic!("no error line in stderr:\n{err}"))
+        .to_string()
+}
+
+#[test]
+fn a_tombstone_stops_a_plain_command() {
+    let fx = Fx::new();
+    fx.shared_titles(&["T"]);
+    push_tombstone(&fx, "https://ymc.example.test#LGT");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let hint = "error: this tracker moved to https://ymc.example.test (project LGT); \
+                pull the repository to get .yman.toml";
+    assert_eq!(error_line(&out), hint);
+    assert_eq!(stderr(&out), format!("{hint}\n"));
+    assert_eq!(stdout(&out), "");
+}
+
+#[test]
+fn a_tombstone_stops_a_clean_sync_with_exit_1() {
+    let fx = Fx::new();
+    fx.shared_titles(&[]);
+    push_tombstone(&fx, "https://ymc.example.test#LGT");
+
+    // B has no commits of its own, so sync fast-forwards to the tombstone
+    // and then cannot load the config it just brought in.
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let hint = "error: this tracker moved to https://ymc.example.test (project LGT); \
+                pull the repository to get .yman.toml";
+    assert_eq!(error_line(&out), hint);
+    assert_eq!(stderr(&out), format!("{hint}\n"));
+    assert!(!stdout(&out).contains("synced"), "{}", stdout(&out));
+    let pushed = fx.git(&fx.a, &["rev-parse", "refs/yman/local"]);
+    assert_eq!(fx.git(&fx.b, &["rev-parse", "refs/yman/local"]), pushed);
+    assert_eq!(
+        fx.git(&fx.remote, &["rev-parse", "refs/tasks/main"]),
+        pushed
+    );
+
+    // The next command's preflight reads the same config.
+    let out = fx.yman(&fx.b).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(error_line(&out), hint);
+    assert_eq!(stdout(&out), "");
+}
+
+#[test]
+fn a_tombstone_stops_a_sync_merge_with_exit_3() {
+    let fx = Fx::new();
+    fx.shared_titles(&[]);
+    fx.yman(&fx.b).args(["add", "B local"]).assert().success();
+    push_tombstone(&fx, "https://ymc.example.test#LGT");
+    let pushed = fx.git(&fx.a, &["rev-parse", "refs/yman/local"]);
+
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    let hint = "error: this tracker moved to https://ymc.example.test (project LGT); \
+                pull the repository to get .yman.toml";
+    assert!(
+        error_line(&out).starts_with(&format!("{hint}; the merge is still in progress")),
+        "{}",
+        stderr(&out)
+    );
+    let (ok, _, _) = fx.git_try(
+        &fx.b.join(".yman"),
+        &["rev-parse", "-q", "--verify", "MERGE_HEAD"],
+    );
+    assert!(ok, "MERGE_HEAD is gone");
+    assert_eq!(
+        fx.git(&fx.remote, &["rev-parse", "refs/tasks/main"]),
+        pushed
+    );
+
+    let out = fx
+        .yman(&fx.b)
+        .args(["sync", "--continue"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert!(
+        error_line(&out).starts_with("error: this tracker moved to"),
+        "{}",
+        stderr(&out)
+    );
+
+    let out = fx.yman(&fx.b).args(["sync", "--abort"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+fn a_tombstone_stops_init_of_a_fresh_clone() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    push_tombstone(&fx, "https://ymc.example.test#LGT");
+
+    let out = fx.yman(&fx.b).arg("init").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(
+        error_line(&out),
+        "error: this tracker moved to https://ymc.example.test (project LGT); \
+         pull the repository to get .yman.toml"
+    );
+    assert!(
+        !stderr(&out).contains("is not a yman history"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn a_fetched_tombstone_stops_the_next_ls() {
+    let fx = Fx::new();
+    fx.shared_titles(&[]);
+    push_tombstone(&fx, "https://ymc.example.test/x#y#LGT");
+
+    // The refspec `init` configured brings origin's tracker in as
+    // refs/yman/remote; the next command's lazy refresh fast-forwards to it.
+    fx.git(&fx.b, &["fetch", "origin"]);
+    let out = fx.yman(&fx.b).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(
+        error_line(&out),
+        "error: this tracker moved to https://ymc.example.test/x#y (project LGT); \
+         pull the repository to get .yman.toml"
+    );
+}
+
+#[test]
+fn a_v2_config_with_a_stray_moved_to_still_loads() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    fx.set_config(
+        &fx.a,
+        &text.replacen(
+            "version = 2\n",
+            "version = 2\nmoved_to = \"https://ymc.example.test#LGT\"\n",
+            1,
+        ),
+    );
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        "warning: .yman/config.toml: unknown key moved_to ignored\n"
+    );
+}
+
+/// The cloud refusal of a build without cloud support (cloud §2.4).
+#[cfg(not(feature = "cloud"))]
+fn unsupported_line(url: &str, project: &str) -> String {
+    format!(
+        "error: this repository keeps its tasks at {url} (project {project}), and this yman was \
+         built without cloud support; reinstall without --no-default-features: cargo install \
+         yman-tracker"
+    )
+}
+
+#[cfg(not(feature = "cloud"))]
+const LEFTOVER_LINE: &str = "warning: .yman.toml selects the cloud backend; .yman is left over \
+                             from git mode, remove it with: git worktree remove --force .yman";
+
+#[test]
+fn backend_unknown_backend_is_refused() {
+    let fx = Fx::new();
+    fx.write(&fx.a.join(".yman.toml"), "backend = \"svn\"\n");
+    let cfg = fx.a.join(".yman.toml");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: invalid {}: unknown backend \"svn\"; allowed: git, cloud\n",
+            cfg.display()
+        )
+    );
+}
+
+#[test]
+fn backend_file_without_a_backend_is_refused() {
+    let fx = Fx::new();
+    fx.write(
+        &fx.a.join(".yman.toml"),
+        "url = \"https://tracker.example.test\"\n",
+    );
+    let cfg = fx.a.join(".yman.toml");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: invalid {}: no backend; allowed: git, cloud\n",
+            cfg.display()
+        )
+    );
+}
+
+#[test]
+fn backend_non_string_value_is_refused() {
+    let fx = Fx::new();
+    fx.write(&fx.a.join(".yman.toml"), "backend = 1\n");
+    let cfg = fx.a.join(".yman.toml");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: invalid {}: backend must be a string\n",
+            cfg.display()
+        )
+    );
+}
+
+#[test]
+fn backend_cloud_file_without_project_is_refused() {
+    let fx = Fx::new();
+    fx.write(
+        &fx.a.join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\n",
+    );
+    let cfg = fx.a.join(".yman.toml");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: invalid {}: backend \"cloud\" needs project\n",
+            cfg.display()
+        )
+    );
+}
+
+#[test]
+fn backend_bad_file_url_is_refused() {
+    let fx = Fx::new();
+    fx.write(
+        &fx.a.join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"http://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+    let cfg = fx.a.join(".yman.toml");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: invalid {}: url \"http://tracker.example.test\" is not \
+             https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)\n",
+            cfg.display()
+        )
+    );
+}
+
+#[test]
+fn backend_bad_environment_url_is_refused() {
+    let fx = Fx::new();
+    fx.write(
+        &fx.a.join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+
+    let out = fx
+        .yman(&fx.a)
+        .env("YMAN_URL", "http://tracker.example.test")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: invalid YMAN_URL: url \"http://tracker.example.test\" is not \
+         https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)\n"
+    );
+}
+
+#[test]
+fn backend_invalid_toml_is_one_line() {
+    let fx = Fx::new();
+    fx.write(&fx.a.join(".yman.toml"), "backend = \"cloud\n");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    let err = stderr(&out);
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.starts_with("error: invalid "), "{err}");
+    assert!(err.contains("TOML parse error at line"), "{err}");
+}
+
+#[test]
+fn backend_unreadable_toml_is_refused() {
+    let fx = Fx::new();
+    let cfg = fx.a.join(".yman.toml");
+    std::fs::write(&cfg, b"\xff").unwrap();
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: cannot read {}: stream did not contain valid UTF-8\n",
+            cfg.display()
+        )
+    );
+}
+
+#[test]
+fn backend_git_file_with_unknown_key_warns() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Kept"]).assert().success();
+    fx.write(&fx.a.join(".yman.toml"), "backend = \"git\"\ncolor = 1\n");
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stdout(&out).contains("Kept"), "{}", stdout(&out));
+    assert_eq!(
+        stderr(&out),
+        "warning: .yman.toml: unknown key color ignored\n"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "cloud"))]
+fn backend_cloud_file_refuses_commands_in_a_plain_directory() {
+    let fx = Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    fx.write(
+        &plain.join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+    let refusal = unsupported_line("https://tracker.example.test", "LGT");
+
+    for args in [&["init"][..], &["ls"][..], &["refresh"][..]] {
+        let out = fx.yman(&plain).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "", "{args:?}");
+        assert_eq!(stderr(&out), format!("{refusal}\n"), "{args:?}");
+    }
+}
+
+#[test]
+fn backend_environment_inside_a_tracker_is_refused() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+
+    let out = fx
+        .yman(&fx.a)
+        .env("YMAN_URL", "https://tracker.example.test")
+        .env("YMAN_PROJECT", "LGT")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps \
+         its tasks in git (.yman); unset them, or add a .yman.toml\n"
+    );
+}
+
+#[test]
+#[cfg(not(feature = "cloud"))]
+fn backend_leftover_warning_precedes_the_refusal() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.write(
+        &fx.a.join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "{LEFTOVER_LINE}\n{}\n",
+            unsupported_line("https://tracker.example.test", "LGT")
+        )
+    );
+}
+
+#[test]
+#[cfg(not(feature = "cloud"))]
+fn backend_missing_variable_notes_name_the_missing_one() {
+    let fx = Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let url_only = "note: YMAN_URL is set but YMAN_PROJECT is not; the cloud backend needs both";
+    let project_only =
+        "note: YMAN_PROJECT is set but YMAN_URL is not; the cloud backend needs both";
+
+    let out = fx
+        .yman(&plain)
+        .env("YMAN_URL", "https://tracker.example.test")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).starts_with("error: not inside a git repository"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(stderr(&out).lines().last(), Some(url_only));
+
+    let out = fx
+        .yman(&plain)
+        .env("YMAN_PROJECT", "LGT")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).starts_with("error: not inside a git repository"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(stderr(&out).lines().last(), Some(project_only));
+
+    let out = fx.yman(&plain).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("note:"), "{}", stderr(&out));
+
+    let out = fx
+        .yman(&plain)
+        .env("YMAN_URL", "https://tracker.example.test")
+        .env("YMAN_PROJECT", "LGT")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "{}\n",
+            unsupported_line("https://tracker.example.test", "LGT")
+        )
+    );
+}
+
+/// The walk reads the `.yman.toml` of a linked work tree's main checkout, which
+/// the work tree itself does not hold.
+#[test]
+#[cfg(not(feature = "cloud"))]
+fn backend_matrix_linked_worktree_reads_the_main_checkout_file() {
+    let fx = Fx::new();
+    let wt = fx.tmp.path().join("wt");
+    fx.git(
+        &fx.a,
+        &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()],
+    );
+    fx.write(
+        &fx.a.join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+    assert!(!wt.join(".yman.toml").exists());
+
+    let out = fx.yman(&wt).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "{}\n",
+            unsupported_line("https://tracker.example.test", "LGT")
+        )
+    );
+}
+
+/// Both variables inside a git tracker are refused and change nothing; the
+/// linked work tree sees the main checkout's `.yman` and refuses too.
+#[test]
+fn backend_matrix_environment_inside_a_tracker_changes_nothing() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Kept"]).assert().success();
+    let ref_before = fx.git(&fx.a, &["rev-parse", "refs/yman/local"]);
+    let refusal = "error: YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository \
+                   keeps its tasks in git (.yman); unset them, or add a .yman.toml\n";
+
+    for args in [&["ls"][..], &["add", "X"][..]] {
+        let out = fx
+            .yman(&fx.a)
+            .env("YMAN_URL", "https://tracker.example.test")
+            .env("YMAN_PROJECT", "LGT")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "", "{args:?}");
+        assert_eq!(stderr(&out), refusal, "{args:?}");
+    }
+    assert_eq!(fx.git(&fx.a, &["rev-parse", "refs/yman/local"]), ref_before);
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out).lines().count(), 1, "{}", stdout(&out));
+    assert!(stdout(&out).contains("Kept"), "{}", stdout(&out));
+    assert_eq!(stderr(&out), "");
+
+    let wt = fx.tmp.path().join("wt");
+    fx.git(
+        &fx.a,
+        &["worktree", "add", "-q", "-b", "side", wt.to_str().unwrap()],
+    );
+    let out = fx
+        .yman(&wt)
+        .env("YMAN_URL", "https://tracker.example.test")
+        .env("YMAN_PROJECT", "LGT")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), refusal);
+}
+
+/// One variable alone, and a `backend = "git"` file beside both variables, stay
+/// in git mode.
+#[test]
+fn backend_matrix_a_single_variable_stays_in_git_mode() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Kept"]).assert().success();
+
+    let base = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(base.status.code(), Some(0), "{}", stderr(&base));
+
+    for (key, value) in [
+        ("YMAN_URL", "https://tracker.example.test"),
+        ("YMAN_PROJECT", "LGT"),
+    ] {
+        let out = fx.yman(&fx.a).env(key, value).arg("ls").output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{key}: {}", stderr(&out));
+        assert_eq!(stdout(&out), stdout(&base), "{key}");
+        assert_eq!(stderr(&out), stderr(&base), "{key}");
+    }
+
+    fx.write(&fx.a.join(".yman.toml"), "backend = \"git\"\n");
+    let out = fx
+        .yman(&fx.a)
+        .env("YMAN_URL", "https://tracker.example.test")
+        .env("YMAN_PROJECT", "LGT")
+        .arg("ls")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), stdout(&base));
+}
+
+/// A file above the repository is never seen: the walk stops at the first
+/// `.git`, so a repository below it keeps running git mode.
+#[test]
+#[cfg(not(feature = "cloud"))]
+fn backend_matrix_the_walk_stops_at_the_first_repository() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Kept"]).assert().success();
+    fx.write(
+        &fx.tmp.path().join(".yman.toml"),
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stdout(&out).contains("Kept"), "{}", stdout(&out));
+    assert_eq!(stderr(&out), "");
+
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let out = fx.yman(&plain).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "{}\n",
+            unsupported_line("https://tracker.example.test", "LGT")
+        )
+    );
+}
+
+/// `refresh --quiet` runs no git process and prints nothing, a detection error
+/// included; without it, the left-over warning comes before the refusal.
+#[test]
+#[cfg(not(feature = "cloud"))]
+fn backend_matrix_quiet_refresh_is_silent() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let cfg = fx.a.join(".yman.toml");
+
+    fx.write(
+        &cfg,
+        "backend = \"cloud\"\nurl = \"https://tracker.example.test\"\nproject = \"LGT\"\n",
+    );
+    let spawns = fx.git_spawn_log(&fx.a, &["refresh", "--quiet"]);
+    assert!(spawns.is_empty(), "{spawns:?}");
+    let out = fx
+        .yman(&fx.a)
+        .args(["refresh", "--quiet"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "");
+
+    let out = fx.yman(&fx.a).arg("refresh").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "{LEFTOVER_LINE}\n{}\n",
+            unsupported_line("https://tracker.example.test", "LGT")
+        )
+    );
+
+    fx.write(&cfg, "backend = \"svn\"\n");
+    let spawns = fx.git_spawn_log(&fx.a, &["refresh", "--quiet"]);
+    assert!(spawns.is_empty(), "{spawns:?}");
+    let out = fx
+        .yman(&fx.a)
+        .args(["refresh", "--quiet"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "");
+}
+
+#[test]
+fn a_mirror_poke_url_is_not_warned() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    let with_mirror = format!(
+        "{}\n[mirror]\npoke_url = \"http://127.0.0.1:9/api/v1/mirror/poke/k\"\n",
+        text
+    );
+    fx.set_config(&fx.a, &with_mirror);
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+
+    // The table is known, its sub-keys are not: another one still warns.
+    fx.set_config(&fx.a, &format!("{with_mirror}poke = 1\n"));
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        "warning: .yman/config.toml: unknown key mirror.poke ignored\n"
+    );
 }
 
 #[test]
@@ -7799,6 +8671,10 @@ fn help_documents_flags_and_points_at_guide() {
     let top = stdout(&fx.yman(&fx.a).arg("--help").output().unwrap());
     assert!(top.contains("Scripts and agents:  yman guide"), "{top}");
     assert!(top.contains("4 no such task"), "{top}");
+    assert!(
+        top.contains("4 no such task, 5 cloud server down."),
+        "{top}"
+    );
 
     let set = stdout(&fx.yman(&fx.a).args(["set", "--help"]).output().unwrap());
     for (flag, doc) in [
@@ -7857,7 +8733,769 @@ fn guide_needs_no_repository() {
         std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/agents.md")).unwrap();
     assert_eq!(stdout(&out), expected);
     assert_eq!(stderr(&out), "");
-    assert!(expected.lines().count() <= 74, "agents.md must stay short");
+    assert!(
+        expected.contains("\n    5  cloud only: server unreachable or 5xx; "),
+        "{expected}"
+    );
+    assert!(expected.lines().count() <= 84, "agents.md must stay short");
+}
+
+/// The README and the skill repeat the exit codes and the advice that goes with
+/// them, and the repo CLAUDE.md rule moves an exit code on every agent surface;
+/// either file losing exit 5, or the advice, fails.
+#[test]
+fn agent_surfaces_list_exit_5() {
+    let row = "| `5` | cloud mode only: the server could not be reached or answered `5xx` |";
+    let surfaces: [(&str, &[&str]); 2] = [
+        (
+            "README.md",
+            &[
+                "check with `ls` or `show` whether the first try landed.",
+                "Git mode never exits 5.",
+            ],
+        ),
+        (
+            "skills/yman/SKILL.md",
+            &["check with `ls -q` or `show` that the first try did not land."],
+        ),
+    ];
+    for (name, phrases) in surfaces {
+        let text =
+            std::fs::read_to_string(format!("{}/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        assert!(text.contains(row), "{name}");
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        for phrase in phrases {
+            assert!(flat.contains(phrase), "{name}: {phrase}");
+        }
+    }
+}
+
+/// The manual the binary ships, the skill and the README repeat what the
+/// binary does: every cloud-only command, every flag the guide names, every
+/// `YMAN_*` variable the source reads and every cloud error literal must be
+/// documented. Each fact is derived from the binary or the source, so a new
+/// command, flag or literal goes red until its docs catch up.
+#[test]
+fn agent_docs_match_the_binary() {
+    let fx = Fx::new();
+    let nowhere = tempfile::tempdir().unwrap();
+    let top = stdout(&fx.yman(nowhere.path()).arg("--help").output().unwrap());
+    let root = env!("CARGO_MANIFEST_DIR");
+    let read = |rel: &str| std::fs::read_to_string(format!("{root}/{rel}")).unwrap();
+
+    // Part A: every cloud-only command and fact is on every agent surface.
+    let cloud_only: Vec<String> = top
+        .lines()
+        .skip_while(|l| l.trim_end() != "Commands:")
+        .skip(1)
+        .take_while(|l| l.starts_with("  "))
+        .filter(|l| l.trim_end().ends_with("(cloud mode only)"))
+        .map(|l| l.split_whitespace().next().unwrap().to_string())
+        .collect();
+    assert!(cloud_only.contains(&"login".to_string()), "{cloud_only:?}");
+    assert!(cloud_only.contains(&"inbox".to_string()), "{cloud_only:?}");
+
+    let surfaces = [
+        ("docs/agents.md", flatten_ws(&read("docs/agents.md"))),
+        (
+            "skills/yman/SKILL.md",
+            flatten_ws(&read("skills/yman/SKILL.md")),
+        ),
+        (
+            "README.md ### Scripts and agents",
+            flatten_ws(&readme_scripts_section(&read("README.md"))),
+        ),
+    ];
+    let tokens = [
+        ".yman.toml",
+        "YMAN_URL",
+        "YMAN_PROJECT",
+        "YMAN_TOKEN",
+        "init --cloud",
+        "--logout",
+        "inbox read",
+    ];
+    for (surface, flat) in &surfaces {
+        for token in tokens {
+            assert!(flat.contains(token), "{surface} lacks {token}");
+        }
+        for name in &cloud_only {
+            assert!(
+                mentions_command(flat, name),
+                "{surface} lacks `{name}` or `yman {name}`"
+            );
+        }
+    }
+    let help_flat = flatten_ws(&after_help_text(&top));
+    for token in [".yman.toml", "YMAN_TOKEN", "init --cloud"] {
+        assert!(help_flat.contains(token), "after_help lacks {token}");
+    }
+    for name in &cloud_only {
+        assert!(help_flat.contains(name.as_str()), "after_help lacks {name}");
+    }
+
+    // Part B: every flag and `yman <cmd>` the guide names exists in this
+    // binary. `git` is skipped: its arguments go to git.
+    let mut flags: BTreeSet<String> = help_flags(&top).into_iter().collect();
+    let names = help_commands(&top);
+    let mut nested = Vec::new();
+    for name in &names {
+        if name == "git" {
+            continue;
+        }
+        let page = stdout(
+            &fx.yman(nowhere.path())
+                .args([name.as_str(), "--help"])
+                .output()
+                .unwrap(),
+        );
+        flags.extend(help_flags(&page));
+        for sub in help_commands(&page) {
+            nested.push((name.clone(), sub));
+        }
+    }
+    for (name, sub) in &nested {
+        let page = stdout(
+            &fx.yman(nowhere.path())
+                .args([name.as_str(), sub.as_str(), "--help"])
+                .output()
+                .unwrap(),
+        );
+        flags.extend(help_flags(&page));
+    }
+    let guide = read("docs/agents.md");
+    for line in guide.lines() {
+        if line.contains("yman git ") || line.contains("git worktree") {
+            continue;
+        }
+        for flag in help_flags(line) {
+            assert!(
+                flags.contains(&flag),
+                "docs/agents.md names {flag}, no help page lists it"
+            );
+        }
+    }
+    let mut subs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (name, sub) in &nested {
+        subs.entry(name.clone()).or_default().insert(sub.clone());
+    }
+    for paragraph in guide.split("\n\n") {
+        for line in paragraph.lines() {
+            if line.starts_with([' ', '\t']) {
+                check_yman_words(line, &names, &subs);
+            }
+        }
+        // Pair backticks per paragraph (blank-line separated): a code span
+        // may wrap a line break, and a line with one stray backtick must not
+        // shift every later span to the text between real spans.
+        for span in backtick_spans(paragraph) {
+            check_yman_words(span, &names, &subs);
+        }
+    }
+
+    // Part C: every `YMAN_*` variable the source reads has a setup.md row.
+    let mut vars = BTreeSet::new();
+    collect_yman_vars(&Path::new(root).join("src"), &mut vars);
+    let setup = read("docs/setup.md");
+    for name in &vars {
+        let row = format!("`{name}`");
+        assert!(
+            setup
+                .lines()
+                .any(|l| l.starts_with("| ") && l.contains(&row)),
+            "docs/setup.md has no row for {name}"
+        );
+    }
+
+    // Part D: every cloud error literal is in docs/errors.md, and every
+    // `Unreachable::new(format!(...))` message matches a documented span.
+    let errors_doc = read("docs/errors.md");
+    let errors = flatten_ws(&errors_doc.replace("\\|", "|"));
+    let shapes: BTreeSet<String> = backtick_spans(&errors_doc)
+        .into_iter()
+        .map(placeholder_shape)
+        .collect();
+    let mut files = vec![Path::new(root).join("src/main.rs")];
+    for entry in std::fs::read_dir(Path::new(root).join("src/cloud")).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            files.push(path);
+        }
+    }
+    let mut checked = 0;
+    let mut formats = 0;
+    for path in &files {
+        let text = std::fs::read_to_string(path).unwrap();
+        let product = product_code(&text);
+        for literal in error_literals(product) {
+            checked += 1;
+            for fragment in literal_fragments(&literal) {
+                assert!(
+                    errors.contains(&fragment),
+                    "{}: literal {literal:?}: {fragment:?} is not in docs/errors.md",
+                    path.display()
+                );
+            }
+        }
+        for message in format_literals(product, "Unreachable::new(format!(") {
+            formats += 1;
+            let shape = placeholder_shape(&message);
+            assert!(
+                shapes.contains(&shape),
+                "{}: format! message {message:?} has no docs/errors.md row",
+                path.display()
+            );
+        }
+    }
+    assert!(checked > 50, "scanned only {checked} cloud error literals");
+    assert!(
+        formats >= 3,
+        "scanned only {formats} cloud format! messages"
+    );
+
+    // Part E: the guide's exit table holds every code the binary's own
+    // `Exit codes:` line lists, and the code that line calls the merge code
+    // says it is git-only. The codes come from the binary, not a hand list.
+    let exit_line = top
+        .lines()
+        .find(|l| l.trim_start().starts_with("Exit codes:"))
+        .expect("help has no `Exit codes:` line");
+    let codes: Vec<(String, String)> = exit_line
+        .split_once(':')
+        .expect("exit line has no colon")
+        .1
+        .split(',')
+        .filter_map(|part| {
+            let part = part.trim().trim_end_matches('.');
+            let code: String = part.chars().take_while(char::is_ascii_digit).collect();
+            if code.is_empty() {
+                return None;
+            }
+            let meaning = part[code.len()..].trim().to_string();
+            Some((code, meaning))
+        })
+        .collect();
+    assert!(codes.len() >= 6, "parsed exit codes {codes:?}");
+    let table = guide_exit_block(&guide);
+    for (code, meaning) in &codes {
+        let row = table
+            .iter()
+            .find(|l| {
+                let t = l.trim_start();
+                let digits: String = t.chars().take_while(char::is_ascii_digit).collect();
+                t[digits.len()..].starts_with("  ") && &digits == code
+            })
+            .unwrap_or_else(|| panic!("docs/agents.md exit table lacks {code}: {meaning}"));
+        if meaning.contains("merge") {
+            assert!(
+                row.contains("git mode only"),
+                "docs/agents.md exit {code} row must say git mode only: {row}"
+            );
+        }
+    }
+}
+
+/// Collapse every run of whitespace to one space, so a surface can be
+/// searched by a phrase that a line break split.
+fn flatten_ws(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The lines under the guide's exit-codes heading, up to the next heading.
+fn guide_exit_block(guide: &str) -> Vec<&str> {
+    let mut lines = guide
+        .lines()
+        .skip_while(|l| !l.starts_with('#') || !l.to_ascii_lowercase().contains("exit codes"));
+    assert!(
+        lines.next().is_some(),
+        "docs/agents.md has no exit-codes heading"
+    );
+    lines.take_while(|l| !l.starts_with('#')).collect()
+}
+
+/// The README's `### Scripts and agents` section, up to the next heading.
+fn readme_scripts_section(text: &str) -> String {
+    let mut lines = text.lines().skip_while(|l| *l != "### Scripts and agents");
+    assert!(
+        lines.next().is_some(),
+        "README has no ### Scripts and agents"
+    );
+    lines
+        .take_while(|l| !(l.starts_with("## ") || l.starts_with("### ")))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The `after_help` block of `yman --help`, from its first line to the end.
+fn after_help_text(help: &str) -> String {
+    let block: Vec<&str> = help
+        .lines()
+        .skip_while(|l| !l.starts_with("stdout is data"))
+        .collect();
+    assert!(!block.is_empty(), "help has no after_help block");
+    block.join("\n")
+}
+
+/// Does `flat` name the command `name` as `` `name` ``, `` `name ...` `` or
+/// `yman name`?
+fn mentions_command(flat: &str, name: &str) -> bool {
+    let mut from = 0;
+    while let Some(at) = flat[from..].find(name) {
+        let at = from + at;
+        let before = &flat[..at];
+        let after = flat[at + name.len()..].chars().next();
+        let opening = before.ends_with('`') || before.ends_with("yman ");
+        let closing = after.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+        if opening && closing {
+            return true;
+        }
+        from = at + name.len();
+    }
+    false
+}
+
+/// The text between each pair of backticks; an unmatched backtick ends the
+/// walk.
+fn backtick_spans(text: &str) -> Vec<&str> {
+    let mut spans = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find('`') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('`') else { break };
+        spans.push(&after[..end]);
+        rest = &after[end + 1..];
+    }
+    spans
+}
+
+/// Every `yman <cmd> [<sub>]` in `text` names a help command, and a word in
+/// the subcommand position names a subcommand of it. `git` is skipped: the
+/// words after it go to git, not to yman.
+fn check_yman_words(text: &str, names: &[String], subs: &BTreeMap<String, BTreeSet<String>>) {
+    let mut rest = text;
+    while let Some(at) = rest.find("yman ") {
+        let after = &rest[at + "yman ".len()..];
+        let word: String = after
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect();
+        assert!(
+            word.is_empty() || names.contains(&word),
+            "docs/agents.md: `yman {word}` is not a help command"
+        );
+        if !word.is_empty() && word != "git" {
+            let tail = after[word.len()..].trim_start();
+            let sub: String = tail
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect();
+            if sub.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
+                assert!(
+                    subs.get(&word).is_some_and(|set| set.contains(&sub)),
+                    "docs/agents.md: `yman {word} {sub}` is not a help subcommand"
+                );
+            }
+        }
+        rest = after;
+    }
+}
+
+/// The part of a source file before its test module: the first `#[cfg(test)]`
+/// whose next non-blank line opens `mod `. A bare `#[cfg(test)] use` is
+/// product code and stays in the scan (see `src/cloud/status.rs`).
+fn product_code(text: &str) -> &str {
+    let marker = "#[cfg(test)]";
+    let mut from = 0;
+    while let Some(at) = text[from..].find(marker) {
+        let at = from + at;
+        let next = text[at + marker.len()..]
+            .split('\n')
+            .skip(1)
+            .map(str::trim)
+            .find(|l| !l.is_empty());
+        if next.is_some_and(|l| l.starts_with("mod ")) {
+            return &text[..at];
+        }
+        from = at + marker.len();
+    }
+    text
+}
+
+/// The `--flag` tokens a help page or a guide line lists.
+fn help_flags(text: &str) -> Vec<String> {
+    let bytes = text.as_bytes();
+    let mut flags = Vec::new();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] != b'-' || bytes[i + 1] != b'-' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 2;
+        if i < bytes.len() && bytes[i].is_ascii_lowercase() {
+            while i < bytes.len()
+                && (bytes[i].is_ascii_lowercase() || bytes[i].is_ascii_digit() || bytes[i] == b'-')
+            {
+                i += 1;
+            }
+            flags.push(text[start..i].to_string());
+        }
+    }
+    flags
+}
+
+/// Collect every `"YMAN_*"` string literal under `dir`. Two names are not
+/// variables: the unit-test sandbox marker and the file name `sync` looks for.
+fn collect_yman_vars(dir: &Path, out: &mut BTreeSet<String>) {
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            collect_yman_vars(&path, out);
+            continue;
+        }
+        if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("\"YMAN_") {
+            let after = &rest[at + "\"YMAN_".len()..];
+            let suffix: String = after
+                .chars()
+                .take_while(|c| c.is_ascii_uppercase() || *c == '_')
+                .collect();
+            if !suffix.is_empty() && after[suffix.len()..].starts_with('"') {
+                let name = format!("YMAN_{suffix}");
+                if name != "YMAN_UNIT_SANDBOXED" && name != "YMAN_MARKED" {
+                    out.insert(name);
+                }
+            }
+            rest = after;
+        }
+    }
+}
+
+/// The string literal argument of every `needle` in `text`, where `needle`
+/// ends at the opening parenthesis of a `format!`-like macro.
+fn format_literals(text: &str, needle: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find(needle) {
+        let at = from + at;
+        let mut j = at + needle.len();
+        while matches!(text.as_bytes().get(j), Some(b) if b.is_ascii_whitespace()) {
+            j += 1;
+        }
+        if let Some((literal, end)) = string_literal_at(text, j) {
+            out.push(literal);
+            from = end;
+        } else {
+            from = at + needle.len();
+        }
+    }
+    out
+}
+
+/// A message template with every `{...}` and `<...>` placeholder replaced by
+/// `{}`, so a `format!` argument and the docs/errors.md span that describes it
+/// compare equal.
+fn placeholder_shape(text: &str) -> String {
+    let mut out = String::new();
+    let mut braces = 0u32;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                if braces == 0 {
+                    out.push_str("{{");
+                }
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+                if braces == 0 {
+                    out.push_str("}}");
+                }
+            }
+            '{' => {
+                if braces == 0 {
+                    out.push_str("{}");
+                }
+                braces += 1;
+            }
+            '}' => braces = braces.saturating_sub(1),
+            '<' if braces == 0 => {
+                let name: String = chars
+                    .clone()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.is_empty() && chars.clone().nth(name.len()) == Some('>') {
+                    for _ in 0..=name.len() {
+                        chars.next();
+                    }
+                    out.push_str("{}");
+                } else {
+                    out.push('<');
+                }
+            }
+            c if braces == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Every string literal that starts a `bail!` or `anyhow!` in `text`. A
+/// same-file `const NAME: &str = "..."` argument is resolved; any other
+/// non-literal argument panics, so a message is never skipped in silence.
+///
+/// Messages built with `format!` outside the macro are not `bail!`/`anyhow!`
+/// literals and this scan does not see them: `Unreachable::new(format!(...))`
+/// in `src/cloud/client.rs` and the `Failure::Unreachable` proxy suffix beside
+/// it. Part D checks the `Unreachable::new` templates by shape against the
+/// backtick spans of `docs/errors.md` (the `cannot reach` and `<url> failed`
+/// rows); the proxy suffix is prose in the `cannot reach` row.
+fn error_literals(text: &str) -> Vec<String> {
+    let consts = string_consts(text);
+    let bytes = text.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let len = if bytes[i..].starts_with(b"bail!(") {
+            "bail!(".len()
+        } else if bytes[i..].starts_with(b"anyhow!(") {
+            "anyhow!(".len()
+        } else {
+            i += 1;
+            continue;
+        };
+        let boundary = i == 0 || !(bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if boundary {
+            let mut j = i + len;
+            while j < bytes.len() && (bytes[j] as char).is_ascii_whitespace() {
+                j += 1;
+            }
+            if let Some((literal, end)) = string_literal_at(text, j) {
+                out.push(literal);
+                i = end;
+                continue;
+            }
+            let ident: String = text[j..]
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .collect();
+            let literal = consts.get(&ident).unwrap_or_else(|| {
+                panic!(
+                    "bail!/anyhow! at byte {i} builds its message from `{ident}`, \
+                     not a string literal or a same-file const"
+                )
+            });
+            out.push(literal.clone());
+        }
+        i += len;
+    }
+    out
+}
+
+/// Same-file `const NAME: &str = "..."` definitions, so a `bail!(NAME)` is
+/// scanned rather than skipped.
+fn string_consts(text: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    let mut from = 0;
+    while let Some(at) = text[from..].find("const ") {
+        let at = from + at;
+        let boundary = at == 0
+            || !(text.as_bytes()[at - 1].is_ascii_alphanumeric()
+                || text.as_bytes()[at - 1] == b'_');
+        if !boundary {
+            from = at + "const ".len();
+            continue;
+        }
+        let name: String = text[at + "const ".len()..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if let Some(eq) = text[at..].find('=') {
+            let value = &text[at + eq + 1..];
+            let skip = value.len() - value.trim_start().len();
+            if !name.is_empty()
+                && let Some((literal, _)) = string_literal_at(text, at + eq + 1 + skip)
+            {
+                out.insert(name, literal);
+            }
+        }
+        from = at + "const ".len();
+    }
+    out
+}
+
+/// The Rust string literal that opens at `start`: `"..."`, `r"..."` or
+/// `r#"..."#`.
+fn string_literal_at(text: &str, start: usize) -> Option<(String, usize)> {
+    match text.as_bytes().get(start) {
+        Some(b'"') => rust_literal(text, start),
+        Some(b'r') => raw_literal(text, start),
+        _ => None,
+    }
+}
+
+/// Read the Rust string literal that opens at `start`, decoding the escapes a
+/// message can hold. A backslash before a newline joins the lines.
+fn rust_literal(text: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = text.as_bytes();
+    let mut i = start + 1;
+    let mut out = String::new();
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => match *bytes.get(i + 1)? {
+                b'"' => {
+                    out.push('"');
+                    i += 2;
+                }
+                b'\\' => {
+                    out.push('\\');
+                    i += 2;
+                }
+                b'\'' => {
+                    out.push('\'');
+                    i += 2;
+                }
+                b'n' => {
+                    out.push('\n');
+                    i += 2;
+                }
+                b'r' => {
+                    out.push('\r');
+                    i += 2;
+                }
+                b't' => {
+                    out.push('\t');
+                    i += 2;
+                }
+                b'0' => {
+                    out.push('\0');
+                    i += 2;
+                }
+                b'\n' => {
+                    i += 2;
+                    while i < bytes.len() && (bytes[i] as char).is_ascii_whitespace() {
+                        i += 1;
+                    }
+                }
+                b'u' if bytes.get(i + 2) == Some(&b'{') => {
+                    let mut j = i + 3;
+                    let mut hex = String::new();
+                    while j < bytes.len() && bytes[j] != b'}' {
+                        hex.push(bytes[j] as char);
+                        j += 1;
+                    }
+                    if j >= bytes.len() {
+                        return None;
+                    }
+                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                    i = j + 1;
+                }
+                b'x' => {
+                    let hex = text.get(i + 2..i + 4)?;
+                    out.push(char::from_u32(u32::from_str_radix(hex, 16).ok()?)?);
+                    i += 4;
+                }
+                other => {
+                    out.push(other as char);
+                    i += 2;
+                }
+            },
+            b'"' => return Some((out, i + 1)),
+            _ => {
+                let ch = text[i..].chars().next()?;
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+    None
+}
+
+/// Read the raw string literal (`r"..."`, `r#"..."#`, ...) that opens at
+/// `start`; its content is verbatim, with no escapes.
+fn raw_literal(text: &str, start: usize) -> Option<(String, usize)> {
+    let bytes = text.as_bytes();
+    let mut i = start + 1;
+    let mut hashes = 0;
+    while bytes.get(i) == Some(&b'#') {
+        hashes += 1;
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'"') {
+        return None;
+    }
+    i += 1;
+    let content = i;
+    while i < bytes.len() {
+        if bytes[i] == b'"' && (0..hashes).all(|k| bytes.get(i + 1 + k) == Some(&b'#')) {
+            return Some((text[content..i].to_string(), i + 1 + hashes));
+        }
+        i += 1;
+    }
+    None
+}
+
+#[test]
+fn rust_literal_decodes_escapes() {
+    let input = r#""a\nb\tc\\d\"e\u{1F600}""#;
+    let (value, end) = rust_literal(input, 0).unwrap();
+    assert_eq!(value, "a\nb\tc\\d\"e\u{1F600}");
+    assert_eq!(end, input.len());
+    let (joined, _) = rust_literal("\"one\\\n  two\"", 0).unwrap();
+    assert_eq!(joined, "onetwo");
+    assert_eq!(raw_literal(r##"r#"a"b"#"##, 0).unwrap().0, "a\"b");
+}
+
+/// The fixed text of a literal, split on `{...}` placeholders (`{{` and `}}`
+/// are literal braces) and trimmed of punctuation no message can be searched
+/// for on its own.
+fn literal_fragments(literal: &str) -> Vec<String> {
+    let mut fragments = Vec::new();
+    let mut current = String::new();
+    let mut depth = 0u32;
+    let mut chars = literal.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' if chars.peek() == Some(&'{') => {
+                chars.next();
+                if depth == 0 {
+                    current.push('{');
+                }
+            }
+            '}' if chars.peek() == Some(&'}') => {
+                chars.next();
+                if depth == 0 {
+                    current.push('}');
+                }
+            }
+            '{' => {
+                if depth == 0 && !current.is_empty() {
+                    fragments.push(std::mem::take(&mut current));
+                }
+                depth += 1;
+            }
+            '}' => depth = depth.saturating_sub(1),
+            c if depth == 0 => current.push(c),
+            _ => {}
+        }
+    }
+    if !current.is_empty() {
+        fragments.push(current);
+    }
+    fragments
+        .into_iter()
+        .map(|f| {
+            f.trim_matches(|c: char| c.is_whitespace() || ":;,.()".contains(c))
+                .to_string()
+        })
+        .filter(|f| f.chars().count() >= 4)
+        .collect()
 }
 
 /// The subcommands a `--help` page lists under `Commands:`, without `help`.
@@ -13870,4 +15508,22 @@ fn show_counts_decisions() {
         .output()
         .unwrap();
     assert_eq!(stdout(&after_json), stdout(&before_json));
+}
+
+/// The git-mode build has no HTTP client: `[mirror] poke_url` is read and
+/// ignored after a sync, so nothing leaves the machine (git-mirror §5).
+#[cfg(not(feature = "cloud"))]
+#[test]
+fn a_build_without_cloud_ignores_poke_url_on_sync() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    let stub = common::stub::Stub::start(vec![]);
+    let url = format!("{}/api/v1/mirror/poke/k", stub.url());
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    fx.set_config(&fx.a, &format!("{text}\n[mirror]\npoke_url = \"{url}\"\n"));
+
+    let out = fx.yman(&fx.a).arg("sync").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
 }

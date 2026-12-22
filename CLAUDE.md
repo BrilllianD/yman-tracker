@@ -12,18 +12,22 @@ Knowledge base: ~/mem/projects/yman/README.md (search: qmd search "<terms>" -c m
 ## Commands
 
 ```sh
-cargo test                                  # unit tests in src/, scenarios in tests/cli.rs
+cargo test                                  # unit tests in src/, scenarios in tests/cli.rs and tests/cloud.rs
 cargo clippy --all-targets -- -D warnings   # must be clean; CI runs it too
 cargo fmt                                   # run before committing
 sh scripts/spike-symref.sh                  # re-proves the git invariant below
 cargo test --test cli <name>                # one integration scenario
 YMAN_TEST_NO_SKIP=1 cargo test              # a scenario that would skip fails instead
 sh scripts/book.sh                          # docs site; fails on broken links
+cargo test --no-default-features            # the git-mode build, without the cloud feature
+cargo clippy --all-targets --no-default-features -- -D warnings  # both builds must be clean
+# opt-out dependency tree check: the verify skill includes it
 ```
 
-`.github/workflows/ci.yml` runs the same five checks as the `verify` skill
-(`.claude/skills/verify/SKILL.md`): fmt, clippy, tests, the symref spike and
-`scripts/book.sh`, on every push and pull request, in that skill's order.
+`.github/workflows/ci.yml` runs the same eight checks as the `verify` skill
+(`.claude/skills/verify/SKILL.md`): fmt, clippy and tests in both builds, the
+opt-out dependency tree, the symref spike and `scripts/book.sh`, on every push
+and pull request, in that skill's order.
 Changing a gate means changing both. CI pins the Rust toolchain
 (`RUST_TOOLCHAIN` in `ci.yml`) to a stable release; when local stable moves
 past it, bump it in its own `ci:` commit that also fixes any new clippy lints.
@@ -52,24 +56,31 @@ past it, bump it in its own `ci:` commit that also fixes any new clippy lints.
 - **`Git::commit` treats "nothing to commit" as success.** Re-applying an
   identical change inside the same second stages nothing, and that is a no-op,
   not a failure.
-- **Integration tests must never touch the network or real git config.** The
-  fixture in `tests/common/mod.rs` builds a bare remote plus two clones in a
-  tempdir and pins `HOME`, `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM`. It
+- **Integration tests must never touch the network or real git config;
+  loopback is the only exception.** The fixture in `tests/common/mod.rs`
+  builds a bare remote plus two clones in a tempdir and pins `HOME`,
+  `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM`. It
   also pins `XDG_CONFIG_HOME` and `GIT_ATTR_NOSYSTEM`, and drops every
   inherited `GIT_*` variable. Add scenarios there rather than reaching for a
-  live repo.
+  live repo. Cloud scenarios live in `tests/cloud.rs` and talk only to the stub
+  in `tests/common/stub.rs`, a `std::net` server bound to `127.0.0.1:0`.
+  `Fx::sandbox` also removes the proxy variables (`PROXY_ENV`), so no request
+  can leave the machine.
 
 ## Dependencies
 
 The dependency list is deliberately short and should stay that way.
 `clap_complete` and `clap_mangen` earn their place because completions and man
 pages generated from `src/cli.rs` cannot drift from it. There is no `regex`
-(folder names, `t.md` titles and `d.md` headers are parsed by hand), no
-`serde_json` (every `--json` output is written by `src/json.rs`, which escapes
-and assembles it by hand) and no YAML crate (`m.yml` goes through
-`src/yml.rs`, whose writer is byte-compatible with the `serde_yaml` output it
-replaced, except the differences listed in `src/yml.rs`). Adding a crate needs
-a reason beyond convenience.
+(folder names, `t.md` titles and `d.md` headers are parsed by hand), no YAML
+crate (`m.yml` goes through `src/yml.rs`, whose writer is byte-compatible with
+the `serde_yaml` output it replaced, except the differences listed in
+`src/yml.rs`) and `serde_json` is used only for cloud HTTP bodies, behind the
+`cloud` feature; every `--json` output is still written by `src/json.rs`.
+`ureq` (rustls with the platform verifier, no OpenSSL) and `serde_json` are
+optional, enabled by the default `cloud` feature; `--no-default-features` must
+build the git-mode tree with neither, and every cloud-only module is
+`#[cfg(feature = "cloud")]`. Adding a crate needs a reason beyond convenience.
 
 ## Git conventions
 

@@ -7,6 +7,74 @@ under [Releasing](README.md#releasing) in the README.
 
 ## [Unreleased]
 
+### Added
+
+- `yman guide`, the yman skill, the README and `yman --help` describe cloud mode: `.yman.toml`,
+  `YMAN_URL`/`YMAN_PROJECT`/`YMAN_TOKEN`, `login`, `init --cloud`, `inbox`, and what does not apply
+  (no sync merge, no exit 3).
+- `yman inbox` lists your cloud notifications (`--all`, `-n`, `--json`) and `yman inbox read
+  <id>... | --all` marks them read; git mode refuses both.
+- `yman init` works in cloud mode: it checks the token and the project on the server and prints
+  a short summary; it writes nothing.
+- `yman init --cloud <url> --project <KEY>` points a repository at a cloud tracker: it checks the
+  server and the token, then writes `.yman.toml`; it refuses in a repository that has a `.yman`
+  tracker or a different `.yman.toml`.
+- `yman add -e` and `comment -e` work in cloud mode; when the request fails, your text is kept
+  in a temp file whose path is printed.
+- `yman cat` works in cloud mode, streaming the attachment from the server byte for byte.
+- `yman edit` works in cloud mode: one `PATCH` with the changed fields; when the body changed on
+  the server meanwhile, the edit is refused and your text is kept in a temp file whose path is
+  printed.
+- `yman log` works in cloud mode: one line per event, newest first, with the time and the actor
+  where git mode prints the commit hash.
+- `yman attach` and `detach` work in cloud mode; files over the server's limit are refused
+  before the upload.
+- `yman tags rename`, `tags rm` and `state set` work in cloud mode: one request per write; the
+  tag edits print one line with the number of tasks changed instead of git mode's per-task lines.
+- `yman comment` (`-m` or stdin) and `yman rm` work in cloud mode: one request per write, git
+  mode's lines and confirmation rules.
+- `yman set` works in cloud mode: one `PATCH` per call with its own `Idempotency-Key`, git mode's
+  change lines, and the server's notes on stderr.
+- `yman start`, `done`, `cancel`, `reopen`, `move` and `prio` work in cloud mode: one request per
+  call (a bulk request with `atomic: false` for several ids), git mode's change lines, the first
+  failure stops with its exit code.
+- `yman add` works in cloud mode: one `POST /projects/<KEY>/tasks` carrying a per-call
+  `Idempotency-Key`, the final id printed at once, `--sections` created all or none, server notes
+  on stderr, and one warning when `YMAN_ACTOR` cannot override the token's actor.
+- `yman sync` pokes `[mirror] poke_url` (the mirroring server's poke URL) once after a sync that
+  pushed; a failed poke is a warning, never an exit code. Builds without the `cloud` feature read
+  and ignore the key.
+- A tracker the server converted (a `config.toml` with `version = 0` and `moved_to`) now
+  stops every command, `sync` and `init` with `this tracker moved to <url> (project <KEY>);
+  pull the repository to get .yman.toml` instead of `unsupported version 0`.
+- `yman cat <id> <name>` writes an attachment's bytes to stdout unchanged; the name matches
+  as in `detach`, ignoring case.
+- A `.yman.toml` with `backend = "cloud"`, or `YMAN_URL` and `YMAN_PROJECT` outside a git-mode
+  tracker, select the cloud backend; this build refuses it with exit 1 instead of falling back to
+  git mode.
+- The `cloud` cargo feature, on by default, adds `ureq` (rustls with the platform certificate
+  verifier) and `serde_json`. `--no-default-features` keeps the old dependency set and its
+  built-without-cloud-support refusal.
+- Cloud mode: `yman status` and `status --json` report the backend, server version, project,
+  acting actor and per-status task counts from the server; a server that cannot be reached or
+  answers `5xx` exits 5, a code git mode never produces.
+- Cloud mode reads the token from `YMAN_TOKEN`, else from `$XDG_CONFIG_HOME/yman/credentials.toml`
+  (one table per server url); the file is refused when group or others can access it, and a
+  missing token fails before any request.
+- `yman login` stores a cloud token for the server in the credentials file (mode 0600, other
+  servers kept) after checking it; `--logout` removes it; git mode refuses. A token it cannot
+  read from stdin or the terminal prompt fails with `cannot read the token: <io error>`.
+- Cloud mode: `yman ls` and `yman plan` answer from the server in one request each, every flag
+  and `--json` included, printed as in git mode; a task moved to another project prints as
+  `<KEY>-<id>`, with `note: <id> moved to <KEY>-<id>` on stderr.
+- `yman show` works in cloud mode: one request per id, or per 100 ids, printed as git mode
+  prints them; the comment and assignee names come from the server's actor list.
+- Cloud mode: `yman tags` and `yman state` read from the server and print what git mode prints;
+  `sync`, `refresh` and `hooks status` answer without a request, while `path`, `git`,
+  `hooks install`/`remove`, `decisions` and `decide` refuse with their own messages.
+- Cloud mode: `ls`, `show` and `plan` steps add `due`, `estimate_minutes` and `url` to each task
+  object in `--json`; git-mode `--json` is unchanged.
+
 ## [0.12.0] - 2026-12-20
 
 ### Changed

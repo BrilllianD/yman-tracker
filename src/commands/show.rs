@@ -266,7 +266,7 @@ pub(crate) fn json_object(v: &View) -> String {
         }
     }));
 
-    super::task_json(&v.row)
+    let obj = super::task_json(&v.row)
         .raw("links", json::strings(&v.row.links))
         .raw("related", json::strings(&v.row.related))
         .raw("related_by", json::strings(&v.related_by))
@@ -281,6 +281,6 @@ pub(crate) fn json_object(v: &View) -> String {
         .raw("attachments", attachments)
         .raw("discussion", discussion)
         .raw("discussion_total", v.discussion_total.to_string())
-        .raw("decisions", v.decisions.to_string())
-        .finish()
+        .raw("decisions", v.decisions.to_string());
+    super::cloud_keys(obj, &v.row).finish()
 }

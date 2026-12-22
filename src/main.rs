@@ -1,6 +1,7 @@
 mod autosync;
 mod cli;
 mod closed;
+mod cloud;
 mod commands;
 mod config;
 mod decisions;
@@ -34,6 +35,9 @@ fn main() {
         Ok(()) => {}
         Err(err) => {
             eprintln!("error: {err:#}");
+            if let Some(note) = cloud::missing_var_note(&err) {
+                eprintln!("{note}");
+            }
             std::process::exit(errors::exit_code_for(&err));
         }
     }
@@ -61,9 +65,45 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         };
     }
 
+    // `init --cloud` names its own target (cloud §6.5): no detection, no git
+    // process, and the file is written only after the local checks and the
+    // server reads pass.
+    if let Cmd::Init(a) = &cli.cmd
+        && let (Some(url), Some(project)) = (&a.cloud, &a.project)
+    {
+        return cloud::init_cloud(url, project);
+    }
+
     // The hooks run `refresh --quiet` in every checkout, including repos with
     // no tracker (a global `core.hooksPath`), and `--quiet` promises silence.
     let quiet_refresh = matches!(&cli.cmd, Cmd::Refresh(a) if a.quiet);
+
+    // The backend is chosen before any repository discovery (cloud §2.2), and
+    // detection reads `.yman.toml` and the git metadata itself: no git process
+    // starts before this fork.
+    let found = if quiet_refresh {
+        cloud::detect_quietly()
+    } else {
+        cloud::detect()
+    };
+    match found {
+        Ok(Some(target)) => return cloud::dispatch(&target, cli.cmd),
+        Ok(None) => {}
+        Err(_) if quiet_refresh => return Ok(()),
+        Err(err) => return Err(err),
+    }
+
+    // Git mode has no token file and no server: `login` and `inbox` are
+    // cloud-mode commands. Refuse them before discovery, so the lines show
+    // outside a repository too.
+    match &cli.cmd {
+        Cmd::Login(_) => anyhow::bail!("yman login needs cloud mode; git mode uses no token"),
+        Cmd::Inbox(_) => {
+            anyhow::bail!("yman inbox needs cloud mode; notifications live on the server")
+        }
+        _ => {}
+    }
+
     let mut ctx = match repo::discover() {
         Ok(ctx) => ctx,
         Err(_) if quiet_refresh => return Ok(()),

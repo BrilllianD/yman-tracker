@@ -1,5 +1,5 @@
 use crate::cli::InitArgs;
-use crate::config::{Config, Scheme};
+use crate::config::{Config, Scheme, TrackerMoved};
 use crate::hooks;
 use crate::repo::{Context, LOCAL, REMOTE, REMOTE_REF, YDIR_NAME, YdirState};
 use crate::task;
@@ -444,6 +444,11 @@ const LOCAL_HISTORY: &str = LOCAL;
 
 fn load_history_config(ctx: &Context, source: &str) -> Result<Config> {
     Config::load(&ctx.ydir).map_err(|e| {
+        // A tombstone is not a broken history: it says where the tracker
+        // went, and `init` must not bury that under its own prefix.
+        if e.downcast_ref::<TrackerMoved>().is_some() {
+            return e;
+        }
         anyhow::anyhow!("{source} is not a yman history (missing or invalid config.toml): {e:#}")
     })
 }

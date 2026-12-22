@@ -2,9 +2,72 @@
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::path::Path;
 
 pub const CONFIG_FILE: &str = "config.toml";
+
+/// Marker error for "this history was converted by a server": a tombstone
+/// `config.toml` (`version = 0` and a top-level `moved_to`, mirror section
+/// 12). Every load path returns it, so plain commands, `sync` and `init` all
+/// print the same hint; it has no exit code of its own.
+#[derive(Debug)]
+pub struct TrackerMoved {
+    pub url: String,
+    pub project: String,
+}
+
+impl fmt::Display for TrackerMoved {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "this tracker moved to {} (project {}); pull the repository to get .yman.toml",
+            self.url, self.project
+        )
+    }
+}
+
+impl std::error::Error for TrackerMoved {}
+
+/// `[mirror] poke_url` from the raw TOML: a string kept exactly as written,
+/// so an unusable URL fails at poke time with a warning rather than at load.
+/// A missing table, a non-table `mirror`, a missing key or text that is not
+/// TOML (the typed parse already reported that) gives `None`; a key of any
+/// other type fails the load, since the skipped field cannot report it.
+fn poke_url(text: &str) -> Result<Option<String>> {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Ok(None);
+    };
+    let Some(mirror) = table.get("mirror").and_then(|value| value.as_table()) else {
+        return Ok(None);
+    };
+    match mirror.get("poke_url") {
+        None => Ok(None),
+        Some(value) => match value.as_str() {
+            Some(url) => Ok(Some(url.to_string())),
+            None => bail!("invalid .yman/config.toml: mirror.poke_url must be a string"),
+        },
+    }
+}
+
+/// The tombstone `text` describes, if it is one: `version` is the integer
+/// `0`, and `moved_to` is a string whose last `#` splits it into a non-empty
+/// URL and a non-empty project key. Read off the raw TOML, before the typed
+/// parse, because `version = 0` fails that parse's schema.
+fn tombstone(text: &str) -> Option<TrackerMoved> {
+    let table = text.parse::<toml::Table>().ok()?;
+    if table.get("version")?.as_integer() != Some(0) {
+        return None;
+    }
+    let (url, project) = table.get("moved_to")?.as_str()?.rsplit_once('#')?;
+    if url.is_empty() || project.is_empty() {
+        return None;
+    }
+    Some(TrackerMoved {
+        url: url.to_string(),
+        project: project.to_string(),
+    })
+}
 
 /// Hard upper bound on `slug.max_bytes`, independent of what the file says.
 pub const SLUG_MAX_BYTES_CAP: usize = 240;
@@ -22,11 +85,14 @@ pub struct Config {
     /// Not part of the file: `parse` fills it, `warn_unknown` reports it.
     #[serde(skip)]
     pub unknown: Vec<String>,
+    /// `[mirror] poke_url`; `parse` fills it, `sync` pokes it.
+    #[serde(skip)]
+    pub mirror_poke_url: Option<String>,
 }
 
 /// Every key `config.toml` defines: top-level keys, and for a table the
 /// keys allowed inside it.
-const KNOWN_KEYS: [(&str, &[&str]); 5] = [
+const KNOWN_KEYS: [(&str, &[&str]); 6] = [
     ("version", &[]),
     ("ids", &["scheme", "random_len"]),
     (
@@ -35,6 +101,7 @@ const KNOWN_KEYS: [(&str, &[&str]); 5] = [
     ),
     ("priorities", &["default"]),
     ("slug", &["max_bytes"]),
+    ("mirror", &["poke_url"]),
 ];
 
 /// Keys in `text` that `KNOWN_KEYS` does not list. Empty when `text` is not
@@ -161,6 +228,7 @@ impl Config {
             priorities: PrioCfg::default(),
             slug: SlugCfg::default(),
             unknown: Vec::new(),
+            mirror_poke_url: None,
         }
     }
 
@@ -423,11 +491,15 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Result<Config> {
+        if let Some(moved) = tombstone(text) {
+            return Err(moved.into());
+        }
         let mut cfg: Config = match toml::from_str(text) {
             Ok(c) => c,
             Err(e) => bail!("invalid .yman/config.toml: {}", first_line(&e.to_string())),
         };
         cfg.validate()?;
+        cfg.mirror_poke_url = poke_url(text)?;
         cfg.unknown = unknown_keys(text);
         Ok(cfg)
     }
@@ -620,6 +692,68 @@ mod tests {
             "bad prefix: {err}"
         );
         assert!(err.contains(needle), "{err} does not mention {needle}");
+    }
+
+    fn moved(text: &str) -> TrackerMoved {
+        Config::parse(text)
+            .unwrap_err()
+            .downcast::<TrackerMoved>()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_tombstone_config_reports_where_the_tracker_moved() {
+        let text = base().replace(
+            "version = 1\n",
+            "version = 0\nmoved_to = \"https://ymc.example.test#LGT\"\n",
+        );
+        let moved = moved(&text);
+        assert_eq!(moved.url, "https://ymc.example.test");
+        assert_eq!(moved.project, "LGT");
+        assert_eq!(
+            moved.to_string(),
+            "this tracker moved to https://ymc.example.test (project LGT); pull the \
+             repository to get .yman.toml"
+        );
+    }
+
+    #[test]
+    fn a_tombstone_with_no_tables_is_recognised() {
+        let moved = moved("version = 0\nmoved_to = \"https://h#K\"\n");
+        assert_eq!(moved.url, "https://h");
+        assert_eq!(moved.project, "K");
+    }
+
+    #[test]
+    fn the_last_hash_splits_the_tombstone() {
+        let moved = moved("version = 0\nmoved_to = \"https://ymc.example.test/x#y#LGT\"\n");
+        assert_eq!(moved.url, "https://ymc.example.test/x#y");
+        assert_eq!(moved.project, "LGT");
+    }
+
+    #[test]
+    fn a_version_zero_config_that_is_not_a_tombstone_keeps_the_old_error() {
+        let needle = "unsupported version 0 (this yman understands 1 and 2)";
+        reject(&base().replace("version = 1\n", "version = 0\n"), needle);
+        for moved_to in [
+            "moved_to = \"https://h\"",
+            "moved_to = \"https://h#\"",
+            "moved_to = \"#LGT\"",
+            "moved_to = 5",
+        ] {
+            let text = base().replace("version = 1\n", &format!("version = 0\n{moved_to}\n"));
+            reject(&text, needle);
+        }
+    }
+
+    #[test]
+    fn a_moved_to_on_any_other_version_is_an_unknown_key() {
+        let text = base().replace(
+            "version = 1\n",
+            "version = 1\nmoved_to = \"https://ymc.example.test#LGT\"\n",
+        );
+        let cfg = Config::parse(&text).unwrap();
+        assert_eq!(cfg.unknown, ["moved_to"]);
     }
 
     #[test]
@@ -969,5 +1103,47 @@ mod tests {
         assert!(Config::parse(&base()).unwrap().unknown.is_empty());
         let fresh = Config::new(Scheme::Seq).render();
         assert!(Config::parse(&fresh).unwrap().unknown.is_empty());
+    }
+
+    #[test]
+    fn a_mirror_poke_url_is_a_known_key() {
+        let text = format!(
+            "{}\n[mirror]\npoke_url = \"http://127.0.0.1:9/api/v1/mirror/poke/k\"\n",
+            base()
+        );
+        assert!(Config::parse(&text).unwrap().unknown.is_empty());
+    }
+
+    #[test]
+    fn a_mirror_poke_url_is_read() {
+        let url = " HTTP://127.0.0.1:9/api/v1/Mirror/poke/Key ";
+        let text = format!("{}\n[mirror]\npoke_url = \"{url}\"\n", base());
+        let cfg = Config::parse(&text).unwrap();
+        assert_eq!(cfg.mirror_poke_url.as_deref(), Some(url));
+    }
+
+    #[test]
+    fn no_mirror_table_reads_as_no_poke_url() {
+        let fresh = Config::new(Scheme::Seq).render();
+        assert!(Config::parse(&fresh).unwrap().mirror_poke_url.is_none());
+    }
+
+    #[test]
+    fn a_non_string_poke_url_fails_the_load() {
+        let text = format!("{}\n[mirror]\npoke_url = 1\n", base());
+        let err = Config::parse(&text).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "invalid .yman/config.toml: mirror.poke_url must be a string"
+        );
+    }
+
+    #[test]
+    fn another_key_under_mirror_is_still_unknown() {
+        let text = format!(
+            "{}\n[mirror]\npoke_url = \"http://127.0.0.1:9/api/v1/mirror/poke/k\"\npoke = 1\n",
+            base()
+        );
+        assert_eq!(Config::parse(&text).unwrap().unknown, ["mirror.poke"]);
     }
 }

@@ -7,7 +7,7 @@ Normative, as-built. Companion documents: [storage.md](storage.md),
 
 | Stream | Carries |
 |---|---|
-| stdout | data only — task listings, `show`, `path`, `log`, `status`, summaries |
+| stdout | data only — task listings, `show`, `path`, `cat`, `log`, `status`, summaries |
 | stderr | `error: `, `warning: `, `note: `, and git's own output when passed through |
 
 This split is a contract, not a style choice: `cd $(yman path 14)` and
@@ -40,10 +40,11 @@ suggestion, a `Usage: …` line and `For more information, try '--help'.`
 | `2` | usage error | the argument parser, before anything runs |
 | `3` | a sync merge is unresolved | the `MergePending` marker error |
 | `4` | no task has the given id | the `NotFound` marker error, from `task::find` |
+| `5` | the server could not be reached or failed (cloud mode only) | the `Unreachable` marker error, from the cloud client |
 
 `yman git` is outside this table: it exits with git's own code, which can be
 1, 128 or anything else git uses, or `128 + signal` when git was killed, so a
-`3` or `4` after it means nothing to yman.
+`3`, `4` or `5` after it means nothing to yman.
 
 A write to a closed pipe is not an error either: `yman ls | head -1` ends
 with yman killed by SIGPIPE once `head` has gone, silently, the way git and
@@ -66,16 +67,23 @@ fails, a `git commit` that fails), ends
 `; the merge is still in progress; fix that, then: yman sync --continue  (or: yman sync --abort)`.
 
 Code 4 is only `task <id> not found`; `log <id>` gives it only when git has no
-history for the id either, and a removed task's log exits 0. A folder that
-exists but is broken or duplicated is a repository problem, not a missing task,
-and stays at code 1.
+history for the id either, and a removed task's log exits 0. In cloud mode it
+gives it only when the server has neither the task nor events for the id. A
+folder that exists but is broken or duplicated is a repository problem, not a
+missing task, and stays at code 1.
 A verb given several ids exits 4 at the first missing one, with the tasks
 before it already committed (and, under `yman.autosync = push`, pushed).
 
-Codes 3 and 4 travel as distinct error types (`src/errors.rs`) and are
+Codes 3, 4 and 5 travel as distinct error types (`src/errors.rs`) and are
 recognised in `main` by downcasting. Returning the same text as a plain
 `anyhow` error would silently degrade it to code 1, which scripts cannot
 distinguish from a genuine failure.
+
+Code 5 exists only in cloud mode: git mode never produces it. It means the
+server gave no usable answer — a refused, reset, unresolvable or timed-out
+connection (retried once), or any `5xx` (never retried). A TLS certificate
+failure is code 1, because retrying will not help. Every other server error is
+code 1 too.
 
 Every error prints as `error: {message}`, using anyhow's `{:#}` so the whole
 context chain is shown.
@@ -103,6 +111,8 @@ commit.
 | bad status | `unknown status "<s>"; allowed: <list joined by ", ">` |
 | bad type | `unknown type "<v>"; allowed: bug, feature, chore, epic` — an `m.yml` value, making the task broken; `--type` with a bad value is a usage error (exit 2): `error: invalid value '<v>' for '--type <TYPE>'` then `  [possible values: bug, feature, chore, epic]` |
 | unsupported config version | `invalid .yman/config.toml: unsupported version <n> (this yman understands 1 and 2)` |
+| a non-string `mirror.poke_url` | `invalid .yman/config.toml: mirror.poke_url must be a string` |
+| tracker moved to a server (`config.toml` is a tombstone: `version = 0` and `moved_to = "<url>#<KEY>"`) | `this tracker moved to <url> (project <KEY>); pull the repository to get .yman.toml` — exit 1; `<KEY>` is after the last `#`; from every config load, `init` included (no `is not a yman history` prefix); inside a sync merge it starts the exit 3 message |
 | a status role on a version 1 config | `invalid .yman/config.toml: statuses.<key> needs version = 2; bump version in .yman/config.toml` |
 | a status role outside the list | `invalid .yman/config.toml: statuses.<start\|done\|cancel> "<s>" is not in statuses.list` |
 | a blank `statuses.list` entry | `invalid .yman/config.toml: statuses.list has an empty entry` |
@@ -126,12 +136,13 @@ commit.
 | `ids.scheme = "random"` with every id of `random_len` taken | `random id space exhausted (random_len = <n>); raise ids.random_len` |
 | `seq` or `author` scheme past the largest id | `id space exhausted: <max> is the largest id there can be` |
 | unknown attachment | `no attachment "<name>" on task <id>` |
+| `cat` of an entry whose file is gone from `f/` | `attachment "<name>" on task <id> has no file` — `<name>` is the stored spelling |
 | attachment name already used, ignoring case (an `m.yml` entry or a file under `f/`) | `attachment "<name>" already exists on task <id>; use --force` |
 | two sources with the same attachment name | `attachment "<name>" given more than once` |
 | `--name` with several files | `--name only works with a single file` |
 | attachment source unusable | `cannot attach <path>: <why>` / `… not a regular file` |
 | attachment name with a separator, or `.` / `..` | `attachment name "<name>" must not contain a path separator` — `<name>` escaped like the portable-name message |
-| `detach` of an entry whose hand-edited name is not a plain file name | `task <id> has an attachment named "<name>", which is not a plain file name; edit m.yml by hand` |
+| `detach` or `cat` of an entry whose hand-edited name is not a plain file name | `task <id> has an attachment named "<name>", which is not a plain file name; edit m.yml by hand` |
 | attachment name a Windows checkout cannot hold | `attachment name "<name>" is not portable: <why>` — `<why>` is `contains '<c>'` (one of `:*?"<>\|`), `contains a control character` (the same set as the title row), `ends with '.'`, `ends with a space`, `it is a reserved device name` or `it is empty`; `<name>` has control characters escaped |
 | `add` onto an existing folder | `folder already exists: <dir>` |
 | empty summary text (`state set`) | `empty state` |
@@ -151,16 +162,18 @@ commit.
 | `rm` or `tags rm` with no terminal and no `-f` | `refusing to remove without -f` |
 | editor could not be started | `cannot run editor "<program>": <why>` |
 | editor failed during `edit` | `editor exited with status N; file left as is` (or `editor was killed by a signal; …`) |
-| editor failed during `add -e` | `editor exited with status N; task not added` (or `editor was killed by a signal; …`) — the new folder is removed |
-| editor failed during `comment -e` | `editor exited with status N; comment not added` (or `editor was killed by a signal; …`) — the temp file is removed, nothing is committed |
-| `comment -e` cannot read what the editor saved | `cannot read the comment from <path>: <why>; the file is kept` (`<why>` is the OS error, for example `stream did not contain valid UTF-8`) — the temp file is kept, nothing is committed |
+| editor failed during `add -e` | `editor exited with status N; task not added` (or `editor was killed by a signal; …`) — the new folder is removed; also in cloud mode, where the temp file is removed |
+| editor failed during `comment -e` | `editor exited with status N; comment not added` (or `editor was killed by a signal; …`) — the temp file is removed, nothing is committed; also in cloud mode |
+| `comment -e` cannot read what the editor saved | `cannot read the comment from <path>: <why>; the file is kept` (`<why>` is the OS error, for example `stream did not contain valid UTF-8`) — the temp file is kept, nothing is committed; also in cloud mode |
 | neither `$VISUAL` nor `$EDITOR` set, stdin not a terminal | `no terminal for vi; set $EDITOR, or use <alternative>`: `-m / --body-file` for `add -e`, `-m` for `comment -e`, `yman set <id> --body / --body-file` for `edit` |
 | `rm` or `tags rm` prompt declined | `aborted` |
 | `t.md` unparsable | `t.md must start with "# Title"` |
 | `t.md` unparsable after an edit | `t.md invalid after edit: <why>; fix the file then run: yman edit <id>` |
 | `t.md` unparsable after `add -e` | `t.md invalid after edit: <why>; task not added` — the new folder is removed |
-| invalid config | `invalid .yman/config.toml: <why>` (during a pending merge, only for commands other than `sync` and the read-only commands: `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, and `state` and `tags` without an action) |
-| the history `init` checks out has no loadable `config.toml` | `<source> is not a yman history (missing or invalid config.toml): <why>` — `<source>` is `refs/tasks/main on origin` when `init` adopted origin's tasks, `refs/yman/local` when it found or repaired a local history |
+| cloud `add -e` text that does not parse after the editor | `t.md invalid after edit: <why>; task not added` — exit 1, the file is kept and named by the note |
+| cloud `add -e` or `edit` cannot read the temp `t.md` | `t.md invalid after edit: cannot read t.md: <why>` — exit 1; `add -e` appends `; task not added`; both keep the file and print the note naming it |
+| invalid config | `invalid .yman/config.toml: <why>` (during a pending merge, only for commands other than `sync` and the read-only commands: `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, `cat`, and `state` and `tags` without an action) |
+| the history `init` checks out has no loadable `config.toml` | `<source> is not a yman history (missing or invalid config.toml): <why>` — `<source>` is `refs/tasks/main on origin` when `init` adopted origin's tasks, `refs/yman/local` when it found or repaired a local history; except a tombstone, which prints the moved line alone |
 | `sync` with no `origin` | `no "origin" remote; tasks are local only. Connect one: yman init --remote <url>` |
 | unrelated histories | `task history unrelated to origin refs/tasks/main; re-init from remote:  rm -rf .yman && git update-ref -d refs/yman/local && yman init` |
 | author prefix unresolvable | `author prefix unknown; run: git config yman.author <prefix>  (or set YMAN_AUTHOR)` |
@@ -183,6 +196,55 @@ commit.
 | `man --dir` cannot write | `cannot create <dir>: <why>` / `cannot write man pages to <dir>: <why>` |
 | `state` or `state set` cannot access `.yman/state.md` | `cannot read <path>: <why>` / `cannot write <path>: <why>`, with the full path of the file |
 | `m.yml` merge driver could not fall back | `git merge-file failed`, with git's stderr printed above — reaches the user through git's own merge output |
+| `.yman.toml` with an unknown `backend` value | `invalid <path>: unknown backend "<v>"; allowed: git, cloud` |
+| `.yman.toml` without `backend` | `invalid <path>: no backend; allowed: git, cloud` |
+| `.yman.toml` key that is not a string | `invalid <path>: <key> must be a string` — `<key>` is `backend`, `url` or `project` |
+| cloud file without `url` or `project` | `invalid <path>: backend "cloud" needs url` or `invalid <path>: backend "cloud" needs project` — an empty string counts as absent |
+| bad `url`, in `.yman.toml`, `YMAN_URL` or `init --cloud` | `invalid <source>: url "<v>" is not https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)` — `<source>` is the file path, `YMAN_URL` when the environment supplied the value, or `--cloud` for `init --cloud` |
+| a configured cloud `url` the client cannot parse when the proxy lookup needs it | `invalid cloud url <url>` — exit 1; `check_url` rejects such a value first, so the line is not reachable through the CLI |
+| `.yman.toml` that is not valid TOML | `invalid <path>: <first line of the TOML error>: <message>` — the parser's message trimmed and folded into one line with `; ` |
+| `.yman.toml` that cannot be read | `cannot read <path>: <io error>` |
+| both `YMAN_URL` and `YMAN_PROJECT` set, no `.yman.toml`, in a repository with `.yman` | `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in git (.yman); unset them, or add a .yman.toml` — exit 1 |
+| a cloud configuration in a build without the `cloud` feature (`--no-default-features`) | `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `init --cloud` refuses with the same line, built from its flags |
+| cloud `init --cloud` cannot determine the working directory | `cannot read the current directory: <why>` — exit 1, before any local check |
+| cloud `init --cloud` in a repository with a `.yman` entry | `.yman holds a git-mode tracker; it is converted on the server, not by init --cloud` — exit 1; any `.yman` entry counts, a plain file or one with no tasks included, and a linked work tree's main checkout is checked too |
+| cloud `init --cloud` with a different existing `.yman.toml` | `<path> already exists and selects another backend, url or project; edit or remove it first` — exit 1; `backend`, `url` and `project` must match exactly, and a file with other keys is fine |
+| cloud `edit` whose body changed on the server while the editor was open | `<id> changed on the server while you were editing` — exit 1; the server applies nothing, the user's edited text is kept in the temp file named by the preceding note |
+| cloud `edit` text that does not parse after the editor | `t.md invalid after edit: <why>` — exit 1, without git mode's `fix the file then run` advice; the file is kept and named by the note |
+| a cloud editor command failing after its temp file exists | `note: your text is kept in <path>` — stderr, printed before the error, which keeps its own exit code, and only when the file still exists. `edit`: a failed editor, unparsable text, any request error including the 409; `add -e`: unparsable text, any request error; `comment -e`: any request error. A failed editor under `add -e` or `comment -e` removes the file, so no note prints |
+| cloud `path <id>` | `no task folder in cloud mode (<full> is at <url>/tasks/<full>)` — exit 1; `<full>` is `<KEY>-<id>` when the id is all ASCII digits and the id as given otherwise |
+| cloud `git <args>` | `no task history in git in cloud mode` — exit 1 |
+| cloud `hooks install` or `hooks remove` | `hooks are not used in cloud mode` — exit 1 |
+| cloud `decisions` | `yman decisions is not available in cloud mode` — exit 1 |
+| cloud `decide` | `yman decide is not available in cloud mode` — exit 1 |
+| the cloud server cannot be reached: connection refused, reset or failed, host not found, or a timeout (after the one retry) | `cannot reach <url>: <why>` — exit 5; `<why>` is the transport reason, and names the proxy as `(proxy <host>:<port>)` when one is in use |
+| the cloud server answers `5xx` (never retried) | `<url> failed (<status>): <message>`, or `<url> failed (<status>)` when the body is not the error envelope (a proxy's HTML page is not printed) — exit 5 |
+| the cloud server answers `413` with a body that is not the error envelope | `<url> refused the request as too large (413)` — exit 1; with the envelope the server's own `payload too large, at most <n> bytes` is printed instead |
+| cloud `attach` with a body over 1 MiB and a file over the server's limit | `cannot attach <path>: <len> bytes is over the server's limit of <max> bytes` — exit 1, before any upload; the first such file in argument order is named |
+| cloud `attach` with a body more than 64 KiB over the server's limit | `cannot attach these files together: they exceed the server's limit of <max> bytes; attach them one at a time` — exit 1, before any upload |
+| a TLS certificate or handshake failure | `cannot reach <url>: <why>` — exit 1 |
+| the cloud server answers `401` | `not authenticated at <url>; set YMAN_TOKEN or run: yman login` — exit 1 |
+| no token in `YMAN_TOKEN` or the credentials file | `no token for <url>; set YMAN_TOKEN or run: yman login` — exit 1, sent before any request |
+| the credentials file has a bit of `0o077` set | `<path> is readable by others; run: chmod 600 <path>` — exit 1; Unix only, any of the bits `0o077`, checked before the file is read |
+| `yman login` in git mode | `yman login needs cloud mode; git mode uses no token` — exit 1, `--logout` included |
+| `yman inbox` in git mode | `yman inbox needs cloud mode; notifications live on the server` — exit 1, every form included (`inbox`, `inbox --all`, `inbox read <id>...`, `inbox read --all`) |
+| `yman login` with a blank token on stdin | `empty token` — exit 1, before any request |
+| `yman login` cannot read the token from stdin or the terminal prompt | `cannot read the token: <io error>` — exit 1, before any request; stdin that is not UTF-8 is the common case |
+| `yman login` cannot place the credentials file | `cannot locate the credentials file; set XDG_CONFIG_HOME or HOME` — exit 1, neither an absolute `XDG_CONFIG_HOME` nor `HOME` is set |
+| `yman login` cannot write the credentials file | `cannot write <path>: <io error>` — exit 1; `<path>` is the credentials file |
+| the credentials file cannot be read (metadata or read failure other than not-found) | `cannot read <path>: <io error>` — exit 1 |
+| the credentials file is not valid TOML | `invalid <path>: <first line of the TOML error>: <message>` — exit 1; the same folded line as `.yman.toml` |
+| a credentials entry for the url is not a table, or its `token` is not a string | `invalid <path>: token for <url> must be a string` — exit 1 |
+| `403` with reason `token_projects` | `this token has no access to project <KEY>` — exit 1 |
+| `403` with reason `level`, carrying `level` and `required` | `you have <level> access to project <KEY>; this needs <required>` — exit 1 |
+| `404 project_not_found` (also a project the token cannot see) | `no project <KEY> at <url>; check .yman.toml` — exit 1 |
+| `409 project_archived` | `project <KEY> is archived` — exit 1 |
+| `409 git_project` | `project <KEY> is mirrored from git; use git mode in its repository` — exit 1 |
+| `426 client_too_old` with `minimum` | `yman <version> is too old for <url> (needs <minimum> or newer)` — exit 1 |
+| `429 rate_limited` with `retry_after_secs` over 10, or on the second answer | `too many requests to <url>; retry in <n> s` — exit 1 |
+| a `2xx` body the client cannot parse, a `3xx` answer (never followed), or any other non-`2xx` answer that is not the error envelope | `unexpected answer from <url>; the server may be newer than this yman` — exit 1 |
+| any other server error code, or a row above missing its detail key | the server's `message` — exit 1 |
+| `404 task_not_found`, or an id in `missing` of `show`'s `ids` request | `task <sent id> not found` — exit 4, decided by the error code, never by the status; for a `missing` id, `<sent id>` is the id as given |
 
 ### Exit-code-3 messages
 
@@ -200,6 +262,8 @@ commit.
 
 `sync --continue` or `--abort` with nothing to finish reports
 `no merge in progress` with exit code 1, not 3: there is no merge pending.
+Cloud mode keeps no local merge, so it answers `sync --continue` and
+`sync --abort` with the same line.
 
 ## Warnings and notes
 
@@ -218,7 +282,17 @@ Never fatal, always stderr:
 | `warning: installing into core.hooksPath=<p>` | hooks redirected away from `.git/hooks` (a whitespace-only value included, untrimmed); `<p>` is the directory as git resolves it (`~/` expanded, a relative value joined onto the toplevel) |
 | `warning: cannot read <path>: <why>` | `hooks status` or `hooks remove` met a hook it cannot read; it reports the hook as `unreadable` and leaves it alone |
 | `warning: .yman/config.toml: unknown key <key> ignored` | a key `config.toml` does not define; one line per key, dotted and sorted, from every command that loads the config except `refresh --quiet` (so not `init`, `hooks`, `git`, `guide`, `completions`, `man` or `merge-driver`) |
-| `note: sync merge in progress; using config.toml as committed at HEAD` | a read-only command (`status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, `state` or `tags` without an action) ran during a sync merge whose `config.toml` does not load |
+| `warning: cannot poke <url>: <why>` | after a `sync` that pushed, the poke to `[mirror] poke_url` failed: `invalid url`, the transport error, or `unexpected status <n>`; exit unchanged |
+| `warning: YMAN_ACTOR "<v>" ignored in cloud mode; acting as <handle>` | a cloud write when `YMAN_ACTOR` is set, non-empty after being made one line, and names neither the token actor's handle nor one of its aliases (case-insensitive); printed once per invocation, before the write |
+| `<level>: <message>` | a note the cloud server sends with a write, printed in order on stderr after the command's stdout lines; `<level>` is the server's level and `<message>` its text |
+| `warning: .yman.toml: unknown key <key> ignored` | a key other than `backend`, `url` and `project`; one line per key, in table order |
+| `warning: .yman.toml selects the cloud backend; .yman is left over from git mode, remove it with: git worktree remove --force .yman` | cloud mode found `.yman` in the repository the walk reached; printed before every command except `refresh --quiet`, which prints nothing |
+| `note: cloud mode, nothing to refresh` | cloud mode, plain `refresh` (not `--quiet`); there is nothing to fetch or merge |
+| `note: wrote <path>; commit it so every clone uses cloud mode` | cloud `init --cloud` created `.yman.toml`; an identical file already there is accepted and prints no note |
+| `note: YMAN_URL is set but YMAN_PROJECT is not; the cloud backend needs both` | git mode failed with `not inside a git repository`, no `.yman.toml` was found, and only `YMAN_URL` is set |
+| `note: YMAN_PROJECT is set but YMAN_URL is not; the cloud backend needs both` | the same, with only `YMAN_PROJECT` set |
+| `note: <id> moved to <KEY>-<local id>` | cloud mode, a command given `<id>` got the task back from another project; once per id, before any output |
+| `note: sync merge in progress; using config.toml as committed at HEAD` | a read-only command (`status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, `cat`, `state` or `tags` without an action) ran during a sync merge whose `config.toml` does not load |
 | `warning: git config yman.refresh "<v>" is not lazy or manual; using manual` | `yman.refresh` holds another value (matching is exact, so `Lazy` too); it acts as `manual`; from every command that reads the policy, `status` and the `init` summary included |
 | `warning: git config yman.autosync "<v>" is not off or push; using off` | `yman.autosync` holds another value (`Push` too); it acts as `off`; from `status` and after every mutating command |
 | `warning: merge driver merge.ymanmeta.driver is not set; run: yman init` | `yman status` found no merge driver (or an empty one) in this clone's git config |

@@ -5,7 +5,9 @@ Normative, as-built. Companion documents: [storage.md](storage.md),
 
 ## 1. What runs before a command body
 
-`main` does four things in order before the body, and one after it (`src/main.rs`):
+`main` does four things in order before the body, and one after it (`src/main.rs`). Before
+step 1, it selects the backend; in cloud mode none of the steps in this section run (see
+*Backend selection: .yman.toml* below).
 
 1. **Discover** the repository. Failure is `not inside a git repository`,
    followed by git's own reason.
@@ -26,7 +28,7 @@ Normative, as-built. Companion documents: [storage.md](storage.md),
    `config.toml` still exits 3. While a merge is pending and `config.toml`
    does not load, `sync` is let through without a config, because `--abort`
    and `--continue` are how that state ends. The read-only commands (`status`,
-   `ls`, `show`, `plan`, `log`, `decisions`, `path`, and `state` and `tags` without an
+   `ls`, `show`, `plan`, `log`, `decisions`, `path`, `cat`, and `state` and `tags` without an
    action) run on the config committed at `HEAD` and print `note: sync merge
    in progress; using config.toml as committed at HEAD` on stderr. Every other
    command fails with the load error. A key `config.toml` does not define is
@@ -81,6 +83,145 @@ documentation compiled into the binary and are answered before the repository
 is looked for, so they work from any directory. `merge-driver` skips all
 of them as well: git calls it from inside a merge with three temp files, and
 preflight would refuse on the `MERGE_HEAD` that is always present then.
+
+### Backend selection: .yman.toml
+
+Before discovery, `main` picks the backend from a `.yman.toml` at the root of the repository,
+or from two environment variables. This costs one directory walk and starts no git process.
+
+The file has three string keys:
+
+```toml
+backend = "cloud"                      # "cloud" or "git"; a missing file means git mode
+url     = "https://tracker.example.com"
+project = "LGT"
+```
+
+The walk starts at the physical current directory and climbs to the first directory that holds
+`.yman.toml`, stopping after the first directory that holds `.git` (a directory or a file, valid or
+not); a file above that point is never seen. A submodule is its own root. A linked work tree is
+followed to its main checkout through its `.git` file, the `commondir` file and the parent of the
+main `.git`, again without a git process.
+
+- `backend = "cloud"`: cloud mode. `YMAN_URL` and `YMAN_PROJECT` override the matching key, each on
+  its own; an unset, empty or non-UTF-8 variable counts as unset. `url` must be
+  `https://<host>[:<port>]`, with no path, query or trailing slash; `http` is accepted only for
+  `localhost` and `127.0.0.1`.
+- `backend = "git"`: git mode, whatever the environment says.
+- No file, and both `YMAN_URL` and `YMAN_PROJECT` set: cloud mode with those values, unless the
+  walk met a repository that holds `.yman` (the main checkout reached from a linked work tree
+  included). In a repository with a git-mode tracker this is refused with
+  `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in
+  git (.yman); unset them, or add a .yman.toml`, exit 1.
+- No file and at most one of the two variables: git mode. When git mode then fails with
+  `not inside a git repository`, a `note:` names the variable that is missing.
+
+Any other `backend` value is `invalid <path>: unknown backend "<v>"; allowed: git, cloud`. A
+cloud file without `url` or `project` is `invalid <path>: backend "cloud" needs <key>`; a key
+that is not a string is `invalid <path>: <key> must be a string`; a file that does not parse is
+`invalid <path>: <first line of the TOML error>: <message>`, folded into one line. A key other
+than the three is ignored and reported as `warning: .yman.toml: unknown key <key> ignored`.
+
+A `.yman` work tree left over from git mode prints
+`warning: .yman.toml selects the cloud backend; .yman is left over from git mode, remove it with:
+git worktree remove --force .yman` on stderr before the command, except under `refresh --quiet`.
+
+A build without cloud support refuses every cloud command with
+`this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud
+support; reinstall without --no-default-features: cargo install yman-tracker`, exit 1, except
+`guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
+silent and exits 0, a detection error included. The default build serves `status`, `login`,
+`inbox`, `inbox read`, `ls`, `show`, `plan`, `log`, `tags`, `state`, `add`, `set`, `start`, `done`,
+`move`, `cancel`, `reopen`, `prio`, `rm`, `attach`, `detach`, `cat`, `comment`, `edit`,
+`tags rename`, `tags rm`, `state set` and `init` from the server (see their sections below; the tag
+edits, `state set`, `attach` and `detach` write through the server). `sync`, `refresh` and
+`hooks status` succeed
+without a request, and `path`, `git`, `hooks install`,
+`hooks remove`, `decisions` and `decide` refuse with their own lines ([errors.md](errors.md)).
+
+### Token
+
+Cloud commands send a token, taken from the first source that has one:
+
+1. `YMAN_TOKEN`, when set and non-empty. The file is never opened then, even if it is insecure
+   or malformed.
+2. The `token` of the table named exactly by the target `url` in
+   `$XDG_CONFIG_HOME/yman/credentials.toml`, or `~/.config/yman/credentials.toml` when
+   `XDG_CONFIG_HOME` is unset, empty or not absolute. There is one table per server url:
+
+   ```toml
+   ["https://tracker.example.com"]
+   token = "ymc_..."
+   ```
+
+   A missing table, an entry without `token` and `token = ""` all count as no token.
+
+With neither source the command fails before any request with
+`no token for <url>; set YMAN_TOKEN or run: yman login`, exit 1. On Unix the file must be private:
+any of the bits `0o077` set is refused with `<path> is readable by others; run: chmod 600 <path>`
+before the file is read; other platforms have no such check. `yman login` writes this file: it
+checks the token with the server, then stores it under the server's table with mode 0600.
+
+### `login`
+
+`yman login` stores the cloud token for the target server (cloud mode only). It reads the token
+from stdin to EOF when stdin is not a terminal; on a terminal it asks with a no-echo `token: `
+prompt. The token is trimmed, and an empty one is `empty token`, exit 1, before any request. The
+token is checked with `GET /auth/me` before anything is written; a rejected token keeps the usual
+`401` line and writes nothing.
+
+The credentials file is then rewritten atomically with the token in the server's table, keeping
+every other table; on Unix the file is created `0600` and a missing parent directory `0700`. The
+rewrite goes through a temp file and a rename, so a failed write leaves the old file alone. Hand
+edits and comments in the file are not kept. Success prints `logged in to <url> as <handle>`,
+where `<url>` is the configured target, exit 0.
+
+`yman login --logout` removes the server's table only, makes no request and creates no missing
+file; it prints `logged out of <url>` and exits 0, whether or not a token was stored.
+
+Git mode refuses either form with `yman login needs cloud mode; git mode uses no token`. A build
+without the `cloud` feature refuses it with the built-without-cloud-support line above.
+
+### `inbox`
+
+`yman inbox` lists your cloud notifications (cloud mode only). The listing is
+one page of `GET /inbox`, newest first, at most 50 by default: the query carries
+`unread=true` unless `--all`, and `limit=<N>` when `-n` is given (`N` is 1 to
+200). There is no paging through `next`; `--all` includes the notifications
+already read. The notifications of every project the token can see are listed,
+not only the configured one.
+
+One line per notification, in the server's order, two spaces between fields:
+
+```
+<id>  <created_at>  <reason>  <event kind>
+```
+
+`<created_at>` is parsed as RFC 3339 and printed in UTC as
+`<YYYY-MM-DDTHH:MM:SSZ>`. A notification already read gains a trailing
+`  (read)`; the unread count and the `next` id are not printed in text mode. An
+empty page prints nothing, exit 0.
+
+`--json` prints the server's answer as one line through yman's own JSON writer:
+the top-level keys `notifications`, `unread`, `next`, and for each item `id`,
+`reason`, `event_seq`, `project_id`, `task_id`, `created_at`, `read_at`,
+`event`, in api §18's order. Inside `event` every object's keys are sorted, at
+every depth, and arrays keep their order; the times stay the server's text as
+received.
+
+`yman inbox read <id>...` marks the listed notifications read and
+`yman inbox read --all` marks every unread one the list would return. Either is
+one `POST /inbox/read`, with `{"ids":[...]}` or `{"all":true}`, and prints
+`read <n>, unread <m>` where `<n>` changed and `<m>` remains. Ids the server
+skips — not yours, already read, or outside the token's projects — are not an
+error. The two forms are exclusive and at least one is required (`inbox read`
+with neither, and `inbox read <id> --all`, are usage errors, exit 2), as is a
+flag before the subcommand (`inbox --all read <id>`).
+
+Git mode refuses every form with
+`yman inbox needs cloud mode; notifications live on the server`, exit 1,
+before any repository discovery. A build without the `cloud` feature refuses a
+cloud target with the built-without-cloud-support line above.
 
 ## 2. Commit messages
 
@@ -205,6 +346,13 @@ does: invalid UTF-8 is counted with U+FFFD and a warning on stderr, an
 unreadable file counts as 0 with a warning, and only a missing `d.md` is
 silently 0.
 
+In cloud mode `ls` sends one `GET /projects/<KEY>/tasks` with the flags as query parameters
+(`status`, `tag`, `type`, `assignee`, `priority`, `related`, `q`, `all`, `limit`, `long`), and the
+server filters, sorts and limits (cloud §9.3). `-t` is still checked here first, so an invalid tag
+is the git-mode error before any request; an unknown `-s` status is the server's error text, since
+only the server knows the project's statuses. There are no broken-folder rows. Text and `--json`
+print through the git printers, with the same columns, keys and order.
+
 ### `show`
 
 `yman show <id>... [-n N] [--json]` takes several ids. Text prints each task
@@ -265,6 +413,19 @@ section is an empty array and an absent assignee is `null`, so a script never
 has to branch on a missing key. `dir` is relative to `.yman`, as in `ls --json`
 and as the text form's `folder:` line (`2.1.fix-login`).
 
+In cloud mode `show` asks the server: one `GET /projects/<KEY>/tasks/<id>` for
+one id, or `GET /projects/<KEY>/tasks?ids=<id>,...` for several, at most 100 ids
+per request and one further request for each remaining batch in order (cloud
+§6.1, api §8.5). `-n N` travels as `comments_last=N`, for the single-id and the
+`ids` form alike. At the first id the answer lists as missing the tasks before
+it are printed, then `task <id> not found`, exit 4; a later batch is not
+requested. A repeated id, or two spellings of one task, print once. The actor
+names — `assignee`, a comment's author and an attachment's `by` — come from one
+`GET /actors?disabled=true` when a detail carries a uuid: the handle is
+printed, else the raw name the server kept, else `-`. As cloud §5 lists, there
+is no ` (missing)` mark, no `decisions:` line (`decisions` in `--json` is
+always `0`), and `missing` of each JSON attachment is always `false`.
+
 ### `plan`
 
 `plan <id>` reads a plan in one call: the task, how far its steps have got,
@@ -295,6 +456,13 @@ non-zero status to its number (`{}` when there are no steps) and `steps` is
 `waits_on` is `[]` for a step that is not `blocked`, and `-l` adds `body`.
 An unknown id is exit 4, as everywhere.
 
+In cloud mode `plan` sends one `GET /projects/<KEY>/tasks/<id>/plan`, with `all`, `limit` and
+`long` when set; the server applies the rule above. `total` is the sum of the counts, so hiding a
+closed step does not shrink it. A step of another project prints as `<KEY>-<id>`. When the id
+given on the command line now lives in another project, the task prints under its new project and
+stderr carries `note: <id> moved to <KEY>-<local id>` before any output; an unknown id is
+`task <id> not found`, exit 4.
+
 ### `status`
 
 Reports and never changes anything: the local ref and its short head, the
@@ -324,6 +492,25 @@ text form prints `remote: none (no "origin"; tasks are local only)` instead of
 so a status named `other` or `broken` cannot collide with the two totals beside
 it.
 
+In cloud mode `status` answers from the server instead: three requests (`GET
+/meta`, `GET /auth/me`, `GET /projects/<KEY>?counts=true`), then four lines —
+
+```
+backend: cloud  <url>  (server <server version>)
+project: <KEY>  <name>
+actor:   <handle> (<kind>, token "<token name>")
+tasks:   <status> <n>  <status> <n>  ...
+```
+
+The actor line drops `, token "<name>"` when the server reports no token. The tasks
+line lists the counts per status in `statuses.list` order and appends `other
+<n>` when tasks sit in unlisted statuses; there is no `broken` note. `--json`
+keeps every git-mode key with a neutral value (`local` and `remote` null,
+`refresh` `"manual"`, `autosync` `"off"`, `hooks` false, `worktree.dirty` 0,
+`merge.in_progress` false with no unmerged files, `tasks.broken` 0) and adds
+`cloud: {url, project, actor, server_version}`. An unreachable server or any
+`5xx` answer exits 5 ([errors.md](errors.md#exit-codes)).
+
 ### `state`
 
 Prints `.yman/state.md` verbatim: the project state summary an agent wrote with
@@ -332,6 +519,11 @@ the exit code is 0 and stderr carries
 `note: no project state yet; write one with yman state set -m <text>`. Bare
 `state` is not mutating, so it still works while a sync merge is unresolved.
 There is no `--json`.
+
+In cloud mode `state` reads `state_md` from the server
+(`GET /api/v1/projects/<KEY>/state`) and prints it the same way: the text plus one newline
+when it does not end in one. Whitespace-only text counts as no state and prints the note
+above. `state set` writes through the server, under [§4](#4-writing).
 
 ### `tags`
 
@@ -354,10 +546,32 @@ stderr; `ls` is the command that lists them properly.
 `tags rename` and `tags rm` edit the vocabulary itself; they are under
 [§4](#4-writing).
 
+In cloud mode `tags` and `tags --json` read the server's folded, sorted counts
+(`GET /api/v1/projects/<KEY>/tags`) and print the same table or array, in the server's order.
+`tags rename` and `tags rm` write through the server, under [§4](#4-writing).
+
 ### `path`
 
 Prints the absolute folder path and nothing else, so `cd $(yman path 14)` works.
 The lazy refresh still runs, silently.
+
+In cloud mode there is no folder: `path` exits 1 with
+`no task folder in cloud mode (<full> is at <url>/tasks/<full>)`, where `<full>` is `<KEY>-<id>`
+when the id is all ASCII digits and the id as given otherwise.
+
+### `cat`
+
+Writes the file under `f/` to stdout exactly as stored: no newline is added
+and nothing is decoded, so a binary comes out byte for byte. The name matches
+exactly first, then ignoring case, as `detach` does. It is a reader like
+`show`: the lazy refresh runs, and during a pending merge it uses the config
+committed at `HEAD`.
+
+In cloud mode `cat` reads the task, resolves the name the same way, and
+streams the server's file to stdout with no size limit and a 10-minute
+timeout. Nothing is written before the server answers, so a failed lookup
+leaves stdout empty; a transfer cut midway leaves a partial file on stdout and
+exits 5.
 
 ### `log`
 
@@ -383,6 +597,27 @@ the commit subject (`yman: renumber 2->3, …`):
   ancestry: the moved task was not in the merge base, so all it did under the
   id is behind the renumber, and none of the kept task's history is. An
   excluded revision makes git walk the whole range before `-n` applies.
+
+In cloud mode `log` answers from the server: with an id, `GET
+/projects/<KEY>/tasks/<id>/log?limit=<n>`, which alone answers for a task
+removed with `rm` and carries the commits from before a conversion; without
+one, `GET /events?project=<KEY>&limit=<min(n, 200)>`, because there is no
+project log route. The feed pages with `before=<next>`; `-n 0` sends nothing.
+Each line is `<time>  <actor>  <subject>` (two spaces), the time in UTC at
+second precision and the actor `-` when the server names none; an entry that
+carries a git commit prints `<short hash> <subject>` as git mode does. `-n`
+counts printed lines, so the task log re-reads with a doubled `limit` and the
+feed reads further pages until `n` lines print or the feed ends. One event is
+one line (`set -m` prints a `set` line and a `comment` line), and an event with
+no git counterpart (`blocked_by`, the step counts, `parent_id`, `category`,
+`closed_at`) prints nothing. The subject follows the commit grammar above, with
+the cloud-only rows: a deletion is `remove "<title>"`, an attachment is
+`attach <name>` or `detach <name>`, a relations-only change contributes the
+bare `related` token, any other kind of a task event is `task(<id>): <kind>`
+(the row's local id, `-` when the event names none and the id it was read under
+for the task log), and any other kind without a task is `yman: <kind>`. The
+actor list is read only for the uuids a printed line names. An id the server
+answered with neither the task nor events is `task <id> not found` (exit 4).
 
 ### `decisions`
 
@@ -416,6 +651,9 @@ error: `merge=union` and hand edits can leave such chunks (the parse rule is in
 [storage.md](storage.md#decisionsmd)). Like `log`, `decisions` runs during a
 pending sync merge, on the config committed at `HEAD`.
 
+In cloud mode `decisions` is refused with `yman decisions is not available in cloud mode`,
+exit 1.
+
 ### `guide`
 
 Prints [agents.md](agents.md) — the short manual for scripts and agents — to
@@ -446,6 +684,57 @@ Creates the tracker: the ref, the `.yman` worktree, the repository
 configuration and the first commits. Its flags, what it changes and the
 local-only case are specified in [setup.md §2](setup.md#2-yman-init) and
 [setup.md §3](setup.md#3-what-init-changes).
+
+In cloud mode `init` creates nothing, on the server or in git or on disk. It makes the same three
+requests as `status` — `GET /api/v1/meta`, `GET /api/v1/auth/me` and
+`GET /api/v1/projects/<KEY>?counts=true`, in that order — and only after all three succeed prints
+this summary on stdout:
+
+```text
+initialized cloud tracker
+  server:   <url>  (<server_version>)
+  project:  <KEY>  <name>
+  actor:    <handle>
+  tasks:    <N> open
+```
+
+`<N>` is the number of open tasks: the sum of `task_counts` over the project's listed statuses
+whose category is neither `done` nor `canceled`. A status without a category counts as open, and a
+count for a status the project does not list is not included. The git-mode flags (`--id-scheme`,
+`--author`, `--remote`, `--offline`, `--hooks`, `--refresh`, `--autosync`) are accepted and
+ignored. A failed request prints its error with no summary and keeps its exit code: 1 for
+`project_not_found` or `git_project`, 5 when the server is unreachable or answers 5xx.
+
+`yman init --cloud <URL> --project <KEY>` names its cloud target directly and is answered before
+backend detection. It runs these checks in order, sending no request and writing nothing until all
+pass:
+
+1. the URL must be `https://<host>[:<port>]`, with `http` accepted only for `localhost` and
+   `127.0.0.1`; otherwise `invalid --cloud: url "<v>" is not https://<host>[:<port>] (http is
+   allowed only for localhost and 127.0.0.1)`;
+2. the repository the walk reaches must have no `.yman` entry, a linked work tree's main checkout
+   included; otherwise `.yman holds a git-mode tracker; it is converted on the server, not by
+   init --cloud`;
+3. an existing `.yman.toml` must select `backend = "cloud"` with exactly this URL and project;
+   otherwise `<path> already exists and selects another backend, url or project; edit or remove it
+   first`. Other keys in the file are allowed.
+
+An identical `.yman.toml` is accepted and left byte for byte: the three reads still run and the
+summary still prints, but no note. Otherwise, once the reads succeed, the file is created with
+`create_new`:
+
+```toml
+backend = "cloud"
+url = "<URL>"
+project = "<KEY>"
+```
+
+Then `note: wrote <path>; commit it so every clone uses cloud mode` follows on stderr. The file
+goes to the repository root, or to the current directory outside one; a linked work tree writes
+into its own root. `YMAN_URL` and `YMAN_PROJECT` are not consulted. `--cloud` conflicts with the
+git-only flags at the clap level (usage error, exit 2), and the server errors are those of plain
+cloud `init`. Even a converted clone that still has a left-over `.yman` is refused; plain
+`yman init` serves that clone (and warns about the left-over `.yman`).
 
 ### `add`
 
@@ -533,6 +822,28 @@ stops the run with the tasks before it committed. Under the `seq` scheme ids
 follow file order, so a plan listed with equal priorities reads in that order;
 under the other schemes, order steps with `prio` afterwards.
 
+In cloud mode `add` sends one `POST /projects/<KEY>/tasks` and prints one
+`added <id>  <dir>` line per created task from the answer, so the id is final
+at once; a `--sections` file creates all of its tasks in that one request or
+none of them. The checks that need no project config — title, tags, links,
+assignee, related ids and the whole `--sections` file — run before the
+request, with the messages above; the status, whether `--waits-on` has a
+blocked role, and the ids `--relate`/`--waits-on` name the server answers.
+With `-e`, the editor is resolved before any request, then a temp file named
+`yman-add-<pid>-<nanos>-<n>.md` (created exclusively, mode 0600 on unix)
+holding the `t.md` git mode would write is opened. A failed editor removes it
+with `editor exited with status N; task not added`, as git mode removes the
+new folder. Text that does not parse keeps the file: the note
+`note: your text is kept in <path>` prints on stderr, then
+`t.md invalid after edit: <why>; task not added`. Otherwise the edited title
+and body go in the one `POST`; a request failure keeps the file and prints
+the note before the error. Apart from the editor, no failure removes it, and
+the note prints whenever the file still exists. When `YMAN_ACTOR` is set and names
+neither the token actor's handle nor one of its aliases, the first write
+prints `warning: YMAN_ACTOR "<v>" ignored in cloud mode; acting as <handle>`
+once. A note the server sends prints on stderr as `<level>: <message>`, in
+order, after the `added` lines.
+
 ### `edit`
 
 Opens `$VISUAL`, else `$EDITOR`, else `vi`, split on whitespace so
@@ -554,6 +865,31 @@ commits nothing and **does not revert the user's text**; the next `sync`
 snapshots it. When nothing changed, it prints
 `no changes` and commits nothing. A changed title re-slugs the folder with
 `git mv`.
+
+In cloud mode `edit` reads the task with
+`GET /projects/<KEY>/tasks/<id>`, writes `render_md(title, body)` into a temp
+file named `yman-edit-<label>-<pid>-<nanos>-<n>.md` — created exclusively, mode
+0600 on unix, exactly as under `comment -e`, and opened in the editor by the
+same rules. `<label>` is the id with every character other than an ASCII
+letter, digit or `-` replaced by `_`, cut to 40 characters. It then parses the
+title and body and sends at most one `PATCH` to
+the id as typed with only what changed: `title` when the cleaned title differs
+from the read one, `body_md` (edge newlines trimmed) and `base_rev` (the read
+`rev`) when the trimmed body differs. `base_rev` guards only the body, so a
+title-only edit carries no revision. Nothing changed prints `no changes` and
+sends no `PATCH`. Otherwise the answer prints `edited <id>  <dir>` (the
+server's display id, or `edited <id>` without a folder), or `no changes` when
+the server reports `changes: {}`, then the notes on stderr. The temp file is
+removed only on success. From the moment it exists, no failure removes it,
+and when the file still exists `note: your text is kept in <path>` prints on
+stderr before the error, which keeps its exit code: a failed editor
+(`editor exited with status N; file left as is`), text that does not parse
+(`t.md invalid after edit: <why>`, without git mode's advice), and any request
+error. When the body changed on the server after the read, the server refuses
+the whole patch and the command fails with
+`<id> changed on the server while you were editing`, exit 1, the user's text
+left in the file the note names. A task the server moved prints
+`note: <id> moved to <KEY>-<local id>` right after the read.
 
 ### `set` (and `start`, `done`, `move`, `cancel`, `reopen`, `prio`)
 
@@ -627,6 +963,21 @@ a repository that raised its version with closed tasks already on disk — and
 reports it as `folder <old> -> <new>`, with `folder` as the commit-subject
 token. There is no separate repair command.
 
+In cloud mode `set` sends one `PATCH /projects/<KEY>/tasks/<id>` and prints the
+change lines git mode would print, built from the answer's `changes`: one
+`[old, new]` pair per changed field, so `<id>: status todo -> doing` and
+`<id>: tags +a -b` read the same, and `no changes` when `changes` is `{}`. The
+status is checked by the server, which knows the project's list. A task the
+server answered from another project prints as `<KEY>-<id>`, with
+`note: <id> moved to <KEY>-<id>` on stderr. The server's `folder_moved` note
+(`note: task folder is now <dir>`) and the notes after a close print on stderr
+after the lines, as in git mode. `--relate` and `--waits-on` naming an id that
+does not exist are exit 4, where git mode only warns. With `-a` or
+`--no-assignee` one `GET /actors?disabled=true` names the assignee a `changes`
+entry reports, before the patch. The checks that need no project config — the
+empty id, title, assignee, tags, links, related ids, `--body-file` and a blank
+`-m` — run before the request, and a failed request applies nothing.
+
 The remaining verbs are `set --status` with the status looked up for you:
 
 | Command | Status | When it refuses |
@@ -639,8 +990,19 @@ Every verb, and `prio <id>... <0-9>`, takes several ids and `-m <text>` like
 `set`. Ids are processed in the order given, one commit each, printing the
 same lines `set` would. The first failure stops the run with that error; the
 tasks before it are already committed, and what their closes freed is reported
-(below) before the error. `set`, `edit`, `show`, `plan`, `path`, `rm`,
+(below) before the error. `set`, `edit`, `show`, `plan`, `path`, `cat`, `rm`,
 `attach`, `detach`, `decide` and `comment` take exactly one id, and `log` at most one.
+
+In cloud mode one id is one request: `start`, `done`, `cancel` and `reopen`
+send `POST /projects/<KEY>/tasks/<id>/<verb>`, while `move` and `prio` send a
+plain `PATCH /projects/<KEY>/tasks/<id>` with `status` or `priority`. Several
+ids are one `POST /projects/<KEY>/tasks/bulk` with `atomic: false`, carrying
+the verb as `op` or, for `move` and `prio`, its fields under `set`. The change
+lines of the applied ids print in request order, then the server's notes, then
+the error of the id that stopped the run, with git mode's exit codes. The
+cancel status, the reopen check and the status name are the server's, so their
+messages are the server's. An empty id or a blank `-m` is refused before any
+request, for every id at once.
 
 `cancel` has no fallback on purpose: picking one of several closed statuses by
 position is the guesswork the named roles exist to remove.
@@ -695,6 +1057,19 @@ that does not load cannot be rewritten either, so it is reported on stderr with
 the same `warning: skipped …` the listing prints rather than silently left out
 of the count.
 
+In cloud mode each edit is one `POST /api/v1/projects/<KEY>/tags/rename`
+(`{from, to}`) or `POST /api/v1/projects/<KEY>/tags/remove` (`{tag}`). The
+server answers only how many tasks it changed, so the command prints one
+summary line — `renamed tag <old> to <new> on <n> tasks`, or `removed tag
+<tag> from <n> tasks` (`1 task` for one) — instead of git mode's per-task
+lines, until the server reports the changed tasks. Zero is `no changes` and
+nothing was written. The pure checks — normalizing both tags, equal tags, an
+empty tag — run before any request, with git mode's errors. `tags rm` without
+`-f` reads `GET /api/v1/projects/<KEY>/tags` first, so the confirmation
+carries the known count; a tag nobody carries is `no changes` and sends no
+write. `-f` skips the read. The printed count is always the answer's, which
+another writer can make differ from the one the prompt showed.
+
 ### `state set`
 
 `state set -m <text>` or `state set --body-file <path|->` (`-` reads stdin to
@@ -703,6 +1078,12 @@ trimmed and written, plus a final newline, over `.yman/state.md` — the whole
 file is replaced — and committed as `yman: state`. Blank text is
 `empty state`. The same text again stages nothing and is not an error. Prints
 `state updated`. Mutating: refused with exit 3 while a sync merge is unresolved.
+
+In cloud mode `state set` sends one `PUT /api/v1/projects/<KEY>/state` with
+the text as `{state_md}`; the trimmed text is sent without the newline that
+`state` prints back, so the output matches git mode. Blank text is `empty
+state` before any request. The server refuses text over 1 MiB with
+`validation failed`, exit 1.
 
 ### `rm`
 
@@ -728,6 +1109,15 @@ the reference and now relates to nothing open except epics gets
 task or an epic frees nothing, as closing one does not. As with a close, if the
 tasks cannot be read back the same warning replaces the note and the exit code
 stays 0.
+
+In cloud mode `rm` sends one `DELETE /projects/<KEY>/tasks/<id>`; the answer's
+notes print on stderr as `<level>: <message>`, before `removed <id>`, as in git
+mode. With `-f`
+that is the only request. Without it the task is read first, so a missing id is
+`task <id> not found` (exit 4) before the terminal check, and a task the server
+moved prints `note: <id> moved to <KEY>-<id>`; the confirmation then runs as
+above, and `y` sends the one `DELETE`. `removed <id>` prints the id as given,
+even for a task the server moved.
 
 ### `attach` / `detach`
 
@@ -760,6 +1150,23 @@ name matching `.yman/.gitignore` (`*.swp`, `*~`, `.#*`, `*.orig`) is committed
 like any other: naming a file to attach overrides the ignore rule. The
 `attached <name> -> <path>` lines are printed only after the commit succeeded; a
 failed commit puts back `m.yml` and the files and prints nothing on stdout.
+
+In cloud mode the same checks run before any request, then the task is read
+once (`GET /projects/<KEY>/tasks/<id>`) for the moved note, the folder and the
+names already taken; without `--force` an existing name is refused before any
+upload. The files go up in one multipart `POST /projects/<KEY>/tasks/<id>/attachments`
+(`--force` adds `?replace=true`), one `file` part per source, in argument
+order, named by its `filename`. Each `attached` line names the attachment the
+server answered with and the task's folder; a task the server sends without
+one prints `attached <name>`. A body over 1 MiB is checked against the
+server's advertised `max_upload_bytes` first, so a file over the limit, or a
+set whose body is more than 64 KiB over it, is refused without an upload (the
+server may still answer `413` for a request a proxy cut short). There is no
+5 MiB warning: a git-mirrored project's server sends its own note instead,
+printed like any other. An upload may take up to 10 minutes. `detach` reads the
+task, resolves the name as above (exact spelling first, then case-folded) and
+sends one `DELETE /projects/<KEY>/tasks/<id>/attachments/<stored name>`, then
+prints `detached <stored name>`.
 
 ### `comment`
 
@@ -796,6 +1203,29 @@ is the display name written into `d.md` only; the git committer is whatever git
 resolves. The id prefix of the `author` scheme resolves the other way round,
 config first; see [storage.md §8](storage.md).
 
+In cloud mode `comment` sends one `POST
+/projects/<KEY>/tasks/<id>/comments` with the trimmed text in
+`{"body_md": ...}`, then prints `commented on <id>`. The text comes from `-m` or
+from non-terminal stdin as above; blank text is `empty comment` before any
+request, so `comment 99 -m " "` is exit 1 even when task 99 does not exist. A
+task the server cannot find is `task <id> not found`, exit 4. A comment over
+256 KB is refused by the server (`comment is longer than 256 KB`, exit 1); a
+request body over 4 MiB is refused earlier, before validation, as
+`413 payload_too_large` (`payload too large, at most 4194304 bytes`, exit 1).
+
+With `-e`, the task is read first, so an unknown id is `task <id> not found`,
+exit 4, before the editor opens; the editor is resolved before that read. It
+opens a temp file named `yman-comment-<label>-<pid>-<nanos>-<n>.md` (created
+exclusively, mode 0600 on unix), where `<label>` is the id with every character other
+than an ASCII letter, digit or `-` replaced by `_`, cut to 40 characters. Git
+mode's editor rules apply: a failed editor removes the file with
+`editor exited with status N; comment not added`, empty text is
+`empty comment`, and unreadable text keeps the file with
+`cannot read the comment from <path>: <why>; the file is kept` (no note; the
+line names the path). The trimmed text is posted; a request failure keeps the
+file and prints `note: your text is kept in <path>` before the error. A
+successful comment removes the file.
+
 ### `decide`
 
 `yman decide <id> -m <decision> --why <text> --evidence "<class>: <text>"
@@ -824,6 +1254,9 @@ The first `decide` in a tracker whose `.yman/.gitattributes` lacks
 missing, adding a missing final newline first) and commits it with the
 decision, so every clone gets it on sync. `init` does not backfill.
 
+In cloud mode `decide` is refused with `yman decide is not available in cloud mode`,
+exit 1.
+
 ## 5. Refresh
 
 `refresh(quiet)` never touches the network. In order:
@@ -845,6 +1278,9 @@ decision, so every clone gets it on sync. `init` does not backfill.
 `.yman` missing or not a yman worktree) exits 0 and prints nothing; the hooks
 run it in every checkout. Plain `yman refresh` there fails with
 `.yman is not initialized; run: yman init`.
+
+In cloud mode `refresh` sends no request: it exits 0 with
+`note: cloud mode, nothing to refresh` on stderr. `refresh --quiet` stays silent.
 
 | `yman.refresh` | Effect |
 |---|---|
@@ -900,6 +1336,9 @@ hook is `unreadable` with `warning: cannot read <path>: <why>` on stderr. The ho
 pull` and `git checkout` in the project, never for yman's own merges in
 `.yman`, which run without hooks (see [§2](#2-commit-messages)).
 
+In cloud mode `hooks status` prints `hooks: not used (cloud mode)` and exits 0.
+`hooks install` and `hooks remove` exit 1 with `hooks are not used in cloud mode`.
+
 ## 6. Sync
 
 One of two commands that use the network; the other is `init`, which fetches
@@ -909,6 +1348,11 @@ Preflight runs with `mutating = false`;
 `origin`: a local-only tracker (see [setup.md §2](setup.md#2-yman-init)) fails
 with `no "origin" remote; tasks are local only. Connect one: yman init --remote <url>`,
 exit 1.
+
+In cloud mode `sync` and `sync --no-push` send no request: they print
+`synced  pulled 0, pushed 0, renumbered 0   cloud <url> <KEY>` and exit 0.
+`sync --continue` and `sync --abort` exit 1 with `no merge in progress`, since
+cloud mode keeps no local merge.
 
 ### Normal path
 
@@ -928,9 +1372,11 @@ exit 1.
    out the re-init recipe.
 6. `base == remote` → nothing to merge. `base == local` → `merge --ff-only`
    and loads `config.toml` again. If the config the fast-forward brought does
-   not load, `sync` exits 1 with `invalid .yman/config.toml: <why>`;
-   `refs/yman/local` has already moved to origin's commit, and no push and no
-   `synced` summary follow.
+   not load, `sync` exits 1 with `invalid .yman/config.toml: <why>`, or with
+   `this tracker moved to <url> (project <KEY>); pull the repository to get
+   .yman.toml` when it is a tombstone (see
+   [storage.md §7](storage.md#tombstone)); `refs/yman/local` has already
+   moved to origin's commit, and no push and no `synced` summary follow.
 7. Otherwise **renumber collisions** (below), then
    `merge --no-commit --no-ff --no-edit --no-verify` with
    `merge.directoryRenames=true`. `m.yml`
@@ -945,7 +1391,8 @@ exit 1.
    it, and is then committed with its `-m` subject. A `config.toml` that does
    not load stops it there, like any failure from that point: the merge stays
    in progress with exit 3, and `sync --continue` reruns the repairs and the
-   check.
+   check. A tombstone among the merged files prints the moved line instead of
+   `invalid .yman/config.toml: <why>`.
 8. Push, unless `--no-push`: resolve `LOCAL` once and push that commit,
    `<sha>:refs/tasks/main`, with `--porcelain`, and read git's verdict from
    the `refs/tasks/main` line on stdout. Four reasons on a `!` line mean
@@ -962,6 +1409,11 @@ exit 1.
    and fails with `push failed` after git's stderr and its
    `  ! [remote rejected] refs/yman/local -> refs/tasks/main (<reason>)` line.
 9. Report `synced  pulled N, pushed N, renumbered N   refs/yman/local @ <sha>`.
+10. When `[mirror] poke_url` is set and step 8 pushed at least one commit (never
+    with `--no-push`): one `POST` to it with no credential and no body, after
+    the `synced` line, using the config as it stands after the sync. A failure
+    prints `warning: cannot poke <url>: <why>` and the exit code stays 0. A
+    build without the `cloud` feature ignores the key.
 
 After a successful push, `REMOTE` is set to the commit that was pushed, so
 `status` and `refresh` agree with what origin now holds. A commit another
@@ -1062,7 +1514,9 @@ stays unmerged until the user stages a version, and `--continue` says so:
 every task folder the merge touched still loads and is marker-free, that no
 id has two folders, stages
 everything, commits with `--no-edit` (through the same commit path as every
-other yman commit, so a missing identity gets the same hint), and pushes. Its
+other yman commit, so a missing identity gets the same hint), and pushes;
+that push then pokes the mirror as in [step 10](#normal-path), unless
+`--no-push`, and only when it sent at least one commit. Its
 summary counts as `pulled` the commits the merge brought in
 (`HEAD..MERGE_HEAD`); `renumbered` is always 0, since any renumber was done,
 and printed, by the `sync` that stopped. The marker scan skips symlinks.
@@ -1119,3 +1573,6 @@ strips (`GIT_DIR`, `GIT_WORK_TREE`, the rest of
 `git rev-parse --local-env-vars`, and `GIT_NAMESPACE`) are stripped here too,
 so `yman git` run from a hook or alias acts on `.yman`, not on the repository
 the hook was running for.
+
+In cloud mode there is no git task history, so `git` is refused with
+`no task history in git in cloud mode`, exit 1.

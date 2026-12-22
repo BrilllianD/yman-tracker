@@ -11,6 +11,12 @@ Git 2.42 or newer; yman does not check the version, and the test suite runs
 against the git of CI's `ubuntu-latest` image. Building needs Rust 1.89
 (`rust-version` in `Cargo.toml`; the per-clone lock uses `std::fs::File::lock`).
 
+The default build carries the `cloud` feature (`ureq` with rustls; `ring` needs
+a C compiler, no OpenSSL). `cargo install yman-tracker --no-default-features`
+builds git mode only, with no HTTP, TLS or JSON crate, and refuses a cloud
+configuration with the `--no-default-features` line of
+[errors.md](errors.md#pinned-messages).
+
 `yman` runs `git` as a subprocess; without it, every command fails with
 `git not found in PATH` except `guide`, `completions` and `man`, which are
 answered before any git process runs. The current directory must be inside the project's git
@@ -43,6 +49,13 @@ yman init --offline           # no network at all
 | `--hooks` | also run `hooks install` |
 | `--refresh <lazy\|manual>` | the refresh policy, stored as git config `yman.refresh`; default `lazy` |
 | `--autosync <off\|push>` | push after every change, stored as git config `yman.autosync`; unset means `off` |
+| `--cloud <URL> --project <KEY>` | use the cloud tracker at `URL` for project `KEY`: check it, then write `.yman.toml` |
+
+**Cloud mode.** `yman init --cloud <URL> --project <KEY>` skips the git tracker entirely: it
+checks the URL, refuses a repository that still has a `.yman` entry (`.yman holds a git-mode
+tracker; it is converted on the server, not by init --cloud`), then checks the server and writes
+`.yman.toml`. Without `--cloud`, `init` is the git-mode command above; `--cloud` conflicts with
+the git-only flags. Details: [commands.md §4](commands.md#init).
 
 Remote resolution happens first. With both an `origin` and `--remote`, the
 existing `origin` wins. `--remote` is ignored, with a warning when its URL
@@ -196,8 +209,11 @@ overwritten.
 
 | Variable | Effect |
 |---|---|
-| `YMAN_ACTOR` | the name recorded as a comment's author and an attachment's `by`. Empty or unset falls back to `git config user.name`, then `unknown`. It does not change the git committer |
+| `YMAN_ACTOR` | the name recorded as a comment's author and an attachment's `by`. Empty or unset falls back to `git config user.name`, then `unknown`. It does not change the git committer. In cloud mode the token's user acts; a value naming neither that handle nor one of its aliases warns and is ignored |
 | `YMAN_AUTHOR` | prefix for the `author` id scheme when `yman.author` is unset |
+| `YMAN_URL` | with `YMAN_PROJECT` and no `.yman.toml`, selects cloud mode; in a `backend = "cloud"` file it overrides `url`, while a `backend = "git"` file ignores it ([commands.md](commands.md)) |
+| `YMAN_PROJECT` | the same for the project key: overrides `project` in a cloud file, ignored by a git file |
+| `YMAN_TOKEN` | the cloud token; wins over the credentials file `yman login` writes, which is never opened then ([commands.md](commands.md)) |
 | `VISUAL`, `EDITOR` | the editor `edit`, `add -e` and `comment -e` open. Scripts and agents should use `-m` or `--body-file` instead and never set these |
 
 ## 7. Checking the result

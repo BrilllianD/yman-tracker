@@ -4,22 +4,25 @@ use crate::repo::Context;
 use crate::task;
 use anyhow::{Result, bail};
 use std::fs::{File, OpenOptions};
-use std::io::{ErrorKind, IsTerminal, Read};
+use std::io::{ErrorKind, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::editor::{resolve_editor, run_editor};
 
-/// The file `comment -e` hands the editor, removed when dropped so that
-/// success, a failed editor and an empty comment all clean up alike. Only a
-/// failed read keeps it, as the editor's text may exist nowhere else.
-struct TempFile(Option<PathBuf>);
+/// The file `comment -e` and the cloud editor paths hand the editor, removed
+/// when dropped so that success, a failed editor and an empty comment all
+/// clean up alike. Callers keep it with `keep` where the text may exist
+/// nowhere else: `comment -e` on a failed read, and the cloud editor paths
+/// through `cloud::edit::kept`.
+pub(crate) struct TempFile(Option<PathBuf>);
 
 impl TempFile {
-    /// A new, empty file in the temp dir under a name no other run picks.
-    /// `create_new` refuses any existing path, a symlink included, so a link
-    /// planted in a shared `/tmp` is never followed and nothing is truncated.
-    fn create(id: &str) -> Result<TempFile> {
+    /// A new file in the temp dir, holding `initial`, under a name no other
+    /// run picks. `create_new` refuses any existing path, a symlink included,
+    /// so a link planted in a shared `/tmp` is never followed and nothing is
+    /// truncated.
+    pub(crate) fn create(label: &str, initial: &str) -> Result<TempFile> {
         let dir = std::env::temp_dir();
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -27,13 +30,16 @@ impl TempFile {
             .unwrap_or(0);
         let mut last = None;
         for attempt in 0..8u32 {
-            let name = format!(
-                "yman-comment-{id}-{}-{nanos}-{attempt}.md",
-                std::process::id()
-            );
+            let name = format!("yman-{label}-{}-{nanos}-{attempt}.md", std::process::id());
             let path = dir.join(name);
             match open_new(&path) {
-                Ok(_) => return Ok(TempFile(Some(path))),
+                Ok(mut file) => {
+                    if let Err(e) = file.write_all(initial.as_bytes()) {
+                        let _ = std::fs::remove_file(&path);
+                        bail!("cannot write {}: {e}", path.display());
+                    }
+                    return Ok(TempFile(Some(path)));
+                }
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => last = Some(e),
                 Err(e) => bail!("cannot create {}: {e}", path.display()),
             }
@@ -42,12 +48,12 @@ impl TempFile {
         bail!("cannot create a temp file in {}: {e}", dir.display())
     }
 
-    fn path(&self) -> &Path {
+    pub(crate) fn path(&self) -> &Path {
         self.0.as_deref().expect("the path is taken only by keep")
     }
 
     /// Stop `Drop` from removing the file and hand back its path.
-    fn keep(mut self) -> PathBuf {
+    pub(crate) fn keep(mut self) -> PathBuf {
         self.0.take().expect("the path is taken only by keep")
     }
 }
@@ -79,7 +85,7 @@ pub fn run(ctx: &mut Context, a: CommentArgs) -> Result<()> {
     } else if a.edit {
         // Resolve first: a refused editor must not leave a file behind.
         resolve_editor("-m")?;
-        let tmp = TempFile::create(t.id())?;
+        let tmp = TempFile::create(&format!("comment-{}", t.id()), "")?;
         run_editor(tmp.path(), "comment not added", "-m")?;
         match std::fs::read_to_string(tmp.path()) {
             Ok(text) => text,

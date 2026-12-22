@@ -20,33 +20,7 @@ pub fn run(ctx: &mut Context, a: AttachArgs) -> Result<()> {
     // and no commit, an untracked file the next sync would snapshot.
     let mut plan: Vec<(&Path, String, PathBuf, u64)> = Vec::new();
     for src in &a.files {
-        let meta = match std::fs::metadata(src) {
-            Ok(m) => m,
-            Err(e) => bail!("cannot attach {}: {e}", src.display()),
-        };
-        if !meta.is_file() {
-            bail!("cannot attach {}: not a regular file", src.display());
-        }
-        // Opened, not just stat'ed, so an unreadable file is refused here
-        // rather than half way through the copies.
-        if let Err(e) = std::fs::File::open(src) {
-            bail!("cannot attach {}: {e}", src.display());
-        }
-        let name = match &a.name {
-            Some(n) => n.clone(),
-            None => src
-                .file_name()
-                .expect("is_file above: only a root or a path ending in `..` has no file name, and both are directories")
-                .to_string_lossy()
-                .into_owned(),
-        };
-        if name.contains('/') || name.contains('\\') || name == "." || name == ".." {
-            bail!(
-                "attachment name \"{}\" must not contain a path separator",
-                name.escape_debug()
-            );
-        }
-        check_portable(&name)?;
+        let (name, len) = source(src, a.name.as_deref())?;
         // `--force` replaces an attachment already on the task; it cannot
         // make two of this call's files one. Case-folded, because on macOS
         // and Windows `a.png` and `A.png` are one file.
@@ -71,7 +45,7 @@ pub fn run(ctx: &mut Context, a: AttachArgs) -> Result<()> {
             );
         }
         let dest = fdir.join(&name);
-        plan.push((src, name, dest, meta.len()));
+        plan.push((src, name, dest, len));
     }
 
     for (_, name, _, len) in &plan {
@@ -179,6 +153,39 @@ pub fn run(ctx: &mut Context, a: AttachArgs) -> Result<()> {
         println!("attached {name} -> {}", ctx.display_path(dest));
     }
     Ok(())
+}
+
+/// The checks one source must pass before it is attached, and the name it
+/// lands under. Cloud mode runs the same checks, so no refusal wording drifts.
+pub(crate) fn source(src: &Path, name: Option<&str>) -> Result<(String, u64)> {
+    let meta = match std::fs::metadata(src) {
+        Ok(m) => m,
+        Err(e) => bail!("cannot attach {}: {e}", src.display()),
+    };
+    if !meta.is_file() {
+        bail!("cannot attach {}: not a regular file", src.display());
+    }
+    // Opened, not just stat'ed, so an unreadable file is refused here rather
+    // than half way through the copies.
+    if let Err(e) = std::fs::File::open(src) {
+        bail!("cannot attach {}: {e}", src.display());
+    }
+    let name = match name {
+        Some(n) => n.to_string(),
+        None => src
+            .file_name()
+            .expect("is_file above: only a root or a path ending in `..` has no file name, and both are directories")
+            .to_string_lossy()
+            .into_owned(),
+    };
+    if name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+        bail!(
+            "attachment name \"{}\" must not contain a path separator",
+            name.escape_debug()
+        );
+    }
+    check_portable(&name)?;
+    Ok((name, meta.len()))
 }
 
 /// What `place` changed under `f/`, held until the caller knows whether the
@@ -360,17 +367,21 @@ fn is_reserved_device(name: &str) -> bool {
     }
 }
 
+/// The index of the attachment behind `name`, for `detach` and `cat`.
+///
+/// Names compare ignoring case, as in `attach`. An exact match still wins,
+/// so a task that holds both spellings from before `attach` case-folded
+/// can lose either one.
+pub(crate) fn find_attachment(atts: &[Attachment], name: &str) -> Option<usize> {
+    atts.iter().position(|x| x.name == name).or_else(|| {
+        atts.iter()
+            .position(|x| task::fold_name(&x.name) == task::fold_name(name))
+    })
+}
+
 pub fn run_detach(ctx: &mut Context, a: DetachArgs) -> Result<()> {
     let mut t = task::find(&ctx.ydir, &a.id)?;
-    // Names compare ignoring case, as in `attach`. An exact match still wins,
-    // so a task that holds both spellings from before `attach` case-folded
-    // can lose either one.
-    let atts = &t.meta.attachments;
-    let found = atts.iter().position(|x| x.name == a.name).or_else(|| {
-        atts.iter()
-            .position(|x| task::fold_name(&x.name) == task::fold_name(&a.name))
-    });
-    let Some(i) = found else {
+    let Some(i) = find_attachment(&t.meta.attachments, &a.name) else {
         bail!("no attachment \"{}\" on task {}", a.name, t.id());
     };
     // Everything below uses the stored spelling, not the typed one: that is
