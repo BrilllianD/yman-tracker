@@ -8793,13 +8793,6 @@ fn skill_files_keep_every_rule_reachable() {
     let skill = text("SKILL.md");
     let flat_skill = flatten_ws(skill);
 
-    for sibling in ["cloud.md", "exit-3.md", "first-setup.md"] {
-        assert!(
-            flat_skill.contains(&format!("]({sibling})")),
-            "SKILL.md has no link to {sibling}"
-        );
-    }
-
     let section = |heading: &str| {
         let body: Vec<&str> = skill
             .lines()
@@ -8810,6 +8803,16 @@ fn skill_files_keep_every_rule_reachable() {
         assert!(!body.is_empty(), "SKILL.md has no {heading} section body");
         flatten_ws(&body.join("\n"))
     };
+    for (sibling, heading) in [
+        ("cloud.md", "## Cloud mode"),
+        ("exit-3.md", "## Recovering from exit 3"),
+        ("first-setup.md", "## If there is no tracker yet"),
+    ] {
+        assert!(
+            section(heading).contains(&format!("]({sibling})")),
+            "{heading} has no link to {sibling}"
+        );
+    }
     let cloud = section("## Cloud mode");
     for phrase in [".yman.toml", "YMAN_URL", "YMAN_PROJECT"] {
         assert!(
@@ -8826,11 +8829,25 @@ fn skill_files_keep_every_rule_reachable() {
         "holds file(s)",
         "is split",
         "no conflict markers",
+        "yman sync --continue",
+        "yman sync --abort",
     ] {
         assert!(
             exit_3.contains(phrase),
             "{heading}: {phrase}",
             heading = "## Recovering from exit 3"
+        );
+    }
+    let sync = section("## Syncing around status changes");
+    for phrase in [
+        "--no-push",
+        "unless given `--offline`",
+        "pushes (never merges)",
+    ] {
+        assert!(
+            sync.contains(phrase),
+            "{heading}: {phrase}",
+            heading = "## Syncing around status changes"
         );
     }
     let setup = section("## If there is no tracker yet");
@@ -8845,9 +8862,6 @@ fn skill_files_keep_every_rule_reachable() {
             flat_skill.contains(&row),
             "SKILL.md lacks exit table row {row}"
         );
-    }
-    for phrase in ["yman sync --continue", "yman sync --abort", "--no-push"] {
-        assert!(flat_skill.contains(phrase), "SKILL.md lacks {phrase}");
     }
 
     let moved: [(&str, &[&str]); 3] = [
@@ -8866,9 +8880,12 @@ fn skill_files_keep_every_rule_reachable() {
         (
             "cloud.md",
             &[
+                "run `yman git` or edit `.yman/state.md`",
+                "`sync` sends nothing and exits 0",
                 "no token for <url>; set YMAN_TOKEN or run: yman login",
                 "printf %s \"$TOKEN\" | yman login",
                 "yman login --logout",
+                "prints a short summary and writes nothing",
                 "commit that file so every clone",
                 "yman inbox read <id>...",
                 "refuse with exit 1",
@@ -8881,6 +8898,7 @@ fn skill_files_keep_every_rule_reachable() {
                 "yman init --remote <url>",
                 "a local-only tracker",
                 "`init` adopts it",
+                "already present means cloud mode",
                 "docs/setup.md",
             ],
         ),

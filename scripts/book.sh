@@ -64,7 +64,7 @@ for page in skills/yman/*.md; do
 		echo "book: skills/yman/$name already exists in $src" >&2
 		exit 1
 	fi
-	if ! grep -qF -- "]($name)" docs/SUMMARY.md; then
+	if ! grep -Eq -- "^[[:space:]]*[-*] \[[^]]*\]\($name\)" docs/SUMMARY.md; then
 		echo "book: skills/yman/$name is not listed in docs/SUMMARY.md" >&2
 		exit 1
 	fi

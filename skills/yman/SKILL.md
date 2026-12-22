@@ -11,8 +11,9 @@ commands run from anywhere inside the project's git repository.
 
 ## Cloud mode
 
-A `.yman.toml` at the repository root with `backend = "cloud"`, or both
-`YMAN_URL` and `YMAN_PROJECT` set, means cloud mode: read [cloud.md](cloud.md)
+A `.yman.toml` at the repository root with `backend = "cloud"`, or, with
+neither `.yman.toml` nor `.yman`, both `YMAN_URL` and `YMAN_PROJECT` set, means
+cloud mode: read [cloud.md](cloud.md)
 before the first `yman` command. Read it too when the task is to log in, read
 the `inbox`, or connect a repository to a server. It says which commands refuse
 there and what replaces the git-only steps below.
