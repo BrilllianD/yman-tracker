@@ -63,8 +63,9 @@ Second and third reviews are paused.
    minor; F5 won't-fix). Fix wave pushed: 1d0dd5a (report `2026-12-22-cloud-f-s26-fix-report.md`).
    Re-review approved (`2026-12-22-cloud-f-s26-rereview.md`). Follow-up F10-F13 pushed: ab74806.
    #128 done. ALL 26 SLICES DONE on feat/cloud (HEAD ab74806, pushed, gate green).
-   Merged into main 2026-12-22 (371af70, user approved, pushed, gate green). Next: release 0.13.0
-   (needs user OK for the release branch merge). After release: close #119
+   Merged into main 2026-12-22 (371af70, user approved, pushed, gate green). Released 0.13.0 2026-12-22:
+   f1a3a54 release commit, 0461ee0 merge into main, tag v0.13.0 pushed, CI green. cargo publish
+   not done (needs user). After release: close #119
    (inbox) and #117-linked slices; #125/#126 also need a run against a local yman-tracker-server
    (agent loop, S4) before closing; then #122.
    Slice 24 split (ΣW 6, designer BLOCKED): 24a plain `init` in cloud mode (checks + summary,
