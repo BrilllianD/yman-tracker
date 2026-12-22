@@ -8770,6 +8770,129 @@ fn agent_surfaces_list_exit_5() {
     }
 }
 
+/// The skill is split into `SKILL.md` and three conditional siblings. The
+/// file set is fixed, `SKILL.md` links every sibling, each pointer keeps the
+/// condition that sends a reader there, the core stays inline, and the moved
+/// rules stay in their sibling.
+#[test]
+fn skill_files_keep_every_rule_reachable() {
+    let files = skill_files();
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["SKILL.md", "cloud.md", "exit-3.md", "first-setup.md"]
+    );
+    let text = |name: &str| {
+        files
+            .iter()
+            .find(|(file, _)| file == name)
+            .unwrap_or_else(|| panic!("skills/yman lacks {name}"))
+            .1
+            .as_str()
+    };
+    let skill = text("SKILL.md");
+    let flat_skill = flatten_ws(skill);
+
+    for sibling in ["cloud.md", "exit-3.md", "first-setup.md"] {
+        assert!(
+            flat_skill.contains(&format!("]({sibling})")),
+            "SKILL.md has no link to {sibling}"
+        );
+    }
+
+    let section = |heading: &str| {
+        let body: Vec<&str> = skill
+            .lines()
+            .skip_while(|line| *line != heading)
+            .skip(1)
+            .take_while(|line| !line.starts_with("## "))
+            .collect();
+        assert!(!body.is_empty(), "SKILL.md has no {heading} section body");
+        flatten_ws(&body.join("\n"))
+    };
+    let cloud = section("## Cloud mode");
+    for phrase in [".yman.toml", "YMAN_URL", "YMAN_PROJECT"] {
+        assert!(
+            cloud.contains(phrase),
+            "{heading}: {phrase}",
+            heading = "## Cloud mode"
+        );
+    }
+    let exit_3 = section("## Recovering from exit 3");
+    for phrase in [
+        "duplicate task id",
+        "still unmerged",
+        "the merge is still in progress",
+        "holds file(s)",
+        "is split",
+        "no conflict markers",
+    ] {
+        assert!(
+            exit_3.contains(phrase),
+            "{heading}: {phrase}",
+            heading = "## Recovering from exit 3"
+        );
+    }
+    let setup = section("## If there is no tracker yet");
+    assert!(
+        setup.contains(".yman is not initialized; run: yman init"),
+        "## If there is no tracker yet lacks the init failure condition"
+    );
+
+    for code in 0..=5 {
+        let row = format!("| `{code}` |");
+        assert!(
+            flat_skill.contains(&row),
+            "SKILL.md lacks exit table row {row}"
+        );
+    }
+    for phrase in ["yman sync --continue", "yman sync --abort", "--no-push"] {
+        assert!(flat_skill.contains(phrase), "SKILL.md lacks {phrase}");
+    }
+
+    let moved: [(&str, &[&str]); 3] = [
+        (
+            "exit-3.md",
+            &[
+                "duplicate task id <id>: <a>, <b>; delete one folder",
+                "settle the kept",
+                "read the cause first, fix it",
+                "to let the removal of task <id> win",
+                "Keep one copy in the live folder",
+                "yman git checkout --theirs -- <file>",
+                "yman git rm <file> to keep a deletion",
+            ],
+        ),
+        (
+            "cloud.md",
+            &[
+                "no token for <url>; set YMAN_TOKEN or run: yman login",
+                "printf %s \"$TOKEN\" | yman login",
+                "yman login --logout",
+                "commit that file so every clone",
+                "yman inbox read <id>...",
+                "refuse with exit 1",
+                "built without cloud support",
+            ],
+        ),
+        (
+            "first-setup.md",
+            &[
+                "yman init --remote <url>",
+                "a local-only tracker",
+                "`init` adopts it",
+                "docs/setup.md",
+            ],
+        ),
+    ];
+    for (name, phrases) in moved {
+        let flat = flatten_ws(text(name));
+        for phrase in phrases {
+            assert!(flat.contains(phrase), "{name} lacks {phrase}");
+        }
+    }
+}
+
 /// The manual the binary ships, the skill and the README repeat what the
 /// binary does: every cloud-only command, every flag the guide names, every
 /// `YMAN_*` variable the source reads and every cloud error literal must be
