@@ -2,10 +2,10 @@
 # Build the documentation site into target/book.
 #
 # The pages are the files GitHub already renders: README.md, docs/*.md,
-# CHANGELOG.md and the agent skill. They stay where they are; this copies them
-# into target/book-src, rewrites the few links that only make sense in the
-# repository layout, runs mdBook, and then fails on any local link or anchor
-# in the result that leads nowhere.
+# CHANGELOG.md and the agent skill's files. They stay where they are; this
+# copies them into target/book-src, rewrites the few links that only make
+# sense in the repository layout, runs mdBook, and then fails on any local
+# link or anchor in the result that leads nowhere.
 #
 # Run: sh scripts/book.sh      (needs `mdbook` on PATH; `mdbook serve` after)
 set -eu
@@ -54,6 +54,22 @@ sed -e 's/^## \[\([^]]*\)\]/## \1/' \
 awk 'NR == 1 && $0 == "---" { fm = 1; next }
 	fm && $0 == "---" { fm = 0; next }
 	!fm' skills/yman/SKILL.md > "$src/skill.md"
+
+# The skill's siblings are linked from SKILL.md; like any page they must be
+# listed in SUMMARY.md, and must not collide with a docs page.
+for page in skills/yman/*.md; do
+	name=${page#skills/yman/}
+	[ "$name" = SKILL.md ] && continue
+	if [ -e "$src/$name" ]; then
+		echo "book: skills/yman/$name already exists in $src" >&2
+		exit 1
+	fi
+	if ! grep -qF -- "]($name)" docs/SUMMARY.md; then
+		echo "book: skills/yman/$name is not listed in docs/SUMMARY.md" >&2
+		exit 1
+	fi
+	sed -e 's#](SKILL.md#](skill.md#g' "$page" > "$src/$name"
+done
 
 mdbook build
 

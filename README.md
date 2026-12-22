@@ -513,8 +513,9 @@ For a harness that loads skills, [skills/yman/](skills/yman/) is the fuller
 version of the same rules as a Claude Code skill — the task-list procedure,
 the commands never to run and why, and recovery from each exit-3 case — so it
 arrives without anyone pasting anything.
-Copy the directory into any project that tracks its work with `yman`; it
-assumes nothing about where the yman source tree is. `cargo install` puts only
+Copy the whole directory into any project that tracks its work with `yman`,
+because `SKILL.md` links to the files next to it; it assumes nothing about
+where the yman source tree is. `cargo install` puts only
 the binary on `PATH`, but the crate ships the skill, unpacked under the
 registry cache:
 
@@ -894,9 +895,10 @@ result after a build, though edits to the sources need the script run again.
 `.github/workflows/pages.yml` builds it on every push and deploys it from
 `main`. Adding a page means adding it to `docs/SUMMARY.md`; the script fails
 when a `docs/*.md` is missing from it. `docs/SUMMARY.md` is mdBook's table of
-contents rather than a page: its links to `README.md`, `skill.md` and
-`CHANGELOG.md` name the copies the script makes under `target/book-src`, so
-they do not resolve when GitHub renders the file.
+contents rather than a page: its links to `README.md`, `skill.md`, the skill's
+sibling pages (`cloud.md`, `exit-3.md`, `first-setup.md`) and `CHANGELOG.md`
+name the copies the script makes under `target/book-src`, so they do not
+resolve when GitHub renders the file.
 
 ### Releasing
 

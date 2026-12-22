@@ -75,6 +75,12 @@ under [Releasing](README.md#releasing) in the README.
 - Cloud mode: `ls`, `show` and `plan` steps add `due`, `estimate_minutes` and `url` to each task
   object in `--json`; git-mode `--json` is unchanged.
 
+### Changed
+
+- The yman skill loads less text: cloud mode, the special exit 3 cases and first-time setup are
+  separate files (`cloud.md`, `exit-3.md`, `first-setup.md`) next to `SKILL.md`; copy the whole
+  `skills/yman/` directory.
+
 ## [0.12.0] - 2026-12-20
 
 ### Changed

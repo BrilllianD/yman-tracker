@@ -8795,12 +8795,16 @@ fn agent_docs_match_the_binary() {
     assert!(cloud_only.contains(&"login".to_string()), "{cloud_only:?}");
     assert!(cloud_only.contains(&"inbox".to_string()), "{cloud_only:?}");
 
+    let skill = flatten_ws(
+        &skill_files()
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+    );
     let surfaces = [
         ("docs/agents.md", flatten_ws(&read("docs/agents.md"))),
-        (
-            "skills/yman/SKILL.md",
-            flatten_ws(&read("skills/yman/SKILL.md")),
-        ),
+        ("skills/yman/*.md", skill),
         (
             "README.md ### Scripts and agents",
             flatten_ws(&readme_scripts_section(&read("README.md"))),
@@ -8999,6 +9003,24 @@ fn agent_docs_match_the_binary() {
 /// searched by a phrase that a line break split.
 fn flatten_ws(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Every markdown file directly in `skills/yman/`, sorted by name, as
+/// `(file name, text)`; `SKILL.md` is included.
+fn skill_files() -> Vec<(String, String)> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/yman");
+    let mut files: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("md"))
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            (name, text)
+        })
+        .collect();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    files
 }
 
 /// The lines under the guide's exit-codes heading, up to the next heading.

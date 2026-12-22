@@ -47,7 +47,7 @@ sh scripts/book.sh         # the docs site; fails on any broken local link
   `src/git.rs` documents why the primary code path depends on it.
 - **`scripts/book.sh`** — lists each broken link as `page.html: link (no such
   page)` or `(no such anchor)`. Fix the link in the source (`README.md`,
-  `docs/*.md`, `CHANGELOG.md` or `skills/yman/SKILL.md`), or add a new page to
+  `docs/*.md`, `CHANGELOG.md` or `skills/yman/*.md`), or add a new page to
   `docs/SUMMARY.md`. `book: mdbook not found in PATH` means mdBook is missing
   (`cargo install mdbook`, or the release binary `pages.yml` uses); that is a
   setup problem, so report the check as not run rather than passed.

@@ -9,6 +9,14 @@ Tasks live in `.yman/`, a git worktree on a ref outside `refs/heads/`. Every
 mutation is its own commit, so there is nothing to save, stage or flush. All
 commands run from anywhere inside the project's git repository.
 
+## Cloud mode
+
+A `.yman.toml` at the repository root with `backend = "cloud"`, or both
+`YMAN_URL` and `YMAN_PROJECT` set, means cloud mode: read [cloud.md](cloud.md)
+before the first `yman` command. Read it too when the task is to log in, read
+the `inbox`, or connect a repository to a server. It says which commands refuse
+there and what replaces the git-only steps below.
+
 ## Hot path
 
 ```sh
@@ -46,6 +54,11 @@ what it says.
 Exit 3 from `sync` is a merge to resolve, below; resolve it before changing
 anything. `no "origin" remote; tasks are local only` means there is nobody to
 sync with: carry on without it.
+
+`yman sync` is the command that touches the network day to day: it fetches,
+merges and pushes. `--no-push` merges without publishing. `init` also fetches
+and pushes unless given `--offline`, and with `yman.autosync = push` every
+changing command pushes (never merges) after it commits.
 
 ## When asked for the task list
 
@@ -228,41 +241,6 @@ file, so carry over what still holds. It travels with `yman sync` like any task.
 Two clones that rewrite it at once conflict like any file: exit 3, remove the
 markers in `.yman/state.md`, `yman sync --continue`.
 
-## Cloud mode
-
-A `.yman.toml` at the repository root with `backend = "cloud"`, `url` and
-`project` selects cloud mode; without the file, both `YMAN_URL` and
-`YMAN_PROJECT` select it, and each variable overrides its key. There is no
-`.yman` work tree, no sync merge and no exit 3, and `sync` sends nothing and
-exits 0 (`sync --continue` and `--abort` answer `no merge in progress`). Do not
-run `yman git` or edit `.yman/state.md`: neither exists; `yman state` and
-`yman state set` go to the server.
-
-The token is `YMAN_TOKEN` when set, else the one `yman login` stored; with
-neither, every command that asks the server fails with
-`no token for <url>; set YMAN_TOKEN or run: yman login`, exit 1. `yman login`
-reads the token from stdin to EOF when stdin is not a terminal, and prompts
-without echo on a terminal, so an agent pipes it:
-`printf %s "$TOKEN" | yman login`. `yman login --logout` forgets the stored
-token.
-
-Plain `yman init` checks the token and the project on the server, prints a
-short summary and writes nothing. In a new repository, `yman init --cloud
-<URL> --project <KEY>` runs the same checks and then writes `.yman.toml`;
-commit that file so every clone uses the same tracker. `yman inbox [--all]
-[-n N] [--json]` lists your notifications and `yman inbox read <id>...` (or
-`--all`) marks them read.
-
-`path`, `git`, `decide`, `decisions` and `hooks install` / `hooks remove`
-refuse with exit 1; there are no task folders, no local history and no hooks to
-manage. `status`, `log` and the tag edits (`tags rename`, `tags rm`) print the
-server's facts rather than git's.
-
-A yman built with `--no-default-features` has no cloud support and refuses with
-`this repository keeps its tasks at <url> (project <KEY>), and this yman was
-built without cloud support; reinstall without --no-default-features: cargo
-install yman-tracker`; reinstall it without that feature.
-
 ## Never do this
 
 | Do not | Why | Instead |
@@ -320,44 +298,11 @@ yman status                  # names the unmerged files under .yman/
 yman sync --continue         # or: yman sync --abort
 ```
 
-`sync` or `--continue` can also stop with
-`duplicate task id <id>: <a>, <b>; delete one folder, then: yman sync --continue`
-(still exit 3): two folders ended up with one id, for example both sides closed
-the same task to two different statuses. Delete the folder you do not want and
-continue. When both sides closed it through yman, `--continue` first refuses
-with `still unmerged` on the two `m.yml` copies: delete the unwanted folder,
-settle the kept `m.yml` (one value per key, no markers), then continue.
-
-Any other failure once the merge has started ends
-`<cause>; the merge is still in progress; fix that, then: yman sync --continue
-(or: yman sync --abort)`, also exit 3 with no unmerged files: read the cause
-first, fix it, then continue or abort.
-
-`<folder> holds file(s) that are in no commit or that you staged by hand; delete
-<folder> to let the removal of task <id> win, …`: one side removed the task, and
-the other side's files in its folder are ones you edited or kept. Delete the
-folder to let the removal win, or abort.
-
-It can also stop with `task <id> is split: <old> holds file(s) <live> already
-has; keep one copy of each in <live>, delete <old>, …`: one side moved the task
-while the other attached a file of the same name. Keep one copy in the live
-folder, delete the old folder, then `yman sync --continue`.
-
-A file listed with `(no conflict markers: binary, modify/delete, or the merge
-driver failed)` holds only one side, so `--continue` keeps refusing it with
-`still unmerged: <file>; no markers to remove in <file>, …`. Pick a side and
-stage it yourself, then continue:
-
-```sh
-yman git checkout --theirs -- <file>   # or --ours; paths are relative to .yman
-yman git add <file>                    # or: yman git rm <file> to keep a deletion
-yman sync --continue
-```
-
-`yman sync` is the command that touches the network day to day: it fetches,
-merges and pushes. `--no-push` merges without publishing. `init` also fetches
-and pushes unless given `--offline`, and with `yman.autosync = push` every
-changing command pushes (never merges) after it commits.
+That settles files with conflict markers. Read [exit-3.md](exit-3.md) before
+deleting or staging anything when the message says `duplicate task id`, `still
+unmerged`, `the merge is still in progress`, `holds file(s)` or `is split`, or
+when `yman status` lists a file with `(no conflict markers: ...)` or lists no
+unmerged file.
 
 ## Attribution
 
@@ -376,20 +321,9 @@ for `related by`; `plan <id>` costs the same and lists more.
 
 ## If there is no tracker yet
 
-In git mode, every command except `init`, `hooks`, `git`, `guide`, `completions` and `man`
-fails with `.yman is not initialized; run: yman init`. The common case is one command:
-
-```sh
-yman init --remote <url>     # omit --remote when the repo already has an origin
-yman init                    # no origin at all: a local-only tracker; sync refuses until --remote
-```
-
-If `origin` already carries a task history, `init` adopts it — there is no
-separate clone step. For a cloud project, `yman init --cloud <URL> --project
-<KEY>` checks the server and writes `.yman.toml` to commit. A `.yman.toml`
-already present means cloud mode, where plain `yman init` checks the server and
-needs no `.yman`. The full runbook is `docs/setup.md` in the yman-tracker
-repository.
+When a command fails with `.yman is not initialized; run: yman init`, or the
+user asks to set up a tracker, read [first-setup.md](first-setup.md) before
+running `yman init`.
 
 `yman guide` prints a condensed version of this skill straight from the
 binary, works in any directory, and needs no repository.
