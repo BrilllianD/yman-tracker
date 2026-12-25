@@ -1,9 +1,9 @@
-status: doing
+status: done
 tags:
 - skill
 assignee: null
 created: 2026-12-25T17:14:16Z
-updated: 2026-12-25T17:30:51Z
+updated: 2026-12-25T17:36:57Z
 attachments: []
 links: []
 related:
@@ -11,3 +11,4 @@ related:
 - '131'
 - '133'
 type: chore
+closed: 2026-12-25T17:36:57Z
