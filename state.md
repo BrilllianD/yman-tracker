@@ -3,7 +3,7 @@
 ## In progress
 Cloud mode, epic #122, on branch `feat/cloud` (off main 3418a58 = v0.12.0). One release, `0.13.0`,
 after slice 26. Outline (26 slices, phases P1-P6, decisions, links to every slice plan/report/review):
-`~/mem/projects/yman/notes/2026-12-20-cloud-full-outline.md`; shared constraints in
+`~/mem/projects/yman/runs/2026-12-20-cloud-full-outline.md`; shared constraints in
 `2026-12-20-cloud-full-outline-constraints.md`. Pipeline: orchestrate skill (scout map, designer,
 DeepSeek implementer per task, check-evidence gate, push, one reviewer per slice, fix wave).
 Second and third reviews are paused.
