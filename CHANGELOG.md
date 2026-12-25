@@ -77,9 +77,10 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Changed
 
-- The yman skill loads less text: cloud mode, the special exit 3 cases and first-time setup are
-  separate files (`cloud.md`, `exit-3.md`, `first-setup.md`) next to `SKILL.md`; copy the whole
-  `skills/yman/` directory.
+- The yman skill loads less text: cloud mode, the special exit 3 cases, first-time setup and
+  working with plans are separate files (`cloud.md`, `exit-3.md`, `first-setup.md`, `plans.md`)
+  next to `SKILL.md`, and `SKILL.md` and the `yman-task` skill are shorter with the same rules;
+  copy the whole `skills/yman/` directory.
 
 ## [0.12.0] - 2026-12-20
 

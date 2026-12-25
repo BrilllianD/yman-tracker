@@ -8770,7 +8770,7 @@ fn agent_surfaces_list_exit_5() {
     }
 }
 
-/// The skill is split into `SKILL.md` and three conditional siblings. The
+/// The skill is split into `SKILL.md` and four conditional siblings. The
 /// file set is fixed, `SKILL.md` links every sibling, each pointer keeps the
 /// condition that sends a reader there, the core stays inline, and the moved
 /// rules stay in their sibling.
@@ -8780,7 +8780,13 @@ fn skill_files_keep_every_rule_reachable() {
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(
         names,
-        ["SKILL.md", "cloud.md", "exit-3.md", "first-setup.md"]
+        [
+            "SKILL.md",
+            "cloud.md",
+            "exit-3.md",
+            "first-setup.md",
+            "plans.md"
+        ]
     );
     let text = |name: &str| {
         files
@@ -8807,6 +8813,7 @@ fn skill_files_keep_every_rule_reachable() {
         ("cloud.md", "## Cloud mode"),
         ("exit-3.md", "## Recovering from exit 3"),
         ("first-setup.md", "## If there is no tracker yet"),
+        ("plans.md", "## Plans"),
     ] {
         assert!(
             section(heading).contains(&format!("]({sibling})")),
@@ -8850,6 +8857,20 @@ fn skill_files_keep_every_rule_reachable() {
             heading = "## Syncing around status changes"
         );
     }
+    let plans = section("## Plans");
+    for phrase in [
+        "yman plan <id> -n 3",
+        "do not `show` the steps it lists",
+        "before creating a plan",
+        "closing an epic",
+        "no longer waits on anything open",
+    ] {
+        assert!(
+            plans.contains(phrase),
+            "{heading}: {phrase}",
+            heading = "## Plans"
+        );
+    }
     let setup = section("## If there is no tracker yet");
     assert!(
         setup.contains(".yman is not initialized; run: yman init"),
@@ -8864,7 +8885,7 @@ fn skill_files_keep_every_rule_reachable() {
         );
     }
 
-    let moved: [(&str, &[&str]); 3] = [
+    let moved: [(&str, &[&str]); 4] = [
         (
             "exit-3.md",
             &[
@@ -8900,6 +8921,19 @@ fn skill_files_keep_every_rule_reachable() {
                 "`init` adopts it",
                 "already present means cloud mode",
                 "docs/setup.md",
+            ],
+        ),
+        (
+            "plans.md",
+            &[
+                "--type epic",
+                "yman add --sections - --relate 30",
+                "yman plan 30 -a",
+                "`--waits-on <id>` (on `add` or `set`, repeatable)",
+                "`blocked` has to be in `statuses.list`",
+                "nothing moves by itself",
+                "Close the epic last",
+                "The link is always `--relate`",
             ],
         ),
     ];

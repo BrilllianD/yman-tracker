@@ -5,242 +5,98 @@ description: 'Drive the `yman` task tracker non-interactively, in git mode (`.ym
 
 # yman for agents
 
-Tasks live in `.yman/`, a git worktree on a ref outside `refs/heads/`. Every
-mutation is its own commit, so there is nothing to save, stage or flush. All
-commands run from anywhere inside the project's git repository.
+Tasks live in `.yman/`, a git worktree on a ref outside `refs/heads/`. Every mutation is its own commit: nothing to save, stage or flush. Commands run from anywhere inside the project's git repository.
 
 ## Cloud mode
 
-A `.yman.toml` at the repository root with `backend = "cloud"`, or, with
-neither `.yman.toml` nor `.yman`, both `YMAN_URL` and `YMAN_PROJECT` set, means
-cloud mode: read [cloud.md](cloud.md)
-before the first `yman` command. Read it too when the task is to log in, read
-the `inbox`, or connect a repository to a server. It says which commands refuse
-there and what replaces the git-only steps below.
+A `.yman.toml` at the repository root with `backend = "cloud"`, or, with neither `.yman.toml` nor `.yman`, both `YMAN_URL` and `YMAN_PROJECT` set, means cloud mode: read [cloud.md](cloud.md) before the first `yman` command. Read it too when the task is to log in, read the `inbox`, or connect a repository to a server.
 
 ## Hot path
 
 ```sh
-yman state                                        # session start: the project state summary
-yman ls -n 10 --assignee -                        # pick: unassigned, best priority first
-yman sync                                         # before any status change: take in other clones' work
-yman show <id> -n 3                               # read: header, body, last 3 comments (current after the sync)
-yman set <id> --status doing -a <me> -m "on it"   # claim: status, assignee, note, one commit
-yman done <id> -m "what changed"                  # close and explain in one call
-yman add "Title" -m "body" -a <me> --relate <id>  # follow-up, linked to its parent
-yman sync                                         # publish: after the claim, and after the close
-yman state set --body-file - <<'EOF'             # when the situation changed: rewrite the summary
+yman state  # session start: the project state summary
+yman ls -n 10 --assignee -  # pick: unassigned, best priority first
+yman sync  # before any status change: take in other clones' work
+yman show <id> -n 3  # read: header, body, last 3 comments
+yman set <id> --status doing -a <me> -m "on it"  # claim: status, assignee, note, one commit
+yman done <id> -m "what changed"  # close and explain in one call
+yman add "Title" -m "body" -a <me> --relate <id>  # follow-up
+yman sync  # publish: after the claim, and after the close
+yman state set --body-file - <<'EOF'  # when the situation changed: rewrite the summary
 # In progress / Next / Blockers
 EOF
 ```
 
 ## Syncing around status changes
 
-Every change is a local commit; nobody else sees it until it reaches origin,
-and you do not see theirs until you sync.
+- Before any status change (`set --status`, `start`, `done`, `move`, `cancel`, `reopen`) run `yman sync`, then re-read the task with `yman show <id> -n 0`. If somebody else now has it in progress, or it is already closed, stop and say so instead of overwriting their change. This holds even with `autosync: push`, which never pulls.
+- After claiming a task and after closing it, run `yman sync` again, batching any changes in between. Never finish with `yman status` showing `ahead N`.
+- Exception: when `yman status` prints `autosync: push`, each change pushes itself (`note: pushed N task commit(s)` on stderr), so skip the sync after. If that push warns `origin has new task commits; run: yman sync`, do what it says.
+- Exit 3 from `sync` is a merge to resolve (below) before changing anything else.
+- `no "origin" remote; tasks are local only`: nobody to sync with, carry on.
 
-**Before** any status change — `set --status`, `start`, `done`, `move`,
-`cancel`, `reopen` — run `yman sync`, then re-read the task with
-`yman show <id> -n 0`. If somebody else now has it in progress, or it is
-already closed, stop and say so instead of overwriting their change. This holds
-even with `autosync: push`, which only pushes and never pulls.
-
-**After** claiming a task and after closing it, run `yman sync` again, batching
-any changes in between, and never finish with `yman status` showing `ahead N`.
-The exception: when `yman status` prints `autosync: push`, each change already
-pushes itself (`note: pushed N task commit(s)` on stderr), so there is nothing
-to run. If that push warns `origin has new task commits; run: yman sync`, do
-what it says.
-
-Exit 3 from `sync` is a merge to resolve, below; resolve it before changing
-anything. `no "origin" remote; tasks are local only` means there is nobody to
-sync with: carry on without it.
-
-`yman sync` is the command that touches the network day to day: it fetches,
-merges and pushes. `--no-push` merges without publishing. `init` also fetches
-and pushes unless given `--offline`, and with `yman.autosync = push` every
-changing command pushes (never merges) after it commits.
+`yman sync` fetches, merges and pushes; nobody sees your commits, nor you theirs, before it. `--no-push` merges without publishing. `init` also fetches and pushes unless given `--offline`, and with `yman.autosync = push` every changing command pushes (never merges) after it commits.
 
 ## When asked for the task list
 
-1. Run `yman ls -l -n 20`: open tasks with their bodies, already sorted by
-   priority, status order and id. Raise the cap on a small tracker if the
-   list was cut off; never run it uncapped on a large one.
-2. Show the rows as a markdown table, `P | ID | Status | Title | Tags`, in the
-   order `ls` printed them. A `! <dir> broken <error>` row goes under the
-   table as-is, not dropped.
-3. Work out what can be taken next. Prefer the best priority; within it, a
-   `todo` task that is unassigned (or assigned to you) over one somebody else
-   already has in progress. `ls` rows carry no assignee: take it from the
-   `show` in step 4, or list the unassigned ones with `yman ls --assignee -`.
-   Skip a `blocked` task and one whose body or relations say it waits on
-   another open task. An epic (type `epic`) is closed last: offer its open
-   steps, `yman plan <id> -n 3`, instead — its rows are enough; no `show` per step.
-4. Read only the top one to three candidates with `yman show <id> -n 0`, for
-   their "Where", "Done when" and relations. Do not `show` every task.
-5. Finish with a short recommendation: which id to take, why, and roughly how
-   big it is.
+1. Run `yman ls -l -n 20`: open tasks with their bodies, already sorted. On a small tracker, raise the cap if the list was cut off.
+2. Show the rows as a markdown table, `P | ID | Status | Title | Tags`, in the order `ls` printed them. A `! <dir> broken <error>` row goes under the table as-is, not dropped.
+3. Work out what can be taken next: best priority first; within it, a `todo` task that is unassigned or yours over one somebody else has in progress. `ls` rows carry no assignee: take it from the `show` in step 4, or run `yman ls --assignee -`. Skip a `blocked` task and one whose body or relations say it waits on another open task. An epic (type `epic`) is closed last: offer its open steps from `yman plan <id> -n 3` instead, with no `show` per step.
+4. Read only the top one to three candidates with `yman show <id> -n 0`, for their "Where", "Done when" and relations.
+5. Finish with a short recommendation: which id, why, roughly how big.
 
 ## Reading
 
-`ls` prints one row per task and runs no git of its own (only the lazy
-refresh that precedes most commands may):
+`ls` prints one row per task, `P  ID  STATUS  TITLE  TAGS  F  C`, sorted by priority, then status order, then id, so `-n` keeps the most important rows. `P` is 0 (highest) to 9, `F` the attachment count, `C` the comment count; a zero is blank and trailing empty columns are dropped. The header line appears only on a terminal; an empty result prints nothing. A folder yman cannot parse is always listed, as `! <dir> broken <error>`.
 
-```
-P  ID  STATUS  TITLE  TAGS  F  C
-```
-
-`P` is priority, 0 (highest) to 9. `F` is the attachment count, `C` the comment
-count; a zero renders blank, not `0`, and trailing empty columns are dropped.
-The header line appears only when stdout is a terminal, so a piped `ls` is
-rows only. An empty result prints nothing at all. A folder yman cannot parse is
-always listed, as `! <dir> broken <error>`.
-
-Filters AND together; `-s` and `-t` are repeatable, and `-t` and `-q` compare
-lowercase:
+Filters AND together; `-s` and `-t` are repeatable, and `-t` and `-q` compare lowercase:
 
 | Flag | Meaning |
 | --- | --- |
 | `-s, --status <STATUS>` | only these statuses; naming a closed status includes it |
-| `-t, --tag <TAG>` | tasks carrying **all** the given tags |
+| `-t, --tag <TAG>` | tasks carrying all the given tags |
 | `--assignee <WHO>` | `-` means unassigned |
 | `-p, --priority <N>` | 0 to 9 |
 | `--related <ID>` | tasks whose `related` list carries ID (the steps of a plan); unknown ID lists nothing |
 | `-q, --grep <TEXT>` | case-insensitive substring of title or body, not a regex |
-| `-a, --all` | include closed tasks, hidden by default (or name one with `-s`) |
-| `-n, --limit <N>` | first N task rows, applied after sorting; broken rows are still listed |
+| `-a, --all` | include closed tasks, hidden by default |
+| `-n, --limit <N>` | first N task rows, after sorting; broken rows are still listed |
 | `-l, --long` | each task's body under its row, indented four spaces; `body` in `--json` |
 
-Sorting is by priority, then status order, then id — so `-n` keeps the most
-important rows, not arbitrary ones.
+Other readers:
 
-Other readers: `show <id>` (one id; `-n <N>` keeps the last N discussion
-entries, `-n 0` drops the discussion entirely; `related by:` lists the tasks
-whose `related` carries this id, closed ones included, `related_by` in
-`--json`; an attachment whose file was deleted outside yman is listed marked
-`(missing)`, `"missing":true` in `--json`), `path <id>` (prints the absolute
-folder path and nothing else, so `cd "$(yman path 14)"` works),
-`cat <id> <name>` (writes one attachment's file to stdout byte for byte, no
-newline added; the name matches exactly, then ignoring case, as in `detach`;
-redirect a binary file instead of reading it: `yman cat 14 shot.png > shot.png`),
-`log [<id>]` (`-n`, default 20; with an id it follows the task across renames),
-`state` (the project state summary, below), `tags` (every tag with its task
-count, closed tasks included) and `status`.
+- `show <id>`: one id; `-n <N>` keeps the last N discussion entries, `-n 0` none. `related by:` (`related_by` in `--json`) lists the tasks whose `related` carries this id, closed ones included. An attachment whose file was deleted outside yman is marked `(missing)`, `"missing":true` in `--json`.
+- `path <id>`: the absolute folder path and nothing else, so `cd "$(yman path 14)"` works.
+- `cat <id> <name>`: one attachment byte for byte; the name matches exactly, then ignoring case, as in `detach`. Redirect a binary file: `yman cat 14 shot.png > shot.png`.
+- `log [<id>]`: `-n`, default 20; with an id it follows the task across renames.
+- `tags`: every tag with its task count, closed tasks included. `status`: sync and merge state.
 
-`--json` exists on `ls`, `plan`, `show`, `status` and `tags` only (`state` has none). There is no
-global `--json`, no `-C <dir>`, no `--verbose`. JSON keeps empty keys: empty
-lists are `[]`, an absent assignee is `null`. The one exception is `body`, which
-`ls` and `plan` include only with `-l`; `show` always has it.
+`--json` exists on `ls`, `plan`, `show`, `status` and `tags` only. There is no `-C <dir>` and no `--verbose`. JSON keeps empty keys (`[]`, `null`), except `body`, which `ls` and `plan` include only with `-l`; `show` always has it.
+
+Plain output is the cheapest: use `--json` only when it goes into `jq`. Never run `ls` without `-n` or a filter on a large tracker.
 
 ## Writing
 
-`add "<title>"` takes `-p`, `-s`, `-t` (repeatable), `-m <text>` for the body,
-`--body-file <path|->`, `-a <who>`, `--link <url>` and `--relate <id>` (both
-repeatable). It prints `added <id>  <dir>`.
+Prefer one verb carrying `-m` over a verb followed by a separate `comment`.
 
-`set <id>` changes any field and needs at least one change flag, or the parser
-exits 2: `--status`, `--priority`, `--title` (re-slugs the folder), `-a/--assignee`,
-`--no-assignee`, `--tag`/`--untag`, `--link`/`--unlink`, `--relate`/`--unrelate`,
-`--body <text>` (empty string clears it) or `--body-file <path|->`, and
-`-m <text>` to comment in the same commit. List fields are sets: adding a tag
-that is already there, or removing one that is not, is silently a no-op. When
-nothing actually changed it prints `no changes` and commits nothing — that is
-success, not failure.
+- `add "<title>"`: `-p`, `-s`, `-t` (repeatable), `--type`, `-m <text>` for the body or `--body-file <path|->`, `-a <who>`, `--link <url>`, `--relate <id>` and `--waits-on <id>` (all three repeatable). Prints `added <id>  <dir>`. `add --sections <path|->` makes one task per `# Title` section of a markdown file in one call.
+- `set <id>`: needs at least one change flag, or the parser exits 2: `--status`, `--priority`, `--title` (re-slugs the folder), `--type`, `-a/--assignee`, `--no-assignee`, `--tag`/`--untag`, `--link`/`--unlink`, `--relate`/`--unrelate`, `--waits-on <id>` (relates and sets `blocked` in one commit), `--body <text>` (empty string clears it) or `--body-file <path|->`, and `-m <text>` to comment in the same commit. Adding a tag that is there, or removing one that is not, is silently a no-op. `no changes` means nothing was committed: success, not failure.
+- `start`, `done`, `cancel`, `reopen`, `move <id>... <status>` and `prio <id>... <0-9>` take several ids and `-m <text>`. Each id is its own commit, in order. `cancel` needs `statuses.cancel`; where it is unset (every version 1 config) it exits 1 with `no cancel status configured; …`: use `yman done <id> -m "cancelled: <why>"`, and never edit `.yman/config.toml` to add one.
+- `comment <id> -m "<text>"` appends to the discussion. Without `-m` it reads stdin until end of file, so an open pipe that never closes hangs it: always pass `-m`, or give stdin a definite end, as in `yman comment 14 < note.md`.
+- `attach <id> <file>...`: `--name <name>` for a single file, `--force` to overwrite; over 5 MiB warns but never refuses. `detach <id> <name>` removes one.
+- `tags rename <old> <new>` and `tags rm <tag> -f` rewrite every task carrying a tag in one commit.
 
-`start`, `done`, `cancel`, `reopen`, `move <id>... <status>` and
-`prio <id>... <0-9>` all take **several ids** and all take `-m <text>`. Each id
-is its own commit, processed in order. `cancel` needs `statuses.cancel`. Where
-it is unset (every version 1 config) it exits 1 with
-`no cancel status configured; …`; close the task with
-`yman done <id> -m "cancelled: <why>"` instead, and never edit
-`.yman/config.toml` to add one.
-
-`comment <id> -m "<text>"` appends to the discussion. Always pass `-m`: with no
-`-m` and stdin not a terminal it reads the comment from stdin **until end of
-file**, so a shell whose stdin is an open pipe that never closes hangs there.
-Reading stdin is only safe when it has a definite end, as in
-`yman comment 14 < note.md` or `git log -1 | yman comment 14`. `attach <id> <file>...` (`--name <name>` for a single file, `--force` to
-overwrite; over 5 MiB warns but never refuses) and `detach <id> <name>` handle
-files. `tags rename <old> <new>` and `tags rm <tag> -f` rewrite every task
-carrying a tag in one commit.
-
-`state set -m <text>` or `state set --body-file <path|->` (exactly one of the two,
-or the parser exits 2) replaces the whole project state summary in one commit,
-`yman: state`. Like `comment`, `--body-file -` reads stdin **until end of file**:
-use it with a heredoc or a file, never an open pipe. Blank text is `empty state`.
-
-Record a decision with `yman decide <id> -m "<decision>" --why "<why>" --evidence
-"<measured|inferred|guess>: <text>"` (`--phase`, `--result keep|revert|open|done`,
-default `open`) only when someone could reasonably have chosen differently, never
-for routine edits. A decision that belongs to no single task goes on its epic.
-Every value is one line (no stdin, nothing hangs). Use `measured` only for
-something actually run or counted, `inferred` for what you read in code or docs,
-`guess` otherwise. Revising a result is a new `decide` with the new `--result`.
-Read them with `yman decisions --task <id>` (or `--tail N` across all tasks).
-
-Prefer one verb carrying `-m` over a verb followed by a separate `comment`: half
-the calls, half the commits.
+Record a decision with `yman decide <id> -m "<decision>" --why "<why>" --evidence "<measured|inferred|guess>: <text>"` (`--phase`, `--result keep|revert|open|done`, default `open`) only when someone could reasonably have chosen differently, never for routine edits. One that belongs to no single task goes on its epic. Every value is one line. Use `measured` only for something actually run or counted, `inferred` for what you read in code or docs, `guess` otherwise. Revising a result is a new `decide` with the new `--result`. Read them with `yman decisions --task <id>` (or `--tail N` across all tasks).
 
 ## Plans
 
-A plan is an ordinary task, the **epic**, plus **steps** that relate to it.
-`related` is one-way and untyped: direction and status carry the meaning, and
-`plan`, `ls --related` and `show`'s `related by:` read it from the epic's end,
-so adding a step never edits the epic.
-
-```sh
-yman add "Ship sync v2" --type epic -p 2 -m "Goal: ... Done when: yman plan <id> lists no steps"
-yman add "Fetch before merge" -p 2 --relate 30 -m "Where: ... Done when: ..."   # 30 is the epic
-yman add --sections - --relate 30 -p 2 <<'EOF'   # many steps, one task per `# Title`
-# Fetch before merge
-Where: ... Done when: ...
-# Push after merge
-Where: ... Done when: ...
-EOF
-yman plan 30 -n 3              # what is next: counts per status, open steps, best priority first
-yman plan 30 -a                # progress: every step with its status
-yman show 30 -n 0              # the goal and its body
-```
-
-`plan` prints the epic, `status: <s>   steps: <N>   todo 2, doing 1, ...`
-(every step, closed included), then one row per open step:
-`P ID STATUS TITLE`, plus `waits on <ids>` on a `blocked` step. `--json` has
-`counts` and `steps[].waits_on`. That output is the whole answer to "what is
-next in this plan": each open step's id, priority, status, title and what it
-waits on are already there, so do not `show` the steps it lists. `show` a step
-only when its body is needed for the work itself, and `plan <id> -l` prints the
-bodies too.
-
-- Order steps with priority. A step that must wait gets
-  `--waits-on <id>` (on `add` or `set`, repeatable): it relates to the step it
-  waits on **as well as** the epic and sits in status `blocked`, in one
-  commit. `blocked` has to be in `statuses.list`; without it `--waits-on`
-  fails, so relate with `--relate` and say `Waits on <id>` in the body, which
-  the task-list rule already honours.
-- Closing a step reports on stderr what it freed:
-  `note: 34 no longer waits on anything open: yman move 34 todo`. Run that
-  move (with `-m "unblocked"`); nothing moves by itself. An epic (the old tag `epic` still reads as one) means
-  "container", so the epic is never counted as something to wait on.
-- Close the epic last, when `yman plan <epic>` lists no steps, with a
-  `done -m` that sums up the result. Closing it earlier still succeeds but
-  warns `warning: 30 closed with open tasks relating to it: 35, 36`; reopen
-  it or finish those. Nest plans by relating an epic to a bigger one.
-- The link is always `--relate`: a renumber rewrites `related` and never the
-  prose, so an id in a body is a hint for people, not a relation.
+A plan is a task of type `epic` plus steps that `--relate` to it. "What is next in this plan" is one call, `yman plan <id> -n 3`: it already gives each open step's id, priority, status, title and what it waits on, so do not `show` the steps it lists. Read [plans.md](plans.md) before creating a plan, adding or ordering its steps, or closing an epic, and when a close prints `no longer waits on anything open`.
 
 ## Project state
 
-`.yman/state.md` is one short markdown file: where the project stands, for the
-next session, which may be another agent. Read it with `yman state` at the start
-(empty, with a note on stderr, when nobody wrote one). Keep it to what a
-newcomer needs: what is in progress, what is next, what is blocked. It is not a
-log; `yman log` has the history.
+`.yman/state.md` is one short markdown file for the next session: what is in progress, what is next, what is blocked. It is not a log. Read it with `yman state` at the start (empty, with a note on stderr, when nobody wrote one).
 
-Rewrite it with `yman state set --body-file -` when the situation changed, for
-example after closing a task or finding a blocker; each write replaces the whole
-file, so carry over what still holds. It travels with `yman sync` like any task.
-Two clones that rewrite it at once conflict like any file: exit 3, remove the
-markers in `.yman/state.md`, `yman sync --continue`.
+Rewrite it when the situation changed, for example after closing a task or finding a blocker: `yman state set -m <text>` or `--body-file <path|->` (exactly one). Each write replaces the whole file, so carry over what still holds. `--body-file -` reads stdin like `comment`: use a heredoc or a file. Blank text is `empty state`. It travels with `yman sync`; two clones that rewrite it at once conflict like any file, exit 3.
 
 ## Never do this
 
@@ -248,26 +104,16 @@ markers in `.yman/state.md`, `yman sync --continue`.
 | --- | --- | --- |
 | `yman edit <id>` | always opens `$VISUAL`/`$EDITOR`/`vi` | `yman set <id> --body "<text>"` or `--body-file -` |
 | `yman add -e` | opens the editor before the first commit | `yman add "<title>" -m "<body>"` |
-| `yman comment -e` | opens the editor | `yman comment <id> -m "<text>"`, or `yman comment <id> < note.md` |
-| `yman comment <id>` without `-m` | reads stdin until EOF; an open pipe hangs | `yman comment <id> -m "<text>"` |
-| `yman rm <id>` without `-f` | prompts on a terminal | `yman rm <id> -f` |
-| `yman tags rm <tag>` without `-f` | prompts on a terminal | `yman tags rm <tag> -f` |
-| editing `.yman/state.md` and committing it by hand | skips the trim, the single `yman: state` commit and the merge-pending check | `yman state set --body-file -` |
+| `yman comment -e`, or no `-m` | opens the editor; waits on stdin | `yman comment <id> -m "<text>"` |
+| `yman rm <id>` or `yman tags rm <tag>` without `-f` | prompts on a terminal | the same with `-f` |
+| editing `.yman/state.md` and committing it by hand | skips the merge-pending check | `yman state set --body-file -` |
 | `yman login` on a terminal | prompts for the token and waits | `YMAN_TOKEN=...`, or `printf %s "$TOKEN" \| yman login` |
 
-Off a terminal, a removal without `-f` fails fast with
-`refusing to remove without -f`, and an editor path with neither `$VISUAL` nor
-`$EDITOR` set fails with
-`no terminal for vi; set $EDITOR, or use <the non-interactive form>`. Both
-mean "use the non-interactive form", not "retry". With `$VISUAL` or `$EDITOR`
-set, the editor path does **not** fail: that editor is started even without a
-terminal, and the command may hang waiting on it.
+Off a terminal, `refusing to remove without -f` and `no terminal for vi; set $EDITOR, or use <the non-interactive form>` both mean "use the non-interactive form", not "retry". With `$VISUAL` or `$EDITOR` set, the editor is started even without a terminal, and the command may hang waiting on it.
 
 ## Streams and exit codes
 
-stdout carries data only — listings, `show`, `path`, `cat`, `log`, `status`, and
-the one-line summaries. `error:`, `warning:`, `note:` and pass-through git output
-go to stderr. There is no colour.
+stdout carries data and the one-line summaries only. `error:`, `warning:`, `note:` and pass-through git output go to stderr. There is no colour.
 
 | Code | Meaning |
 | --- | --- |
@@ -278,18 +124,10 @@ go to stderr. There is no colour.
 | `4` | no task has that id (`task <id> not found`) |
 | `5` | cloud mode only: the server could not be reached or answered `5xx` |
 
-Consequences worth planning for:
-
-- In git mode, while a merge is unresolved, **every** mutating command exits
-  3, not just `sync`. Reading still works.
-- A multi-id verb that exits 4 stopped at the first missing id. The ids before
-  it are already committed; do not re-run the whole list blindly.
-- Parallel writing calls on one clone queue instead of colliding. A waiting
-  one prints `note: waiting for another yman command in this clone to finish`
-  on stderr; reads never wait. An editor left open blocks other writers.
-- Exit 5 happens only in cloud mode: the server could not be reached or
-  answered `5xx`. Retry later. Before repeating an `add` or a `comment`, check
-  with `ls -q` or `show` that the first try did not land.
+- Exit 3: while a merge is unresolved, every mutating command exits 3, not just `sync`. Reading still works.
+- Exit 4 from a multi-id verb: it stopped at the first missing id. The ids before it are already committed; do not re-run the whole list blindly.
+- Exit 5: retry later. Before repeating an `add` or a `comment`, check with `ls -q` or `show` that the first try did not land.
+- Parallel writing calls on one clone queue: a waiting one prints `note: waiting for another yman command in this clone to finish` on stderr. Reads never wait. An editor left open blocks other writers.
 
 ## Recovering from exit 3
 
@@ -299,32 +137,14 @@ yman status                  # names the unmerged files under .yman/
 yman sync --continue         # or: yman sync --abort
 ```
 
-That settles files with conflict markers. Read [exit-3.md](exit-3.md) before
-deleting or staging anything when the message says `duplicate task id`, `still
-unmerged`, `the merge is still in progress`, `holds file(s)` or `is split`, or
-when `yman status` lists a file with `(no conflict markers: ...)` or lists no
-unmerged file.
+That settles files with conflict markers. Read [exit-3.md](exit-3.md) before deleting or staging anything when the message says `duplicate task id`, `still unmerged`, `the merge is still in progress`, `holds file(s)` or `is split`, or when `yman status` lists a file with `(no conflict markers: ...)` or lists no unmerged file.
 
 ## Attribution
 
-Export `YMAN_ACTOR=<agent name>` and comments and attachments are recorded as
-yours. It does not change the git committer, which stays whatever git says it is.
-In cloud mode the token's user acts; a `YMAN_ACTOR` naming neither that handle
-nor one of its aliases warns and is ignored.
-
-## Cost
-
-Plain output is the cheapest thing yman prints. `--json` repeats every key on
-every row, so reach for it only when the output goes into `jq`. Cap with `-n`,
-use `show <id> -n 0` when you only need the header and body, and never run
-`ls` without `-n` or a filter on a large tracker. `show` reads every task once
-for `related by`; `plan <id>` costs the same and lists more.
+Export `YMAN_ACTOR=<agent name>` and comments and attachments are recorded as yours; the git committer does not change. In cloud mode the token's user acts; a `YMAN_ACTOR` naming neither that handle nor one of its aliases warns and is ignored.
 
 ## If there is no tracker yet
 
-When a command fails with `.yman is not initialized; run: yman init`, or the
-user asks to set up a tracker, read [first-setup.md](first-setup.md) before
-running `yman init`.
+When a command fails with `.yman is not initialized; run: yman init`, or the user asks to set up a tracker, read [first-setup.md](first-setup.md) before running `yman init`.
 
-`yman guide` prints a condensed version of this skill straight from the
-binary, works in any directory, and needs no repository.
+`yman guide` prints a condensed version of this skill from the binary, in any directory.

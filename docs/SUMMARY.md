@@ -10,6 +10,7 @@
   - [Cloud mode](cloud.md)
   - [Exit 3: the special cases](exit-3.md)
   - [First-time setup](first-setup.md)
+  - [Plans](plans.md)
 
 # Specification
 

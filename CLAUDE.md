@@ -127,7 +127,7 @@ you think it is instead of silently picking a side.
 The agent-facing surface is written down in several places: `docs/agents.md`,
 which `src/commands/guide.rs` compiles into the binary with `include_str!` and
 `yman guide` prints; `skills/yman/` (`SKILL.md` plus `cloud.md`, `exit-3.md`,
-`first-setup.md`), the copy a harness loads (and what `.claude/skills/yman`
+`first-setup.md`, `plans.md`), the copy a harness loads (and what `.claude/skills/yman`
 symlinks to); and the `### Scripts and agents` section of `README.md`. `after_help` in `src/cli.rs`, the end of `yman --help`, repeats
 the streams rule, the exit codes, the multi-id verbs and the body flags in six
 lines. A changed flag, exit code or interactive-command rule has to move in all
