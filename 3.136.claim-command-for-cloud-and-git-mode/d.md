@@ -6,3 +6,7 @@ Design proposed in /mem/projects/yman/decisions/2026-12-26-claim-command.md: yma
 
 Design accepted by the owner: exit 6 when taken, fail when origin is unreachable, git mode first. Building git mode.
 
+## 2026-12-26T12:30:27Z — claude
+
+61e7306: git mode of yman claim, with exit 6 for a taken task. The cloud half is #140, waiting for server #107.
+
