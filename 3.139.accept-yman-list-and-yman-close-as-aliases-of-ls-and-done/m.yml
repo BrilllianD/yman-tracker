@@ -1,11 +1,12 @@
-status: doing
+status: done
 tags:
 - agents
 - ls
 assignee: claude
 created: 2026-12-26T01:12:30Z
-updated: 2026-12-26T03:57:45Z
+updated: 2026-12-26T04:00:23Z
 attachments: []
 links: []
 related: []
 type: feature
+closed: 2026-12-26T04:00:23Z
