@@ -8,6 +8,13 @@ use anyhow::{Result, bail};
 
 use super::{actor, quote_title};
 
+/// What one `set` did: the lines to print, and the task's id when the change
+/// closed it.
+pub(super) struct Applied {
+    pub lines: Vec<String>,
+    closed: Option<String>,
+}
+
 /// One applied change: how it reads in the commit subject, and how it reads
 /// on the user's terminal.
 struct Change {
@@ -25,6 +32,14 @@ pub fn run(ctx: &mut Context, a: SetArgs) -> Result<()> {
 /// closed the task — moved it from an open status into a terminal one — so
 /// the caller can report what that freed.
 fn apply(ctx: &mut Context, a: SetArgs) -> Result<Option<String>> {
+    let id = a.id.clone();
+    let applied = commit(ctx, a)?;
+    print_changes(&id, &applied.lines);
+    Ok(applied.closed)
+}
+
+/// `apply` without the printing, for `claim`, which may yet drop the commit.
+pub(super) fn commit(ctx: &mut Context, a: SetArgs) -> Result<Applied> {
     let mut t = task::find(&ctx.ydir, &a.id)?;
     let mut changes: Vec<Change> = Vec::new();
     let mut title_changed = false;
@@ -168,8 +183,10 @@ fn apply(ctx: &mut Context, a: SetArgs) -> Result<Option<String>> {
     let relocating = new_rel != old_rel;
 
     if changes.is_empty() && !relocating {
-        print_changes(t.id(), &[]);
-        return Ok(None);
+        return Ok(Applied {
+            lines: Vec::new(),
+            closed: None,
+        });
     }
     if changes.is_empty() {
         changes.push(Change {
@@ -219,10 +236,11 @@ fn apply(ctx: &mut Context, a: SetArgs) -> Result<Option<String>> {
         quote_title(&tokens.join(" "))
     ))?;
 
-    let lines: Vec<String> = changes.iter().map(|c| c.line.clone()).collect();
-    print_changes(t.id(), &lines);
     let closed = was_open && ctx.config().is_terminal(&t.meta.status);
-    Ok(closed.then(|| t.id().to_string()))
+    Ok(Applied {
+        lines: changes.into_iter().map(|c| c.line).collect(),
+        closed: closed.then(|| t.id().to_string()),
+    })
 }
 
 /// The change lines `set` and its verbs print, or `no changes` when the task

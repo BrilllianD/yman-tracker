@@ -16,21 +16,26 @@ A `.yman.toml` at the repository root with `backend = "cloud"`, or, with neither
 ```sh
 yman state  # session start: the project state summary
 yman ls -n 10 --assignee -  # pick: unassigned, best priority first
-yman sync  # before any status change: take in other clones' work
 yman show <id> -n 3  # read: header, body, last 3 comments
-yman set <id> --status doing -a <me> -m "on it"  # claim: status, assignee, note, one commit
+yman claim <id> -a <me> -m "on it"  # take it: status, assignee, note, published; exit 6 = taken
 yman done <id> -m "what changed"  # close and explain in one call
 yman add "Title" -m "body" -a <me> --relate <id>  # follow-up
-yman sync  # publish: after the claim, and after the close
+yman sync  # before and after a close or any other status change
 yman state set --body-file - <<'EOF'  # when the situation changed: rewrite the summary
 # In progress / Next / Blockers
 EOF
 ```
 
+## Claiming
+
+`yman claim <id>` fetches, checks, commits and pushes in one call, so it needs no `yman sync` around it. When the task is already started, blocked, closed or somebody else's it exits 6 (`task <id> is taken: ...`) and changes nothing: pick another task, or say so. Never take it over with `set` or `start`, which overwrite, unless the user asks. `nothing claimed: ...` (exit 1) means the claim was not published; do not start the work.
+
+Cloud mode, or a yman without the command (`unrecognized subcommand 'claim'`): `yman sync`, `yman show <id> -n 0`, stop if taken, then `yman set <id> --status doing -a <me> -m "on it"` and `yman sync`.
+
 ## Syncing around status changes
 
-- Before any status change (`set --status`, `start`, `done`, `move`, `cancel`, `reopen`) run `yman sync`, then re-read the task with `yman show <id> -n 0`. If somebody else now has it in progress, or it is already closed, stop and say so instead of overwriting their change. This holds even with `autosync: push`, which never pulls.
-- After claiming a task and after closing it, run `yman sync` again, batching any changes in between. Never finish with `yman status` showing `ahead N`.
+- Before any other status change (`set --status`, `start`, `done`, `move`, `cancel`, `reopen`) run `yman sync`, then re-read the task with `yman show <id> -n 0`. If somebody else now has it in progress, or it is already closed, stop and say so instead of overwriting their change. This holds even with `autosync: push`, which never pulls.
+- After closing a task or changing its status, run `yman sync` again, batching any changes in between. Never finish with `yman status` showing `ahead N`.
 - Exception: when `yman status` prints `autosync: push`, each change pushes itself (`note: pushed N task commit(s)` on stderr), so skip the sync after. If that push warns `origin has new task commits; run: yman sync`, do what it says.
 - Exit 3 from `sync` is a merge to resolve (below) before changing anything else.
 - `no "origin" remote; tasks are local only`: nobody to sync with, carry on.
@@ -81,6 +86,7 @@ Prefer one verb carrying `-m` over a verb followed by a separate `comment`.
 
 - `add "<title>"`: `-p`, `-s`, `-t` (repeatable), `--type`, `-m <text>` for the body or `--body-file <path|->`, `-a <who>`, `--link <url>`, `--relate <id>` and `--waits-on <id>` (all three repeatable). Prints `added <id>  <dir>`. `add --sections <path|->` makes one task per `# Title` section of a markdown file in one call.
 - `set <id>`: needs at least one change flag, or the parser exits 2: `--status`, `--priority`, `--title` (re-slugs the folder), `--type`, `-a/--assignee`, `--no-assignee`, `--tag`/`--untag`, `--link`/`--unlink`, `--relate`/`--unrelate`, `--waits-on <id>` (relates and sets `blocked` in one commit), `--body <text>` (empty string clears it) or `--body-file <path|->`, and `-m <text>` to comment in the same commit. Adding a tag that is there, or removing one that is not, is silently a no-op. `no changes` means nothing was committed: success, not failure.
+- `claim <id>`: one id, `-a <who>` (default `YMAN_ACTOR`, else git's user name) and `-m <text>`; see Claiming.
 - `start`, `done`, `cancel`, `reopen`, `move <id>... <status>` and `prio <id>... <0-9>` take several ids and `-m <text>`. Each id is its own commit, in order. `cancel` needs `statuses.cancel`; where it is unset (every version 1 config) it exits 1 with `no cancel status configured; …`: use `yman done <id> -m "cancelled: <why>"`, and never edit `.yman/config.toml` to add one.
 - `comment <id> -m "<text>"` appends to the discussion. Without `-m` it reads stdin until end of file, so an open pipe that never closes hangs it: always pass `-m`, or give stdin a definite end, as in `yman comment 14 < note.md`.
 - `attach <id> <file>...`: `--name <name>` for a single file, `--force` to overwrite; over 5 MiB warns but never refuses. `detach <id> <name>` removes one.
@@ -123,6 +129,7 @@ stdout carries data and the one-line summaries only. `error:`, `warning:`, `note
 | `3` | a sync merge is unresolved |
 | `4` | no task has that id (`task <id> not found`) |
 | `5` | cloud mode only: the server could not be reached or answered `5xx` |
+| `6` | `claim`: the task is taken; nothing changed |
 
 - Exit 3: while a merge is unresolved, every mutating command exits 3, not just `sync`. Reading still works.
 - Exit 4 from a multi-id verb: it stopped at the first missing id. The ids before it are already committed; do not re-run the whole list blindly.

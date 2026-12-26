@@ -3935,6 +3935,12 @@ fn cloud_no_ops_send_no_request() {
             |_| String::new(),
             |_| "error: yman decide is not available in cloud mode\n".to_string(),
         ),
+        (
+            &["claim", "1"],
+            1,
+            |_| String::new(),
+            |_| "error: yman claim is not available in cloud mode\n".to_string(),
+        ),
     ];
 
     for (argv, code, want_stdout, want_stderr) in rows {
@@ -9362,6 +9368,7 @@ fn cloud_key_check_every_command_is_served() {
         ("plan", &["plan", "1"], Want::Reach),
         ("edit", &["edit", "1"], Want::Reach),
         ("set", &["set", "1", "--title", "x"], Want::Reach),
+        ("claim", &["claim", "1"], Want::Local(1)),
         ("start", &["start", "1"], Want::Reach),
         ("done", &["done", "1"], Want::Reach),
         ("move", &["move", "1", "done"], Want::Reach),

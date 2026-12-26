@@ -71,6 +71,8 @@ play add-sections fail "one add per section" "" \
     'yman add "Add the rollout flag" -m "Gate the new login"; yman add "Migrate existing sessions" -m b
 yman add "Remove the old login page" -m c'
 
+play claim-task pass "one claim, no sync" "" \
+    skill 'yman show 1 -n 3' 'yman claim 1 -a agent -m "starting on the redirect"'
 play claim-task pass "one set, with reads around it and a denied call" "" \
     skill 'denied:cat x; yman set 1 --status doing; yman set 1 -a agent; yman comment 1 -m x' \
     'yman status' 'yman sync && yman show 1 -n 0' \

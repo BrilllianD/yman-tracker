@@ -14,7 +14,7 @@ use clap::{ArgAction, ArgGroup, Args, Parser, Subcommand, ValueEnum, ValueHint};
     color = clap::ColorChoice::Never,
     after_help = "\
 stdout is data; errors, warnings and notes go to stderr.
-Exit codes: 0 ok, 1 error, 2 usage, 3 sync merge unresolved, 4 no such task, 5 cloud server down.
+Exit codes: 0 ok, 1 error, 2 usage, 3 sync merge unresolved, 4 no such task, 5 cloud server down, 6 task taken.
 start/done/move/cancel/reopen/prio take several ids and -m <comment>.
 Bodies without an editor: add -m <text>, set --body <text>, either --body-file <path|->.
 Cloud mode (.yman.toml, YMAN_TOKEN): init --cloud <URL> --project <KEY>, login, inbox [read].
@@ -42,6 +42,8 @@ pub enum Cmd {
     Edit(IdArgs),
     /// Change fields of a task
     Set(SetArgs),
+    /// Take a task: start it and assign it, or fail when it is taken
+    Claim(ClaimArgs),
     /// Move a task to the start status
     Start(VerbArgs),
     /// Move a task to the done status
@@ -319,6 +321,18 @@ pub struct PlanArgs {
     /// Print JSON instead of the text block
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ClaimArgs {
+    /// Task id
+    pub id: String,
+    /// Who takes it; default: $YMAN_ACTOR, else git's user.name
+    #[arg(short = 'a', long, value_name = "WHO")]
+    pub assignee: Option<String>,
+    /// Append a comment in the same commit
+    #[arg(short = 'm', long, value_name = "TEXT")]
+    pub message: Option<String>,
 }
 
 /// `start`, `done`, `cancel`, `reopen`.
@@ -730,6 +744,7 @@ impl Cmd {
             Cmd::Add(_)
             | Cmd::Edit(_)
             | Cmd::Set(_)
+            | Cmd::Claim(_)
             | Cmd::Start(_)
             | Cmd::Done(_)
             | Cmd::Move(_)

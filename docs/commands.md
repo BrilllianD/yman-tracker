@@ -61,7 +61,7 @@ step 1, it selects the backend; in cloud mode none of the steps in this section 
    `warning: autosync failed: <why>; run: yman sync`. None of these
    change the exit code: the change is already committed.
 
-Mutating commands, for the purposes of step 3: `add`, `edit`, `set`, `start`,
+Mutating commands, for the purposes of step 3: `add`, `edit`, `set`, `claim`, `start`,
 `done`, `move`, `cancel`, `reopen`, `prio`, `rm`, `attach`, `detach`, `comment`, `decide`,
 `tags rename`, `tags rm` and `state set`. Bare `yman tags` is a listing and is
 not mutating. `sync` is excluded because it handles `MERGE_HEAD` itself (it
@@ -892,6 +892,45 @@ the whole patch and the command fails with
 `<id> changed on the server while you were editing`, exit 1, the user's text
 left in the file the note names. A task the server moved prints
 `note: <id> moved to <KEY>-<local id>` right after the read.
+
+### `claim`
+
+`yman claim <id> [-a <who>] [-m <text>]` takes one task: the start status, the assignee and the
+comment in one commit, or nothing at all. `set` and `start` overwrite whatever is there; `claim`
+fails when the task is taken.
+
+The assignee is `-a`, trimmed and checked as `set` does, else the actor (see `comment`). A blank or
+`-` value is `claim needs an assignee; pass -a <who>`.
+
+A task is taken when its status is the start status, `blocked` or a closed one, or when it is
+assigned to somebody else. A started task is refused for its own assignee too, because several
+sessions can share one name. The answer is exit 6 and
+`task <id> is taken: <status>, assigned to <who>` (or `<status>, unassigned`). There is no
+`--force`: `yman set` takes a task over.
+
+With an `origin`:
+
+1. Uncommitted edits in `.yman` are snapshotted, then what origin has is fetched and merged, as
+   `sync --no-push` does. A conflict is exit 3: the merge stays in progress, nothing is claimed.
+2. When that merge gave the id to somebody else's task, `claim` stops with
+   `nothing claimed: task <old> is now <new>; run: yman claim <new>`.
+3. The task is checked, then the claim is committed and pushed, whatever `yman.autosync` says. Other
+   unpushed task commits go with it. stderr carries `note: pushed N task commit(s)`, and a
+   configured mirror is poked as after `sync`.
+4. When origin moved in between, the push is rejected, the claim commit is dropped and step 1 runs
+   again, three attempts in all; then `nothing claimed: origin keeps moving; retry yman claim <id>`.
+   Any other failed push also drops the commit: `nothing claimed: push failed`. An origin that
+   cannot be reached is `nothing claimed: fetch failed`. All three are exit 1.
+
+Without an `origin` only this clone is checked, under its lock.
+
+What it does not guarantee: `set`, `start` and versions without `claim` still overwrite a claim; a
+claim never expires (`yman set <id> --status todo --no-assignee` frees one); when the connection
+breaks during the push, origin may have accepted the claim that was dropped here, which the next
+`sync` shows; and a `claim` killed during the push leaves its commit unpublished, for the next `sync`
+to push.
+
+In cloud mode `claim` is refused with `yman claim is not available in cloud mode`, exit 1.
 
 ### `set` (and `start`, `done`, `move`, `cancel`, `reopen`, `prio`)
 

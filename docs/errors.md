@@ -41,10 +41,11 @@ suggestion, a `Usage: …` line and `For more information, try '--help'.`
 | `3` | a sync merge is unresolved | the `MergePending` marker error |
 | `4` | no task has the given id | the `NotFound` marker error, from `task::find` |
 | `5` | the server could not be reached or failed (cloud mode only) | the `Unreachable` marker error, from the cloud client |
+| `6` | `claim` found the task taken; nothing changed | the `Taken` marker error, from `claim` |
 
 `yman git` is outside this table: it exits with git's own code, which can be
 1, 128 or anything else git uses, or `128 + signal` when git was killed, so a
-`3`, `4` or `5` after it means nothing to yman.
+`3`, `4`, `5` or `6` after it means nothing to yman.
 
 A write to a closed pipe is not an error either: `yman ls | head -1` ends
 with yman killed by SIGPIPE once `head` has gone, silently, the way git and
@@ -217,6 +218,14 @@ commit.
 | cloud `hooks install` or `hooks remove` | `hooks are not used in cloud mode` — exit 1 |
 | cloud `decisions` | `yman decisions is not available in cloud mode` — exit 1 |
 | cloud `decide` | `yman decide is not available in cloud mode` — exit 1 |
+| cloud `claim` | `yman claim is not available in cloud mode` — exit 1 |
+| `claim` on a task that is started, `blocked`, closed or somebody else's | `task <id> is taken: <status>, assigned to <who>` or `task <id> is taken: <status>, unassigned` — exit 6 |
+| `claim` with a blank or `-` assignee | `claim needs an assignee; pass -a <who>` |
+| `claim` cannot reach origin | `nothing claimed: fetch failed`, with git's stderr printed above |
+| `claim` cannot push | `nothing claimed: push failed`, with git's stderr printed above |
+| origin moved before each of `claim`'s three pushes | `nothing claimed: origin keeps moving; retry yman claim <id>` |
+| the merge `claim` made gave the id to another task | `nothing claimed: task <old> is now <new>; run: yman claim <new>` |
+| `claim` could not drop its unpublished commit | `the claim was not published and could not be dropped; run: yman sync: <why>` |
 | the cloud server cannot be reached: connection refused, reset or failed, host not found, or a timeout (after the one retry) | `cannot reach <url>: <why>` — exit 5; `<why>` is the transport reason, and names the proxy as `(proxy <host>:<port>)` when one is in use |
 | the cloud server answers `5xx` (never retried) | `<url> failed (<status>): <message>`, or `<url> failed (<status>)` when the body is not the error envelope (a proxy's HTML page is not printed) — exit 5 |
 | the cloud server answers `413` with a body that is not the error envelope | `<url> refused the request as too large (413)` — exit 1; with the envelope the server's own `payload too large, at most <n> bytes` is printed instead |

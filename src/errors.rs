@@ -1,11 +1,12 @@
 //! Error types and the process exit-code mapping.
 //!
-//! Everything in the crate returns `anyhow::Result`. Three failures carry a
+//! Everything in the crate returns `anyhow::Result`. Four failures carry a
 //! code of their own so scripts can branch without parsing stderr: a command
 //! that cannot finish because a sync merge is unresolved returns a
 //! [`MergePending`] (exit 3), a task id that matches nothing returns a
-//! [`NotFound`] (exit 4), and a cloud server that cannot be reached or
-//! answers `5xx` returns an [`Unreachable`] (exit 5, cloud mode only). `main`
+//! [`NotFound`] (exit 4), a cloud server that cannot be reached or
+//! answers `5xx` returns an [`Unreachable`] (exit 5, cloud mode only), and a
+//! `claim` on a task that is not free returns a [`Taken`] (exit 6). `main`
 //! recognises them by downcasting; returning the same text as a plain
 //! `anyhow` error silently degrades it to 1.
 
@@ -17,6 +18,7 @@ pub mod exit {
     pub const MERGE_PENDING: i32 = 3;
     pub const NOT_FOUND: i32 = 4;
     pub const UNREACHABLE: i32 = 5;
+    pub const TAKEN: i32 = 6;
 }
 
 /// Marker error for "a merge is in progress and must be resolved first".
@@ -78,6 +80,25 @@ impl fmt::Display for Unreachable {
 
 impl std::error::Error for Unreachable {}
 
+/// Marker error for "`claim` found the task taken": closed, blocked, already
+/// started, or somebody else's. Nothing was changed.
+#[derive(Debug)]
+pub struct Taken(pub String);
+
+impl Taken {
+    pub fn new(msg: impl Into<String>) -> Self {
+        Taken(msg.into())
+    }
+}
+
+impl fmt::Display for Taken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Taken {}
+
 /// The exit code an error should produce.
 pub fn exit_code_for(err: &anyhow::Error) -> i32 {
     if err.downcast_ref::<MergePending>().is_some() {
@@ -86,6 +107,8 @@ pub fn exit_code_for(err: &anyhow::Error) -> i32 {
         exit::NOT_FOUND
     } else if err.downcast_ref::<Unreachable>().is_some() {
         exit::UNREACHABLE
+    } else if err.downcast_ref::<Taken>().is_some() {
+        exit::TAKEN
     } else {
         exit::ERROR
     }
@@ -124,6 +147,12 @@ mod tests {
             exit_code_for(&r.context("ctx").unwrap_err()),
             exit::NOT_FOUND
         );
+    }
+
+    #[test]
+    fn taken_keeps_exit_6_through_context() {
+        let one = anyhow::Error::from(Taken::new("t")).context("outer");
+        assert_eq!(exit_code_for(&one), exit::TAKEN);
     }
 
     #[cfg(feature = "cloud")]

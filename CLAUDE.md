@@ -94,8 +94,8 @@ build the git-mode tree with neither, and every cloud-only module is
 - The backlog lives in this repository's own tracker: `yman ls` lists open
   work, `yman show <id>` gives each entry's "Where" and "Done when". Run
   `yman sync`, then claim a task before working on it with the guide's claim
-  line, `yman set <id> --status doing -a <you> -m "on it"` (`yman start <id>`
-  sets the status alone).
+  line, `yman claim <id> -a <you> -m "on it"` (a yman without `claim`:
+  `yman set <id> --status doing -a <you> -m "on it"`, then `yman sync`).
 - Commit each task as soon as it is finished, before starting the next one:
   run the gate (`.claude/skills/verify`), commit the code, the tests and the
   docs together, then `yman done <id> -m "<commit>: <summary>"` and

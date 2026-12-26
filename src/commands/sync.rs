@@ -364,30 +364,9 @@ fn normal(ctx: &mut Context, no_push: bool) -> Result<()> {
     let mut attempt = 0;
     loop {
         attempt += 1;
-        transport::fetch(ctx, "fetch failed")?;
-
-        // Read once: every later step names this sha, never `REMOTE`, so a
-        // `git fetch` running alongside (the refspec `init` appends) cannot
-        // bring in ids the renumber never saw.
-        if let Some(remote) = ctx.main.rev_parse(REMOTE)? {
-            let local = ctx.main.rev_parse(LOCAL)?.unwrap_or_default();
-            let Some(base) = ctx.main.merge_base(LOCAL, &remote)? else {
-                bail!(
-                    "task history unrelated to origin {REMOTE_REF}; re-init from remote:  rm -rf .yman && git update-ref -d {LOCAL} && yman init"
-                );
-            };
-            if base != remote {
-                totals.pulled += ctx.main.count(&format!("{base}..{remote}"))?;
-                if base == local {
-                    ctx.wt.ok(&["merge", "-q", "--ff-only", &remote])?;
-                    ctx.reload_config()?;
-                } else {
-                    totals.renumbered += renumber_collisions(ctx, &base, &remote)?;
-                    merge_remote(ctx, &remote)?;
-                    finish_clean_merge(ctx, &base)?;
-                }
-            }
-        }
+        let pulled = pull(ctx, "fetch failed")?;
+        totals.pulled += pulled.commits;
+        totals.renumbered += pulled.renumbered.len();
 
         if no_push {
             break;
@@ -412,9 +391,50 @@ fn normal(ctx: &mut Context, no_push: bool) -> Result<()> {
     summary(ctx, &totals, no_push)
 }
 
+/// What one [`pull`] brought in.
+#[derive(Default)]
+pub(super) struct Pulled {
+    commits: usize,
+    /// Local tasks that moved to a new id, as `(old, new)`.
+    pub renumbered: Vec<(String, String)>,
+}
+
+/// Fetch, then fast-forward or merge what origin has. The caller has checked
+/// that no merge is in progress and called [`snapshot_dirty`]. A conflict
+/// leaves the merge in progress and returns `MergePending`.
+pub(super) fn pull(ctx: &mut Context, failure_msg: &str) -> Result<Pulled> {
+    let mut pulled = Pulled::default();
+    transport::fetch(ctx, failure_msg)?;
+
+    // Read once: every later step names this sha, never `REMOTE`, so a
+    // `git fetch` running alongside (the refspec `init` appends) cannot
+    // bring in ids the renumber never saw.
+    let Some(remote) = ctx.main.rev_parse(REMOTE)? else {
+        return Ok(pulled);
+    };
+    let local = ctx.main.rev_parse(LOCAL)?.unwrap_or_default();
+    let Some(base) = ctx.main.merge_base(LOCAL, &remote)? else {
+        bail!(
+            "task history unrelated to origin {REMOTE_REF}; re-init from remote:  rm -rf .yman && git update-ref -d {LOCAL} && yman init"
+        );
+    };
+    if base != remote {
+        pulled.commits = ctx.main.count(&format!("{base}..{remote}"))?;
+        if base == local {
+            ctx.wt.ok(&["merge", "-q", "--ff-only", &remote])?;
+            ctx.reload_config()?;
+        } else {
+            pulled.renumbered = renumber_collisions(ctx, &base, &remote)?;
+            merge_remote(ctx, &remote)?;
+            finish_clean_merge(ctx, &base)?;
+        }
+    }
+    Ok(pulled)
+}
+
 /// Uncommitted edits (hand-edited files, a half-finished `yman edit`) are
 /// committed as they are rather than silently merged over.
-fn snapshot_dirty(ctx: &Context) -> Result<()> {
+pub(super) fn snapshot_dirty(ctx: &Context) -> Result<()> {
     let n = ctx.wt.dirty_count()?;
     if n == 0 {
         return Ok(());
@@ -717,8 +737,12 @@ fn tree_ids(ctx: &Context, rev: &str) -> Result<HashSet<String>> {
 }
 
 /// Two people offline with the same id scheme will mint the same id. Ours
-/// moves, because theirs is already published.
-fn renumber_collisions(ctx: &mut Context, base: &str, remote: &str) -> Result<usize> {
+/// moves, because theirs is already published. Returns the `(old, new)` moves.
+fn renumber_collisions(
+    ctx: &mut Context,
+    base: &str,
+    remote: &str,
+) -> Result<Vec<(String, String)>> {
     // A candidate is a task *created* here since the base: an id that the
     // local side has and the base did not. Reading that off the trees is the
     // whole point. The earlier version asked `git diff --diff-filter=A -M`
@@ -737,7 +761,7 @@ fn renumber_collisions(ctx: &mut Context, base: &str, remote: &str) -> Result<us
         .filter(|id| !base_ids.contains(id) && remote_ids.contains(id))
         .collect();
     if colliding.is_empty() {
-        return Ok(0);
+        return Ok(Vec::new());
     }
     colliding.sort_by(|a, b| task::cmp_id(a, b));
 
@@ -782,7 +806,7 @@ fn renumber_collisions(ctx: &mut Context, base: &str, remote: &str) -> Result<us
     for (old, new) in &moves {
         println!("renumbered {old} -> {new}  (id taken on origin)");
     }
-    Ok(moves.len())
+    Ok(moves)
 }
 
 /// The writing half of `renumber_collisions`: move each folder, rewrite its
@@ -884,7 +908,7 @@ fn summary(ctx: &Context, totals: &Totals, no_push: bool) -> Result<()> {
 /// Tell the mirroring server to fetch early, after a sync that pushed. The
 /// `()` return type is on purpose: a poke failure must never change `sync`'s
 /// exit code, which git-mode scripts depend on (git-mirror §5).
-fn poke_mirror(ctx: &Context) {
+pub(super) fn poke_mirror(ctx: &Context) {
     let Some(url) = ctx
         .config
         .as_ref()

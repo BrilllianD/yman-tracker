@@ -116,7 +116,7 @@ yman_invocations() {
     python3 - "$TRANSCRIPT" "${1:-}" <<'PY'
 import json, re, shlex, sys
 
-WRITES = set("add set start done close move cancel reopen prio rm comment attach "
+WRITES = set("add set claim start done close move cancel reopen prio rm comment attach "
              "detach decide edit init".split())
 KEYWORDS = {"do", "then", "else", "!", "{", "time"}
 

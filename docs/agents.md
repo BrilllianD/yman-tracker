@@ -5,11 +5,11 @@
     yman state                                        # session start: in progress, next, blockers
     yman ls -n 10 --assignee -                        # pick: unassigned, best priority first
     yman show <id> -n 3                               # read: header, body, last 3 comments
-    yman set <id> --status doing -a <me> -m "on it"   # claim: status, assignee, note, one commit
+    yman claim <id> -a <me> -m "on it"                # take and publish; exit 6: taken, pick another
     yman done <id> -m "what changed" && yman sync     # close, explain, publish
     yman add "Title" -m "body" -a <me> --relate <id>  # follow-up, linked to its parent
     yman state set -m "<doing; next; blockers>"       # rewrite the whole summary: short, never by hand
-    `yman sync` before a status change (re-`show`; stop if taken) and after (unless `autosync: push`).
+    `yman sync` before any other status change (re-`show`; stop if taken) and after (unless `autosync: push`).
     Never `edit` or `-e` (opens an editor); change a body with `yman set <id> --body "..."`.
     `rm` and `tags rm` need `-f` off a terminal, or refuse: `refusing to remove without -f`.
     Task list asked for: `yman ls -l -n 20`, render as a table (P ID Status Title Tags),
@@ -42,6 +42,8 @@ one commit each, and `-m <text>` to comment in the same commit. Without `statuse
 `comment <id> -m <text>` adds a note; without `-m` it reads stdin to EOF, so pass `-m`. Record a choice
 someone could have made differently: `decide <id> -m <what> --why <text> --evidence "<class>: <text>"`
 (class `measured|inferred|guess`; `--phase <p>`, `--result keep|revert|open|done`, default `open`); no single task: on its epic. `decisions [--task <id>] [--tail N] [--json]` reads them by time.
+`claim <id>` fetches, checks, commits and pushes, no `sync` around it; it fails, changing nothing, when the task is started, `blocked`, closed or somebody else's (`set` and `start` overwrite).
+Cloud mode has no `claim` yet: `show <id> -n 0`, stop if taken, then `set <id> --status doing -a <me> -m "on it"`.
 
 ## Plans
 
@@ -59,7 +61,7 @@ when `plan` lists none (closing it earlier warns with the open ids).
 `.yman.toml` (`backend = "cloud"`, `url`, `project`), or no file plus both `YMAN_URL` and `YMAN_PROJECT`, selects cloud; each variable overrides its key. The token is `YMAN_TOKEN`, else the one `yman login` stored; with neither: `no token for <url>; set YMAN_TOKEN or run: yman login`, exit 1.
 `login` reads a piped token (`printf %s "$TOKEN" | yman login`) and never prompts off a terminal; `login --logout` forgets it. Plain `init` checks the server and prints a summary, writing nothing; `init --cloud <URL> --project <KEY>` writes `.yman.toml`, to commit.
 `inbox [--all] [-n N] [--json]` lists notifications; `inbox read <id>... | --all` marks them read. Commands print what git mode prints, except `status`, `log` and the tag edits; `state` and `state set` go to the server.
-There is no `.yman`, no merge and no exit 3; `sync` sends nothing and exits 0. `path`, `git`, `decide`, `decisions` and `hooks install|remove` refuse, exit 1.
+There is no `.yman`, no merge and no exit 3; `sync` sends nothing and exits 0. `path`, `git`, `claim`, `decide`, `decisions` and `hooks install|remove` refuse, exit 1.
 
 ## Streams and exit codes
 
@@ -71,6 +73,7 @@ stdout carries data only. Errors (`error: ...`), warnings and notes go to stderr
     3  git mode only: a sync merge is unresolved; mutating commands exit 3 till then
     4  no task has that id
     5  cloud only: server unreachable or 5xx; retry later, check an add or comment did not land before repeating
+    6  claim: the task is taken, nothing changed; pick another
 
 On 3: read stderr, the cause comes first. `yman status` names unmerged files: remove the markers. A no-marker file needs a side: `yman git checkout --ours|--theirs -- <file> && yman git add <file>`.
 With none, delete the folder the message names (`duplicate task id`, `task <id> is split`, `holds file(s)`), then `yman sync --continue` or `--abort`.

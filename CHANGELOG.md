@@ -9,6 +9,9 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Added
 
+- `yman claim <id> [-a <who>] [-m <text>]` takes a task or fails: it merges what origin has, refuses
+  a task that is started, blocked, closed or somebody else's with the new exit code 6, and publishes
+  the claim, so two clones cannot both take one task. Git mode only for now.
 - `yman list` is an alias of `yman ls`, and `yman close` of `yman done`, in git and cloud mode.
 
 ### Changed

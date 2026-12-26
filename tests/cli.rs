@@ -3393,8 +3393,9 @@ fn every_mutating_command_exits_3_during_a_merge() {
     let wt = fx.b.join(".yman");
     let head = fx.git(&wt, &["rev-parse", "HEAD"]);
 
-    let table: [&[&str]; 16] = [
+    let table: [&[&str]; 17] = [
         &["add", "Nope"],
+        &["claim", "1"],
         &["edit", "1"],
         &["set", "1", "--title", "X"],
         &["start", "1"],
@@ -8720,7 +8721,7 @@ fn help_documents_flags_and_points_at_guide() {
     assert!(top.contains("Scripts and agents:  yman guide"), "{top}");
     assert!(top.contains("4 no such task"), "{top}");
     assert!(
-        top.contains("4 no such task, 5 cloud server down."),
+        top.contains("4 no such task, 5 cloud server down, 6 task taken."),
         "{top}"
     );
 
@@ -8785,6 +8786,10 @@ fn guide_needs_no_repository() {
         expected.contains("\n    5  cloud only: server unreachable or 5xx; "),
         "{expected}"
     );
+    assert!(
+        expected.contains("\n    6  claim: the task is taken, "),
+        "{expected}"
+    );
     assert!(expected.lines().count() <= 84, "agents.md must stay short");
 }
 
@@ -8811,6 +8816,10 @@ fn agent_surfaces_list_exit_5() {
         let text =
             std::fs::read_to_string(format!("{}/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
         assert!(text.contains(row), "{name}");
+        assert!(
+            text.contains("| `6` | `claim`: the task is taken"),
+            "{name}"
+        );
         let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
         for phrase in phrases {
             assert!(flat.contains(phrase), "{name}: {phrase}");
@@ -15771,4 +15780,323 @@ fn a_build_without_cloud_ignores_poke_url_on_sync() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(stderr(&out), "");
     assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+}
+
+/// `claim <id>` as `who`, in `clone`.
+fn claim(fx: &Fx, clone: &Path, id: &str, who: &str) -> std::process::Output {
+    fx.yman(clone)
+        .args(["claim", id, "-a", who])
+        .output()
+        .unwrap()
+}
+
+fn local_tasks(fx: &Fx, clone: &Path) -> String {
+    fx.git(clone, &["rev-parse", "refs/yman/local"])
+}
+
+/// One claim is one published commit, and the other clone sees it.
+#[test]
+fn claim_starts_assigns_and_publishes_in_one_commit() {
+    let fx = Fx::new();
+    fx.shared_titles(&["Fix login"]);
+    let before = origin_tasks(&fx);
+
+    let out = fx
+        .yman(&fx.a)
+        .env("YMAN_ACTOR", "ann")
+        .args(["claim", "1", "-m", "on it"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "1: status todo -> doing\n1: assignee - -> ann\n1: commented\n"
+    );
+    assert_eq!(stderr(&out), "note: pushed 1 task commit(s)\n");
+    assert_eq!(origin_tasks(&fx), local_tasks(&fx, &fx.a));
+    let range = format!("{before}..refs/yman/local");
+    assert_eq!(fx.git(&fx.a, &["rev-list", "--count", &range]), "1");
+
+    fx.yman(&fx.b).arg("sync").assert().success();
+    let shown = stdout(&fx.yman(&fx.b).args(["show", "1"]).output().unwrap());
+    assert!(shown.contains("status: doing"), "{shown}");
+    assert!(shown.contains("assignee: ann"), "{shown}");
+    assert!(shown.contains("on it"), "{shown}");
+}
+
+/// Every way a task can be taken: exit 6, the status and the assignee on
+/// stderr, and no commit, the comment included.
+#[test]
+fn claim_refuses_a_taken_task_and_changes_nothing() {
+    let fx = Fx::new();
+    fx.shared_titles(&["One", "Two", "Three", "Four", "Five"]);
+    let config = fx.read(&fx.a.join(".yman/config.toml"));
+    fx.set_config(
+        &fx.a,
+        &config.replacen("\"doing\"", "\"doing\", \"blocked\"", 1),
+    );
+    for args in [
+        &["set", "1", "--status", "doing", "-a", "mira"][..],
+        &["set", "2", "--status", "doing", "-a", "ann"],
+        &["set", "3", "--status", "blocked"],
+        &["done", "4"],
+        &["set", "5", "-a", "mira"],
+        &["sync"],
+    ] {
+        fx.yman(&fx.a).args(args).assert().success();
+    }
+    let (local, origin) = (local_tasks(&fx, &fx.a), origin_tasks(&fx));
+
+    for (id, why) in [
+        ("1", "doing, assigned to mira"),
+        ("2", "doing, assigned to ann"),
+        ("3", "blocked, unassigned"),
+        ("4", "done, unassigned"),
+        ("5", "todo, assigned to mira"),
+    ] {
+        let out = fx
+            .yman(&fx.a)
+            .args(["claim", id, "-a", "ann", "-m", "on it"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(6), "{id}: {}", stderr(&out));
+        assert_eq!(stderr(&out), format!("error: task {id} is taken: {why}\n"));
+        assert_eq!(stdout(&out), "", "{id}");
+    }
+    assert_eq!(local_tasks(&fx, &fx.a), local);
+    assert_eq!(origin_tasks(&fx), origin);
+
+    let out = claim(&fx, &fx.a, "5", "mira");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "5: status todo -> doing\n");
+}
+
+/// The second clone never ran `sync`: `claim` itself finds the first claim.
+#[test]
+fn claim_sees_a_claim_this_clone_has_not_synced() {
+    let fx = Fx::new();
+    fx.shared_titles(&["Fix login"]);
+    assert!(claim(&fx, &fx.b, "1", "bob").status.success());
+
+    let out = claim(&fx, &fx.a, "1", "ann");
+    assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        "error: task 1 is taken: doing, assigned to bob\n"
+    );
+    assert_eq!(local_tasks(&fx, &fx.a), origin_tasks(&fx));
+}
+
+/// Bob's claim lands between Ann's fetch and Ann's push. Ann's push is
+/// rejected, her commit is dropped, and the second check finds Bob.
+#[test]
+fn claim_that_loses_the_race_leaves_no_trace() {
+    let fx = Fx::new();
+    fx.shared_titles(&["Fix login"]);
+    fx.yman(&fx.b)
+        .args(["set", "1", "--status", "doing", "-a", "bob"])
+        .assert()
+        .success();
+    fx.git(
+        &fx.b,
+        &["push", "-q", "origin", "refs/yman/local:refs/race/b"],
+    );
+    let pushes = fx.wrap_origin_program(&fx.a, "receive-pack", ADVANCE_TO_B_ONCE);
+
+    let out = claim(&fx, &fx.a, "1", "ann");
+    assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
+    assert_eq!(fx.runs(&pushes), 1);
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        "error: task 1 is taken: doing, assigned to bob\n"
+    );
+    assert_eq!(local_tasks(&fx, &fx.a), local_tasks(&fx, &fx.b));
+    assert_eq!(origin_tasks(&fx), local_tasks(&fx, &fx.b));
+    assert_eq!(fx.git(&fx.a.join(".yman"), &["status", "--porcelain"]), "");
+}
+
+/// Origin moved for another task: the claim is made again on top of it.
+#[test]
+fn claim_retries_when_an_unrelated_change_wins_the_race() {
+    let fx = Fx::new();
+    fx.shared_titles(&["Fix login", "Other"]);
+    fx.yman(&fx.b).args(["done", "2"]).assert().success();
+    fx.git(
+        &fx.b,
+        &["push", "-q", "origin", "refs/yman/local:refs/race/b"],
+    );
+    let pushes = fx.wrap_origin_program(&fx.a, "receive-pack", ADVANCE_TO_B_ONCE);
+
+    let out = claim(&fx, &fx.a, "1", "ann");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(fx.runs(&pushes), 2);
+    assert_eq!(
+        stdout(&out),
+        "1: status todo -> doing\n1: assignee - -> ann\n"
+    );
+    assert_eq!(origin_tasks(&fx), local_tasks(&fx, &fx.a));
+    let log = fx.git(&fx.a, &["log", "--format=%s", "refs/yman/local"]);
+    assert_eq!(log.matches("assignee=-->ann").count(), 1, "{log}");
+}
+
+/// A claim that cannot be published is not kept: origin keeps moving, origin
+/// refuses the push, or origin is gone.
+#[test]
+fn claim_that_cannot_be_published_is_dropped() {
+    let moving = Fx::new();
+    moving.shared_titles(&["Fix login"]);
+    let pushes = moving.wrap_origin_program(&moving.a, "receive-pack", ADVANCE_ALWAYS);
+    let out = claim(&moving, &moving.a, "1", "ann");
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(moving.runs(&pushes), 3);
+    assert_eq!(
+        stderr(&out),
+        "error: nothing claimed: origin keeps moving; retry yman claim 1\n"
+    );
+
+    let refusing = Fx::new();
+    refusing.shared_titles(&["Fix login"]);
+    let hooks = refusing.pre_receive_hook("exit 1");
+    let out = claim(&refusing, &refusing.a, "1", "ann");
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(refusing.runs(&hooks), 1);
+    let err = stderr(&out);
+    assert!(
+        err.ends_with("error: nothing claimed: push failed\n"),
+        "{err}"
+    );
+
+    let gone = Fx::new();
+    gone.shared_titles(&["Fix login"]);
+    let nowhere = gone.tmp.path().join("nowhere.git");
+    gone.git(
+        &gone.a,
+        &["remote", "set-url", "origin", nowhere.to_str().unwrap()],
+    );
+    let before = local_tasks(&gone, &gone.a);
+    let out = claim(&gone, &gone.a, "1", "ann");
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(
+        err.ends_with("error: nothing claimed: fetch failed\n"),
+        "{err}"
+    );
+    assert_eq!(local_tasks(&gone, &gone.a), before);
+
+    for fx in [&moving, &refusing, &gone] {
+        let shown = stdout(&fx.yman(&fx.a).args(["show", "1"]).output().unwrap());
+        assert!(shown.contains("status: todo"), "{shown}");
+        assert!(shown.contains("assignee: -"), "{shown}");
+        assert_eq!(fx.git(&fx.a.join(".yman"), &["status", "--porcelain"]), "");
+    }
+}
+
+/// Without an origin the clone is the whole tracker.
+#[test]
+fn claim_without_an_origin_checks_this_clone() {
+    let fx = Fx::new();
+    fx.git(&fx.a, &["remote", "remove", "origin"]);
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+
+    let out = claim(&fx, &fx.a, "1", "ann");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    let out = claim(&fx, &fx.a, "1", "bob");
+    assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        "error: task 1 is taken: doing, assigned to ann\n"
+    );
+}
+
+/// The merge `claim` starts can conflict. It stays in progress, with the
+/// markers in the files, for `sync --continue` or `--abort`.
+#[test]
+fn claim_that_hits_a_conflict_exits_3_and_keeps_the_merge() {
+    let fx = Fx::new();
+    fx.shared_titles(&["Fix login"]);
+    fx.yman(&fx.a)
+        .args(["set", "1", "--title", "Ours"])
+        .assert()
+        .success();
+    fx.yman(&fx.b)
+        .args(["set", "1", "--title", "Theirs"])
+        .assert()
+        .success();
+    fx.yman(&fx.b).arg("sync").assert().success();
+    let before = local_tasks(&fx, &fx.a);
+
+    let out = claim(&fx, &fx.a, "1", "ann");
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert!(stderr(&out).contains("yman sync --continue"));
+    let status = fx.git(&fx.a.join(".yman"), &["status", "--porcelain"]);
+    assert_ne!(status, "", "the merge was thrown away");
+    fx.yman(&fx.a).args(["sync", "--abort"]).assert().success();
+    assert_eq!(local_tasks(&fx, &fx.a), before);
+}
+
+/// The id meant a task made here, which the merge renumbered. Claiming the
+/// task that has the id now would take somebody else's.
+#[test]
+fn claim_of_a_renumbered_id_claims_nothing() {
+    let fx = Fx::new();
+    fx.shared_titles(&["Shared"]);
+    fx.yman(&fx.b).args(["add", "Theirs"]).assert().success();
+    fx.yman(&fx.b).arg("sync").assert().success();
+    fx.yman(&fx.a).args(["add", "Ours"]).assert().success();
+
+    let out = claim(&fx, &fx.a, "2", "ann");
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).ends_with("error: nothing claimed: task 2 is now 3; run: yman claim 3\n"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(fx.title(&fx.a, "2"), "Theirs");
+    let rows = stdout(&fx.yman(&fx.a).args(["ls", "-s", "doing"]).output().unwrap());
+    assert_eq!(rows, "");
+
+    let out = claim(&fx, &fx.a, "3", "ann");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(origin_tasks(&fx), local_tasks(&fx, &fx.a));
+}
+
+/// Bad arguments fail before anything is fetched or written.
+#[test]
+fn claim_checks_its_arguments() {
+    let fx = Fx::new();
+    fx.shared_titles(&["Fix login"]);
+    let before = local_tasks(&fx, &fx.a);
+    for (args, code, want) in [
+        (
+            &["claim", "1", "-a", "-"][..],
+            1,
+            "error: claim needs an assignee; pass -a <who>\n",
+        ),
+        (&["claim", "1", "-m", " "], 1, "error: empty comment\n"),
+        (&["claim", "9"], 4, "error: task 9 not found\n"),
+    ] {
+        let out = fx.yman(&fx.a).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {}", stderr(&out));
+        assert_eq!(stderr(&out), want, "{args:?}");
+    }
+    let out = fx.yman(&fx.a).args(["claim", "1", "2"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "one id only");
+    assert_eq!(local_tasks(&fx, &fx.a), before);
+}
+
+/// `claim` publishes by itself, so `yman.autosync = push` adds no second push.
+#[test]
+fn claim_pushes_once_with_autosync() {
+    let fx = Fx::new();
+    fx.shared_titles(&["Fix login"]);
+    fx.git(&fx.a, &["config", "yman.autosync", "push"]);
+    let hooks = fx.pre_receive_hook("exit 0");
+
+    let out = claim(&fx, &fx.a, "1", "ann");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(fx.runs(&hooks), 1);
+    assert_eq!(stderr(&out), "note: pushed 1 task commit(s)\n");
 }

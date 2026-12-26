@@ -3,6 +3,7 @@
 pub mod add;
 pub mod attach;
 pub mod cat;
+pub mod claim;
 pub mod comment;
 pub mod completions;
 pub mod decide;
@@ -225,7 +226,8 @@ pub fn actor(ctx: &Context) -> Result<String> {
 /// that cannot lock, the command runs unlocked and the reset still runs.) Commits the
 /// command already made (a multi-id verb, `add --sections`) are kept. `git clean` is run
 /// without `-x`, so ignored files are never touched. `edit` is excluded from the hard
-/// reset because its file holds the user's own text: it is only unstaged.
+/// reset because its file holds the user's own text: it is only unstaged. Nothing is
+/// undone while a merge is in progress.
 pub fn dispatch(ctx: &mut Context, cmd: Cmd) -> Result<()> {
     if !cmd.is_mutating() {
         return run_cmd(ctx, cmd);
@@ -237,7 +239,10 @@ pub fn dispatch(ctx: &mut Context, cmd: Cmd) -> Result<()> {
         Err(_) => false,
     };
     let result = run_cmd(ctx, cmd);
-    if result.is_err() {
+    // Preflight refuses a mutating command during a merge, so one in progress
+    // now was started by `claim` and stopped on a conflict. It is the user's to
+    // resolve or abort; a reset would throw it away.
+    if result.is_err() && !ctx.merge_in_progress() {
         undo_uncommitted(ctx, clean_before && !keep_edits);
     }
     result
@@ -274,6 +279,7 @@ fn run_cmd(ctx: &mut Context, cmd: Cmd) -> Result<()> {
         Cmd::Plan(a) => plan::run(ctx, a),
         Cmd::Edit(a) => edit::run(ctx, &a.id),
         Cmd::Set(a) => set::run(ctx, a),
+        Cmd::Claim(a) => claim::run(ctx, a),
         Cmd::Start(a) => set::run_start(ctx, &a.ids, a.message),
         Cmd::Done(a) => set::run_done(ctx, &a.ids, a.message),
         Cmd::Move(a) => set::run_move(ctx, &a.ids, a.status, a.message),

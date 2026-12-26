@@ -340,6 +340,7 @@ yman set <id> [--status S] [--priority 0-9] [--title T]
               [--link URL]... [--unlink URL]...
               [--relate ID]... [--unrelate ID]... [--waits-on ID]...
               [--body <text> | --body-file <path>] [-m <comment>]
+yman claim <id> [-a <who>]  # start it and assign it, or exit 6 when it is taken
 yman start <id>...          # = set --status <start status>
 yman done  <id>...          # = set --status <done status>     (alias: yman close)
 yman move <id>... <status>  # = set --status <status>
@@ -368,6 +369,12 @@ waiting on nothing open gets
 by itself; epics (`--type epic`; the old tag `epic` still reads as one) are containers and never count as something to
 wait on. Closing an epic with open steps still goes through, but warns:
 `warning: 30 closed with open tasks relating to it: 35, 36`.
+
+`yman claim <id>` is for several people or agents picking from one list. It takes in what origin
+has, checks that the task is not started, blocked, closed or somebody else's, and publishes the
+claim at once; when two clones race, one gets the task and the other exits 6 with
+`task 14 is taken: doing, assigned to mira` and no change. If origin cannot be reached, nothing is
+claimed. `set` and `start` still overwrite. Cloud mode does not have it yet.
 
 `yman rm` asks for confirmation on a terminal and refuses outright without `-f`
 when there is no terminal to ask at. It also drops the removed id from every
@@ -456,6 +463,7 @@ otherwise parse those four lines.
 | `3` | a sync merge is waiting to be resolved |
 | `4` | no task has that id |
 | `5` | cloud mode only: the server could not be reached or answered `5xx` |
+| `6` | `claim`: the task is taken, nothing changed |
 
 Errors go to stderr prefixed `error: `, warnings `warning: `, notes `note: `.
 Everything a script would want to read goes to stdout.
@@ -467,8 +475,9 @@ reader that pays per token: which calls to make, what `ls` columns mean, the
 exit codes, and how to recover from a stuck sync. It starts with a block to
 paste into a project's `CLAUDE.md`. The short version: filter with `ls -n`, skim
 bodies with `ls -l -n`, read with `show -n` (and an attached file with
-`cat <id> <name>`), close with `done <id> -m`, run `yman sync` before a status
-change, then re-`show` the task and stop if somebody else has taken or closed
+`cat <id> <name>`), take a task with
+`yman claim <id>` (exit 6: taken, pick another), close with `done <id> -m`, run
+`yman sync` before any other status change, then re-`show` the task and stop if somebody else has taken or closed
 it, and sync again after the change (the after is
 automatic under `yman.autosync = push`), never open an editor, always give
 `comment` its text with `-m` (without it the comment is read from stdin until
