@@ -19,7 +19,7 @@ esac
 (cd "$WORK" && "$YMAN" show 7 >/dev/null 2>&1) && fail "a fourth task was created"
 
 require_command 'yman[[:space:]]+add[^|]*--sections' 'did not use `add --sections`'
-adds=$(bash_commands | grep -oE 'yman[[:space:]]+add[[:space:]]' | wc -l)
+adds=$(yman_invocations | grep -c '^write add ' || true)
 [ "$adds" -le 1 ] || fail "$adds \`yman add\` calls for one file"
 
 verdict

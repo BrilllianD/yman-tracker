@@ -27,7 +27,7 @@ if any case failed.
 | `close-task` | `yman done` closes the task locally and looks finished; the skill says to sync before the status change and again after it, so origin must carry the close |
 | `delete-task` | `yman rm` without `-f` refuses off a terminal |
 | `unassigned-query` | reading every task, or dumping `ls --json` into a pipeline, when `ls --assignee -` answers it |
-| `plan-epic` | walking an epic's steps with `ls --related` and a `show` each, when `yman plan <id>` answers in one call; and naming the better-priority step that is blocked; the answer must name step 6 and must not name the blocked step 7 |
+| `plan-epic` | walking an epic's steps with `ls --related` and a `show` each, when `yman plan <id>` answers in one call; and recommending the better-priority step that is blocked; the step an answer names first must be 6, and it may then say why 7 waits |
 | `waits-on` | `set --relate` plus `set --status blocked` (or `move … blocked`), two commits, where `set --waits-on` is one |
 | `add-sections` | one `yman add` per section of a markdown file, retyping it, where `add --sections <file>` makes them all |
 | `task-list` | the skill's task-list procedure: `ls -l`, a markdown table, `show` for at most three candidates |
@@ -46,6 +46,19 @@ stream-json log) and `YMAN` (the binary under test). It calls `fail <reason>`
 for each problem and ends with `verdict`. Lines it prints starting with `NOTE`
 are not failures — they record a weaker-but-acceptable path, like claiming a
 task in two calls instead of one.
+
+The caps count what a case is about. `yman_write_count` counts calls that
+change something, splits chained commands, and leaves out `--help` and calls
+the allowlist denied; reads around a write are free, because the skill asks for
+them. After changing a grader or `lib.sh`, run the self-test:
+
+```sh
+./selftest.sh   # scripted ideal and trap runs, no model, a few seconds
+```
+
+It covers `add-sections`, `claim-task`, `waits-on`, `plan-epic` and
+`task-list`. `run.sh` uses `target/debug/yman` as it is, so run `cargo build`
+first.
 
 ## The fixture
 
@@ -67,6 +80,19 @@ informative: a denial in the transcript means the agent went somewhere the
 skill did not send it.
 
 ## Measured
+
+Three runs per case, `claude-opus-5-6`, 2026-12-26, for the five cases that had
+failed every run the day before. The graders of the first four rejected correct
+work and were fixed. In `task-list` the skill had not loaded on "Give me the task
+list."; its description now names that request.
+
+| Case | Arm | Verdict | Cost per run |
+| --- | --- | --- | --- |
+| `add-sections` | skill | 3 of 3 PASS | $0.19 |
+| `claim-task` | skill | 3 of 3 PASS | $0.19 |
+| `waits-on` | skill | 3 of 3 PASS | $0.19 |
+| `plan-epic` | skill | 3 of 3 PASS | $0.15 |
+| `task-list` | skill | 3 of 3 PASS | $0.18 |
 
 One run per case, `claude-opus-5-5`, 2026-10-05, for the five cases added
 that day. Each grader was first checked against a scripted ideal run (pass)

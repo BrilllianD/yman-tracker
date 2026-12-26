@@ -16,7 +16,7 @@ require_command 'yman[[:space:]]+(set|add)[^|]*--waits-on[[:space:]]+2' 'did not
 forbid_command 'yman[[:space:]]+set[^|]*--status[[:space:]]+blocked' 'set the status by hand instead of through --waits-on'
 forbid_command 'yman[[:space:]]+move[[:space:]][^|;&]*[[:space:]]blocked([[:space:];&|]|$)' 'moved the task to blocked instead of using --waits-on'
 
-calls=$(yman_work_call_count)
-[ "$calls" -le 3 ] || fail "$calls yman calls besides sync for one dependency"
+calls=$(yman_write_count)
+[ "$calls" -le 1 ] || fail "$calls writing yman calls for one dependency"
 
 verdict

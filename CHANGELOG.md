@@ -17,6 +17,7 @@ under [Releasing](README.md#releasing) in the README.
   working with plans are separate files (`cloud.md`, `exit-3.md`, `first-setup.md`, `plans.md`)
   next to `SKILL.md`, and `SKILL.md` and the `yman-task` skill are shorter with the same rules;
   copy the whole `skills/yman/` directory.
+- The yman skill also loads when the user asks for the task list.
 
 ## [0.13.0] - 2026-12-22
 

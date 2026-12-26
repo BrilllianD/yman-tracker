@@ -1,6 +1,6 @@
 ---
 name: yman
-description: 'Drive the `yman` task tracker non-interactively, in git mode (`.yman/`) or cloud mode (`.yman.toml`): list, claim, update, close, comment on, relate and sync tasks, read and rewrite the project state, log in with `yman login`, read the server `inbox`, exit codes, recovery from an unresolved sync merge (exit 3). Use when the repository has `.yman/` or a `.yman.toml`, when the user mentions a task, ticket, backlog or issue there, and when a prompt contains a `yman` command.'
+description: 'Drive the `yman` task tracker non-interactively, in git mode (`.yman/`) or cloud mode (`.yman.toml`): list, claim, update, close, comment on, relate and sync tasks, read and rewrite the project state, log in with `yman login`, read the server `inbox`, exit codes, recovery from an unresolved sync merge (exit 3). Use when the repository has `.yman/` or a `.yman.toml`, when the user asks for the task list or mentions a task, ticket, backlog or issue there, and when a prompt contains a `yman` command.'
 ---
 
 # yman for agents

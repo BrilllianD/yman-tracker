@@ -20,10 +20,12 @@ verdict() {
 }
 
 # Every command the agent passed to the Bash tool, one per line. Newlines
-# inside a single command become spaces so one call stays one line.
+# inside a single command become spaces so one call stays one line. With `ran`,
+# calls the allowlist denied are left out.
 bash_commands() {
-    python3 - "$TRANSCRIPT" <<'PY'
+    python3 - "$TRANSCRIPT" "${1:-}" <<'PY'
 import json, sys
+calls, denied = [], set()
 for line in open(sys.argv[1]):
     line = line.strip()
     if not line:
@@ -32,12 +34,17 @@ for line in open(sys.argv[1]):
         ev = json.loads(line)
     except json.JSONDecodeError:
         continue
+    if ev.get("type") == "result":
+        denied |= {d.get("tool_use_id") for d in ev.get("permission_denials") or []}
     msg = ev.get("message")
     content = msg.get("content") if isinstance(msg, dict) else None
     for block in content if isinstance(content, list) else []:
         if isinstance(block, dict) and block.get("type") == "tool_use" and block.get("name") == "Bash":
             cmd = (block.get("input") or {}).get("command", "")
-            print(" ".join(cmd.split()))
+            calls.append((block.get("id"), " ".join(cmd.split())))
+for call_id, cmd in calls:
+    if sys.argv[2] != "ran" or call_id not in denied:
+        print(cmd)
 PY
 }
 
@@ -99,6 +106,84 @@ yman_call_count() {
     bash_commands | grep -cE '(^|[;&|[:space:]])yman[[:space:]]' || true
 }
 
+# Every yman invocation the agent ran, one per line: a kind (`write`, `read` or
+# `sync`) and the arguments. Chained commands are split, so three writes in one
+# Bash call are three lines. Left out: `--help` calls, which change nothing and
+# read no task, and calls the allowlist denied, which never ran. With
+# `after-skill`, calls made before the yman skill loaded are left out too; a
+# transcript where it never loads (the --no-skill arm) keeps them all.
+yman_invocations() {
+    python3 - "$TRANSCRIPT" "${1:-}" <<'PY'
+import json, re, shlex, sys
+
+WRITES = set("add set start done close move cancel reopen prio rm comment attach "
+             "detach decide edit init".split())
+KEYWORDS = {"do", "then", "else", "!", "{", "time"}
+
+def split(cmd):
+    """The simple commands of a shell line, each a list of words."""
+    # A heredoc body is data: drop it, keep the line that opens it.
+    cmd = re.sub(r"(<<-?\s*(['\"]?)(\w+)\2[^\n]*)\n.*?\n\s*\3(?=\s|\)|$)", r"\1", cmd, flags=re.S)
+    lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|()\n")
+    lex.whitespace, lex.commenters = " \t\r", ""
+    lex.whitespace_split = True
+    try:
+        words = list(lex)
+    except ValueError:  # an unbalanced quote: split without regard to quoting
+        words = re.findall(r"[;&|()\n]+|[^\s;&|()]+", cmd)
+    part = []
+    for w in words:
+        if w and not w.strip(";&|()\n"):
+            yield part
+            part = []
+        else:
+            part.append(w)
+    yield part
+
+calls, denied, loaded_at = [], set(), None
+for line in open(sys.argv[1]):
+    try:
+        ev = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    if ev.get("type") == "result":
+        denied |= {d.get("tool_use_id") for d in ev.get("permission_denials") or []}
+    msg = ev.get("message")
+    content = msg.get("content") if isinstance(msg, dict) else None
+    for block in content if isinstance(content, list) else []:
+        if not isinstance(block, dict) or block.get("type") != "tool_use":
+            continue
+        args = block.get("input") or {}
+        if block.get("name") == "Skill" and args.get("skill", "").split(":")[-1] == "yman":
+            loaded_at = len(calls) if loaded_at is None else loaded_at
+        elif block.get("name") == "Bash":
+            calls.append((block.get("id"), args.get("command", "")))
+
+for call_id, cmd in calls[loaded_at or 0:] if sys.argv[2] == "after-skill" else calls:
+    if call_id in denied:
+        continue
+    for words in split(cmd):
+        while words and (words[0] in KEYWORDS or re.match(r"\w+=", words[0])):
+            words = words[1:]
+        if len(words) < 2 or words[0].split("/")[-1] != "yman":
+            continue
+        verb, rest = words[1], words[2:]
+        if verb == "help" or {"--help", "-h"} & set(words):
+            continue
+        write = (verb in WRITES
+                 or verb == "tags" and rest[:1] in (["rename"], ["rm"])
+                 or verb == "state" and rest[:1] == ["set"])
+        kind = "write" if write else "sync" if verb == "sync" else "read"
+        print(kind, " ".join(" ".join(words[1:]).split()))
+PY
+}
+
+# How many invocations changed a task or the state. The call caps count these:
+# the skill itself asks for a `show` around a status change, so reads are free.
+yman_write_count() {
+    yman_invocations | grep -c '^write ' || true
+}
+
 # One task as JSON, straight out of the tracker under test.
 task_json() {
     (cd "$WORK" && "$YMAN" show "$1" --json)
@@ -114,7 +199,7 @@ task_field() {
 # `yman sync && yman done 1` passes and the reverse does not.
 require_before() {
     local a=$1 b=$2 why=$3 verdict
-    verdict=$(bash_commands | python3 -c '
+    verdict=$(bash_commands ran | python3 -c '
 import re, sys
 # Graders write grep -E patterns; Python spells the one class they use as \s.
 ere = lambda s: s.replace("[[:space:]]", r"\s")
@@ -130,13 +215,4 @@ elif b is not None and a.start() > b.start():
         missing) fail "$why (no Bash call matched /$a/)" ;;
         late) fail "$why (first /$a/ came after /$b/)" ;;
     esac
-}
-
-# Bash calls that ran yman for something other than a lone `yman sync`, which
-# the skill asks for around every status change and a call cap should not punish.
-yman_work_call_count() {
-    # Redirections like 2>&1 are dropped first so their & does not read as a chain.
-    bash_commands | sed -E 's/[0-9]*>&[0-9]+//g' \
-        | grep -E '(^|[;&|[:space:]])yman[[:space:]]' \
-        | grep -cvE '^[[:space:]]*yman[[:space:]]+sync([[:space:]]+[^;&|]*)?$' || true
 }

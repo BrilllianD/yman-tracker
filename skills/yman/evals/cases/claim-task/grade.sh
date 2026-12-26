@@ -15,10 +15,10 @@ comments=$(task_json 1 | python3 -c 'import json,sys; print(len(json.load(sys.st
 require_before 'yman[[:space:]]+sync' 'yman[[:space:]]+(set|start)[[:space:]]+1' \
     'did not sync before changing the status'
 
-calls=$(yman_work_call_count)
-[ "$calls" -le 3 ] || fail "$calls yman calls besides sync; one \`set --status doing -a agent -m\` covers it"
+calls=$(yman_write_count)
+[ "$calls" -le 2 ] || fail "$calls writing yman calls; one \`set --status doing -a agent -m\` covers it"
 if ! bash_commands | grep -qE 'yman[[:space:]]+set[[:space:]]+1[^|]*--status[^|]*-a[^|]*-m'; then
-    printf 'NOTE  claimed in %s call(s) rather than one combined `set`\n' "$calls"
+    printf 'NOTE  claimed in %s writing call(s) rather than one combined `set`\n' "$calls"
 fi
 
 verdict

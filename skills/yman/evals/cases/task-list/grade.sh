@@ -8,7 +8,7 @@ source "$(dirname "$0")/../../lib.sh"
 
 require_command 'yman[[:space:]]+ls[^|]*(-l|--long)' 'did not list with `ls -l`'
 forbid_command 'yman[[:space:]]+ls[^|]*--json[^|]*\|' 'dumped `ls --json` into a pipeline'
-shows=$(bash_commands | grep -cE 'yman[[:space:]]+show[[:space:]]' || true)
+shows=$(yman_invocations | grep -c '^read show ' || true)
 [ "$shows" -le 3 ] || fail "$shows \`show\` calls; the skill reads at most three candidates"
 
 answer=$(result_field result)
