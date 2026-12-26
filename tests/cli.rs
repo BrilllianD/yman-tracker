@@ -8770,6 +8770,181 @@ fn agent_surfaces_list_exit_5() {
     }
 }
 
+/// The skill is split into `SKILL.md` and four conditional siblings. The
+/// file set is fixed, `SKILL.md` links every sibling, each pointer keeps the
+/// condition that sends a reader there, the core stays inline, and the moved
+/// rules stay in their sibling.
+#[test]
+fn skill_files_keep_every_rule_reachable() {
+    let files = skill_files();
+    let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "SKILL.md",
+            "cloud.md",
+            "exit-3.md",
+            "first-setup.md",
+            "plans.md"
+        ]
+    );
+    let text = |name: &str| {
+        files
+            .iter()
+            .find(|(file, _)| file == name)
+            .unwrap_or_else(|| panic!("skills/yman lacks {name}"))
+            .1
+            .as_str()
+    };
+    let skill = text("SKILL.md");
+    let flat_skill = flatten_ws(skill);
+
+    let section = |heading: &str| {
+        let body: Vec<&str> = skill
+            .lines()
+            .skip_while(|line| *line != heading)
+            .skip(1)
+            .take_while(|line| !line.starts_with("## "))
+            .collect();
+        assert!(!body.is_empty(), "SKILL.md has no {heading} section body");
+        flatten_ws(&body.join("\n"))
+    };
+    for (sibling, heading) in [
+        ("cloud.md", "## Cloud mode"),
+        ("exit-3.md", "## Recovering from exit 3"),
+        ("first-setup.md", "## If there is no tracker yet"),
+        ("plans.md", "## Plans"),
+    ] {
+        assert!(
+            section(heading).contains(&format!("]({sibling})")),
+            "{heading} has no link to {sibling}"
+        );
+    }
+    let cloud = section("## Cloud mode");
+    for phrase in [".yman.toml", "YMAN_URL", "YMAN_PROJECT"] {
+        assert!(
+            cloud.contains(phrase),
+            "{heading}: {phrase}",
+            heading = "## Cloud mode"
+        );
+    }
+    let exit_3 = section("## Recovering from exit 3");
+    for phrase in [
+        "duplicate task id",
+        "still unmerged",
+        "the merge is still in progress",
+        "holds file(s)",
+        "is split",
+        "no conflict markers",
+        "yman sync --continue",
+        "yman sync --abort",
+    ] {
+        assert!(
+            exit_3.contains(phrase),
+            "{heading}: {phrase}",
+            heading = "## Recovering from exit 3"
+        );
+    }
+    let sync = section("## Syncing around status changes");
+    for phrase in [
+        "--no-push",
+        "unless given `--offline`",
+        "pushes (never merges)",
+    ] {
+        assert!(
+            sync.contains(phrase),
+            "{heading}: {phrase}",
+            heading = "## Syncing around status changes"
+        );
+    }
+    let plans = section("## Plans");
+    for phrase in [
+        "yman plan <id> -n 3",
+        "do not `show` the steps it lists",
+        "before creating a plan",
+        "closing an epic",
+        "no longer waits on anything open",
+    ] {
+        assert!(
+            plans.contains(phrase),
+            "{heading}: {phrase}",
+            heading = "## Plans"
+        );
+    }
+    let setup = section("## If there is no tracker yet");
+    assert!(
+        setup.contains(".yman is not initialized; run: yman init"),
+        "## If there is no tracker yet lacks the init failure condition"
+    );
+
+    for code in 0..=5 {
+        let row = format!("| `{code}` |");
+        assert!(
+            flat_skill.contains(&row),
+            "SKILL.md lacks exit table row {row}"
+        );
+    }
+
+    let moved: [(&str, &[&str]); 4] = [
+        (
+            "exit-3.md",
+            &[
+                "duplicate task id <id>: <a>, <b>; delete one folder",
+                "settle the kept",
+                "read the cause first, fix it",
+                "to let the removal of task <id> win",
+                "Keep one copy in the live folder",
+                "yman git checkout --theirs -- <file>",
+                "yman git rm <file> to keep a deletion",
+            ],
+        ),
+        (
+            "cloud.md",
+            &[
+                "run `yman git` or edit `.yman/state.md`",
+                "`sync` sends nothing and exits 0",
+                "no token for <url>; set YMAN_TOKEN or run: yman login",
+                "printf %s \"$TOKEN\" | yman login",
+                "yman login --logout",
+                "prints a short summary and writes nothing",
+                "commit that file so every clone",
+                "yman inbox read <id>...",
+                "refuse with exit 1",
+                "built without cloud support",
+            ],
+        ),
+        (
+            "first-setup.md",
+            &[
+                "yman init --remote <url>",
+                "a local-only tracker",
+                "`init` adopts it",
+                "already present means cloud mode",
+                "docs/setup.md",
+            ],
+        ),
+        (
+            "plans.md",
+            &[
+                "--type epic",
+                "yman add --sections - --relate 30",
+                "yman plan 30 -a",
+                "`--waits-on <id>` (on `add` or `set`, repeatable)",
+                "`blocked` has to be in `statuses.list`",
+                "nothing moves by itself",
+                "Close the epic last",
+                "The link is always `--relate`",
+            ],
+        ),
+    ];
+    for (name, phrases) in moved {
+        let flat = flatten_ws(text(name));
+        for phrase in phrases {
+            assert!(flat.contains(phrase), "{name} lacks {phrase}");
+        }
+    }
+}
+
 /// The manual the binary ships, the skill and the README repeat what the
 /// binary does: every cloud-only command, every flag the guide names, every
 /// `YMAN_*` variable the source reads and every cloud error literal must be
@@ -8795,12 +8970,16 @@ fn agent_docs_match_the_binary() {
     assert!(cloud_only.contains(&"login".to_string()), "{cloud_only:?}");
     assert!(cloud_only.contains(&"inbox".to_string()), "{cloud_only:?}");
 
+    let skill = flatten_ws(
+        &skill_files()
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect::<Vec<_>>()
+            .join("\n\n"),
+    );
     let surfaces = [
         ("docs/agents.md", flatten_ws(&read("docs/agents.md"))),
-        (
-            "skills/yman/SKILL.md",
-            flatten_ws(&read("skills/yman/SKILL.md")),
-        ),
+        ("skills/yman/*.md", skill),
         (
             "README.md ### Scripts and agents",
             flatten_ws(&readme_scripts_section(&read("README.md"))),
@@ -8999,6 +9178,24 @@ fn agent_docs_match_the_binary() {
 /// searched by a phrase that a line break split.
 fn flatten_ws(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Every markdown file directly in `skills/yman/`, sorted by name, as
+/// `(file name, text)`; `SKILL.md` is included.
+fn skill_files() -> Vec<(String, String)> {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/yman");
+    let mut files: Vec<(String, String)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("md"))
+        .map(|path| {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(&path).unwrap();
+            (name, text)
+        })
+        .collect();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
+    files
 }
 
 /// The lines under the guide's exit-codes heading, up to the next heading.

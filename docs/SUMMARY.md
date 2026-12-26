@@ -7,6 +7,10 @@
 - [Setup](setup.md)
 - [Scripts and agents](agents.md)
 - [The agent skill](skill.md)
+  - [Cloud mode](cloud.md)
+  - [Exit 3: the special cases](exit-3.md)
+  - [First-time setup](first-setup.md)
+  - [Plans](plans.md)
 
 # Specification
 
