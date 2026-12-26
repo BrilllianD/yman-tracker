@@ -289,6 +289,8 @@ works anywhere.
 
 ### `ls`
 
+`yman list` is an alias: same flags, output and exit codes, in both modes.
+
 Touches no git itself; only the lazy refresh of §1 may, and `--json` may run one `git log` when it
 prints a task closed before `closed` was stored (below). Filters, then sorts by
 `(priority, status index, id)`, where the status index is the position in
@@ -892,6 +894,8 @@ left in the file the note names. A task the server moved prints
 `note: <id> moved to <KEY>-<local id>` right after the read.
 
 ### `set` (and `start`, `done`, `move`, `cancel`, `reopen`, `prio`)
+
+`yman close` is an alias of `done`: same arguments, output and exit codes, in both modes.
 
 At least one flag is required, enforced by the argument parser. Changes are
 applied in memory first, then:

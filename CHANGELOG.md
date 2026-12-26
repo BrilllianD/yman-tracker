@@ -7,6 +7,10 @@ under [Releasing](README.md#releasing) in the README.
 
 ## [Unreleased]
 
+### Added
+
+- `yman list` is an alias of `yman ls`, and `yman close` of `yman done`, in git and cloud mode.
+
 ### Changed
 
 - The yman skill loads less text: cloud mode, the special exit 3 cases, first-time setup and

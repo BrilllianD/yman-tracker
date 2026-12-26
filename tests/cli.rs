@@ -7856,6 +7856,54 @@ fn done_with_message_comments_in_one_commit() {
     assert_eq!(fx.task_rel(&fx.a, "1"), "done/5.1.fix-login");
 }
 
+/// `list` is `ls` and `close` is `done`, under the names agents guess first:
+/// same flags, same output on both streams, same exit code.
+#[test]
+fn list_and_close_are_aliases_of_ls_and_done() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    for title in ["One", "Two", "Three"] {
+        fx.yman(&fx.a).args(["add", title]).assert().success();
+    }
+    fx.yman(&fx.a).args(["start", "3"]).assert().success();
+    let run = |name: &str, rest: &[&str]| {
+        let out = fx.yman(&fx.a).arg(name).args(rest).output().unwrap();
+        (out.status.code(), stdout(&out), stderr(&out))
+    };
+
+    for (rest, code) in [
+        (&[][..], 0),
+        (&["-s", "doing"][..], 0),
+        (&["-s", "nope"][..], 1),
+        (&["-l", "-n", "1", "--json"][..], 0),
+        (&["--stat"][..], 2),
+    ] {
+        let ls = run("ls", rest);
+        assert_eq!(ls.0, Some(code), "{rest:?}: {ls:?}");
+        assert_eq!(run("list", rest), ls, "{rest:?}");
+    }
+
+    let count = || {
+        let n = fx.git(&fx.a, &["rev-list", "--count", "refs/yman/local"]);
+        n.trim().parse::<u32>().unwrap()
+    };
+    let done = run("done", &["1", "2", "-m", "batch"]);
+    assert_eq!(done.0, Some(0), "{done:?}");
+    fx.yman(&fx.a).args(["reopen", "1", "2"]).assert().success();
+    let before = count();
+    assert_eq!(run("close", &["1", "2", "-m", "batch"]), done);
+    assert_eq!(count(), before + 2, "one commit per id");
+
+    let missing = run("done", &["99"]);
+    assert_eq!(missing.0, Some(4), "{missing:?}");
+    assert_eq!(run("close", &["99"]), missing);
+
+    let help = stdout(&fx.yman(&fx.a).arg("--help").output().unwrap());
+    for alias in ["[alias: list]", "[alias: close]"] {
+        assert!(help.contains(alias), "{alias}: {help}");
+    }
+}
+
 /// The verbs take several ids: one commit per task, the first failure stops
 /// the run with the earlier tasks already committed.
 #[test]

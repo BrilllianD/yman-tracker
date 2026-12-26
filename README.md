@@ -287,6 +287,7 @@ each — the steps of a plan in one call, one commit apiece.
 ```sh
 yman ls [-s <status>]... [-t <tag>]... [-a] [--assignee <who>] [-p 0-9]
         [--related <id>] [-q <text>] [-n <N>] [-l] [--json]
+                         # alias: yman list
 yman tags [--json]
 yman tags rename <old> <new>
 yman tags rm <tag> [-f]
@@ -340,7 +341,7 @@ yman set <id> [--status S] [--priority 0-9] [--title T]
               [--relate ID]... [--unrelate ID]... [--waits-on ID]...
               [--body <text> | --body-file <path>] [-m <comment>]
 yman start <id>...          # = set --status <start status>
-yman done  <id>...          # = set --status <done status>
+yman done  <id>...          # = set --status <done status>     (alias: yman close)
 yman move <id>... <status>  # = set --status <status>
 yman cancel <id>...         # = set --status <cancel status>   (`cancelled` out of the box)
 yman reopen <id>...         # a closed task back to the default status

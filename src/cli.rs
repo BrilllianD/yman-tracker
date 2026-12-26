@@ -32,6 +32,7 @@ pub enum Cmd {
     /// Create a task
     Add(AddArgs),
     /// List tasks
+    #[command(visible_alias = "list")]
     Ls(LsArgs),
     /// Show one task in full
     Show(ShowArgs),
@@ -44,6 +45,7 @@ pub enum Cmd {
     /// Move a task to the start status
     Start(VerbArgs),
     /// Move a task to the done status
+    #[command(visible_alias = "close")]
     Done(VerbArgs),
     /// Move a task to any status
     Move(MoveArgs),

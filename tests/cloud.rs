@@ -2128,6 +2128,54 @@ fn cloud_ls_prints_the_git_table() {
     assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks");
 }
 
+/// The aliases `list` and `close` send what `ls` and `done` send and print
+/// what they print.
+#[test]
+fn cloud_list_and_close_are_aliases_of_ls_and_done() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let listing = || {
+        plan_exchange(
+            "/api/v1/projects/LGT/tasks?tag=ui",
+            concat!(
+                r#"{"tasks":[{"local_id":"14","project_key":"LGT","title":"Fix login","#,
+                r#""status":"todo","priority":2,"type":"bug","assignee":null,"tags":["ui"],"#,
+                r#""links":[],"related":[],"#,
+                r#""created_at":"2026-11-23T20:23:33Z","updated_at":"2026-11-23T20:23:33Z","#,
+                r#""closed_at":null,"comment_count":2,"attachment_count":1,"#,
+                r#""dir":"2.14.fix-login"}]}"#
+            )
+            .to_string(),
+        )
+    };
+    let closing = || {
+        let changes = r#"{"status":["todo","done"]}"#;
+        verb_post("14", "done", patched(changes, true, ""))
+    };
+    let stub = Stub::start(vec![listing(), listing(), closing(), closing()]);
+    let run = |args: &[&str]| {
+        let out = fx.cloud(&plain, &stub).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", stderr(&out));
+        (stdout(&out), stderr(&out))
+    };
+
+    let ls = run(&["ls", "-t", "ui"]);
+    assert_eq!(ls.0, "2  14  todo  Fix login  ui  1  2\n");
+    assert_eq!(run(&["list", "-t", "ui"]), ls);
+    let done = run(&["done", "14", "-m", "x"]);
+    assert_eq!(done.0, "14: status todo -> done\n14: commented\n");
+    assert_eq!(run(&["close", "14", "-m", "x"]), done);
+
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 4, "{seen:?}");
+    for (real, alias) in [(0, 1), (2, 3)] {
+        assert_eq!(seen[alias].method, seen[real].method);
+        assert_eq!(seen[alias].path_and_query, seen[real].path_and_query);
+        assert_eq!(seen[alias].body, seen[real].body);
+    }
+}
+
 #[test]
 fn cloud_ls_sends_every_filter() {
     let fx = common::Fx::new();
