@@ -7,7 +7,7 @@ history lives in `refs/yman/local`, a ref outside `refs/heads/`, checked out as
 a linked worktree at `.yman/`. Read `docs/storage.md` before changing anything
 that touches refs, the worktree, or the on-disk layout.
 
-Knowledge base: ~/mem/projects/yman/README.md (search: qmd search "<terms>" -c mem -n 8). Read it before non-trivial work; record decisions there.
+Knowledge base: /mem/projects/yman/README.md (search: qmd search "<terms>" -c mem -n 8). Read it before non-trivial work; record decisions there.
 
 ## Commands
 
@@ -34,30 +34,30 @@ past it, bump it in its own `ci:` commit that also fixes any new clippy lints.
 
 ## Gotchas
 
-- **Every git call goes through `Git` in `src/git.rs`.** It strips `GIT_DIR`,
+- Every git call goes through `Git` in `src/git.rs`. It strips `GIT_DIR`,
   `GIT_WORK_TREE` and friends from the environment (so running inside a hook
   does not leak state) and forces `core.quotePath=false` and `color.ui=never`.
   `yman git` bypasses the wrapper so the user's own flags, colour and hooks
   survive, but strips the same environment (`LEAKY_ENV`); the fixture's
   `SCRUBBED_ENV` and the `unset` lines in `scripts/*.sh` copy that list, and
   `tests/cli.rs` checks the copies.
-- **User-facing strings are part of the contract.** `tests/cli.rs` asserts many
+- User-facing strings are part of the contract. `tests/cli.rs` asserts many
   of them verbatim, and `docs/errors.md` lists the ones the spec pins down.
   Changing wording means changing the test and the doc in the same commit.
-- **stdout is for data, stderr for everything else.** `cd $(yman path 14)` and
+- stdout is for data, stderr for everything else. `cd $(yman path 14)` and
   `yman ls --json` must stay pipeable, so notes, warnings and progress go to
   stderr.
-- **Exit code 3 means a sync merge is unresolved.** It travels as the
+- Exit code 3 means a sync merge is unresolved. It travels as the
   `MergePending` marker error in `src/errors.rs` and is recognised in `main` by
   downcasting — returning a plain `anyhow` error loses it.
-- **The worktree's private git dir is `worktrees/-yman`, not `worktrees/yman`** —
+- The worktree's private git dir is `worktrees/-yman`, not `worktrees/yman` —
   git sanitizes the leading dot. Always resolve it by reading `.yman/.git`
   (`repo::read_gitdir_file`); constructing the path by hand breaks every command.
-- **`Git::commit` treats "nothing to commit" as success.** Re-applying an
+- `Git::commit` treats "nothing to commit" as success. Re-applying an
   identical change inside the same second stages nothing, and that is a no-op,
   not a failure.
-- **Integration tests must never touch the network or real git config;
-  loopback is the only exception.** The fixture in `tests/common/mod.rs`
+- Integration tests must never touch the network or real git config;
+  loopback is the only exception. The fixture in `tests/common/mod.rs`
   builds a bare remote plus two clones in a tempdir and pins `HOME`,
   `GIT_CONFIG_GLOBAL` and `GIT_CONFIG_NOSYSTEM`. It
   also pins `XDG_CONFIG_HOME` and `GIT_ATTR_NOSYSTEM`, and drops every
