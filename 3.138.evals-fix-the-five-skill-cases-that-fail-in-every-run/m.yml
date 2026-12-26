@@ -1,13 +1,14 @@
-status: doing
+status: done
 tags:
 - skill
 - tests
 assignee: claude
 created: 2026-12-25T17:39:09Z
-updated: 2026-12-26T04:00:23Z
+updated: 2026-12-26T04:04:00Z
 attachments: []
 links: []
 related:
 - '137'
 - '133'
 type: chore
+closed: 2026-12-26T04:04:00Z
