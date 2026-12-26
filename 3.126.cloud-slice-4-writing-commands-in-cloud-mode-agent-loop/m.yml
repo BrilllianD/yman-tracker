@@ -1,9 +1,9 @@
-status: todo
+status: done
 tags:
 - owner
 assignee: null
 created: 2026-12-19T21:35:44Z
-updated: 2026-12-19T21:43:09Z
+updated: 2026-12-26T16:08:17Z
 attachments: []
 links: []
 related:
@@ -11,3 +11,4 @@ related:
 - '125'
 - '117'
 type: feature
+closed: 2026-12-26T16:08:17Z
