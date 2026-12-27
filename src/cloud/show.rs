@@ -1,16 +1,16 @@
 //! `yman show` in cloud mode (cloud §9.3, §6.1).
 //!
-//! One id is `GET /projects/<KEY>/tasks/<id>`; several are batches of at most
-//! [`BATCH`] ids through `GET /projects/<KEY>/tasks?ids=...`, in the order
+//! One id is `GET /api/tasks/get`; several are batches of at most [`BATCH`]
+//! ids through `GET /api/tasks/get-many`, one `task` each, in the order
 //! given and with the first missing id ending the run after the tasks before
 //! it. The details carry actor uuids, not handles, so one
-//! `GET /actors?disabled=true` names them when a detail holds any; the text
+//! `GET /api/actors/list?disabled=true` names them when a detail holds any; the text
 //! and `--json` output then go through the git printers unchanged. Two
 //! spellings of one task print once, as in git mode.
 
 use crate::cli::ShowArgs;
 use crate::cloud::Target;
-use crate::cloud::client::{self, Client};
+use crate::cloud::client::Client;
 use crate::cloud::wire;
 use crate::commands::ls;
 use crate::commands::show::{AttachmentView, View, json_object, print_text};
@@ -20,7 +20,7 @@ use crate::task::format_ts;
 use anyhow::Result;
 use std::collections::HashMap;
 
-/// The most ids one `ids` request carries (api §8.5).
+/// The most ids one `get-many` request carries (api §8.5).
 const BATCH: usize = 100;
 
 pub fn run(target: &Target, a: ShowArgs) -> Result<()> {
@@ -40,11 +40,11 @@ pub fn run(target: &Target, a: ShowArgs) -> Result<()> {
     if many {
         let (chunks, pending) = batches(&distinct);
         for chunk in chunks {
-            let mut query: Vec<(&str, String)> = vec![("ids", chunk.join(","))];
-            if let Some((key, value)) = &comments {
-                query.push((key, value.clone()));
-            }
-            let answer: wire::Details = client.get(&client.project("/tasks"), &query)?;
+            let mut query: Vec<(&str, String)> =
+                chunk.iter().map(|id| ("task", id.clone())).collect();
+            query.push(("project", target.project.clone()));
+            query.extend(comments.clone());
+            let answer: wire::Details = client.read("/tasks/get-many", &query)?;
             if let Some(missing) = take(chunk, answer, &mut found, &target.project) {
                 failure = Some(missing);
                 break;
@@ -60,19 +60,16 @@ pub fn run(target: &Target, a: ShowArgs) -> Result<()> {
         if id.is_empty() {
             failure = Some(id.clone());
         } else {
-            let mut query: Vec<(&str, String)> = Vec::new();
-            if let Some((key, value)) = &comments {
-                query.push((key, value.clone()));
-            }
-            let path = client.project(&format!("/tasks/{}", client::encode(id)));
-            found.push((id.clone(), client.get_task(id, &path, &query)?));
+            let detail = client.read_task("/tasks/get", id, comments.as_slice())?;
+            found.push((id.clone(), detail));
         }
     }
 
     let actors = if names_an_actor(&found) {
-        let list: Vec<wire::ActorRef> =
-            client.get("/actors", &[("disabled", "true".to_string())])?;
-        list.into_iter()
+        let list: wire::Items<wire::ActorRef> =
+            client.read("/actors/list", &[("disabled", "true".to_string())])?;
+        list.items
+            .into_iter()
             .map(|actor| (actor.id, actor.handle))
             .collect()
     } else {
@@ -115,7 +112,7 @@ pub fn run(target: &Target, a: ShowArgs) -> Result<()> {
     })
 }
 
-/// Whether a detail names an actor by uuid, so one `/actors` request is
+/// Whether a detail names an actor by uuid, so one actor list request is
 /// needed: the assignee, a comment's author or an attachment's `by`.
 fn names_an_actor(found: &[(String, wire::Detail)]) -> bool {
     found.iter().any(|(_, d)| {
@@ -125,9 +122,9 @@ fn names_an_actor(found: &[(String, wire::Detail)]) -> bool {
     })
 }
 
-/// The distinct ids cut for the `ids` request: chunks of [`BATCH`], and the
-/// id that ends the list because the server would not take it as sent: a
-/// comma (it splits on one) or an empty id (api §8 makes it a `400`).
+/// The distinct ids cut for the `get-many` request: chunks of [`BATCH`], and
+/// the id that ends the list without being sent: one with a comma (no id holds
+/// one) or an empty id (api §8 makes it a `400`).
 fn batches(ids: &[String]) -> (Vec<&[String]>, Option<String>) {
     let cut = ids
         .iter()
@@ -151,7 +148,7 @@ fn take(
     out: &mut Vec<(String, wire::Detail)>,
     project: &str,
 ) -> Option<String> {
-    let mut tasks = answer.tasks.into_iter().peekable();
+    let mut tasks = answer.items.into_iter().peekable();
     let mut missing = answer.missing.into_iter().peekable();
     for id in given {
         if missing.peek() == Some(id) {
@@ -319,7 +316,7 @@ mod tests {
     #[test]
     fn take_stops_at_the_first_missing_id() {
         let answer = wire::Details {
-            tasks: vec![plain("14"), plain("9"), plain("21")],
+            items: vec![plain("14"), plain("9"), plain("21")],
             missing: ids(&["20"]),
         };
         let mut out = Vec::new();
@@ -332,7 +329,7 @@ mod tests {
     #[test]
     fn take_keeps_a_missing_id_when_the_tasks_run_out() {
         let answer = wire::Details {
-            tasks: vec![plain("14")],
+            items: vec![plain("14")],
             missing: ids(&["20"]),
         };
         let mut out = Vec::new();
@@ -345,7 +342,7 @@ mod tests {
     #[test]
     fn one_task_under_two_spellings_prints_once() {
         let answer = wire::Details {
-            tasks: vec![plain("14"), plain("14")],
+            items: vec![plain("14"), plain("14")],
             missing: Vec::new(),
         };
         let mut out = Vec::new();
@@ -358,7 +355,7 @@ mod tests {
         let mut ops = plain("4");
         ops.project_key = "OPS".to_string();
         let answer = wire::Details {
-            tasks: vec![plain("14"), ops],
+            items: vec![plain("14"), ops],
             missing: Vec::new(),
         };
         let mut out = Vec::new();

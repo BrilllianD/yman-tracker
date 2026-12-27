@@ -1,7 +1,7 @@
 //! `yman tags` in cloud mode (cloud §6.1).
 //!
-//! One `GET /projects/<KEY>/tags` answers the bare array the server has
-//! already folded and sorted; this module maps it to the git-mode count pairs
+//! One `GET /api/projects/tags/list` answers the tags the server has already
+//! folded and sorted; this module maps it to the git-mode count pairs
 //! in that order and calls the git printer. `rename` and `rm` are one `POST`
 //! each; the server answers only how many tasks it changed, so the command
 //! prints one summary line instead of git mode's per-task lines until the
@@ -27,8 +27,11 @@ pub fn run(target: &Target, a: TagsArgs) -> Result<()> {
 
 fn list(target: &Target, json: bool) -> Result<()> {
     let client = Client::new(target)?;
-    let answer: Vec<wire::TagCount> = client.get(&client.project("/tags"), &[])?;
-    let counts: Vec<(String, usize)> = answer.into_iter().map(|t| (t.tag, t.tasks)).collect();
+    let answer: wire::Items<wire::TagCount> = client.read(
+        "/projects/tags/list",
+        &[("project", target.project.clone())],
+    )?;
+    let counts: Vec<(String, usize)> = answer.items.into_iter().map(|t| (t.tag, t.tasks)).collect();
     if json {
         tags::print_json(&counts);
     } else {

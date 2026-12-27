@@ -1,5 +1,5 @@
-//! `yman inbox` in cloud mode (api §18): one `GET /inbox` for the listing,
-//! one `POST /inbox/read` for `read`.
+//! `yman inbox` in cloud mode (api §18): one `GET /api/inbox/list` for the
+//! listing, one `POST /api/v1/inbox/read` for `read`.
 //!
 //! The listing is one page, newest first: the query asks for the unread ones
 //! unless `--all`, and for `limit=N` when `-n` is given. Text mode prints one
@@ -19,11 +19,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use ureq::http::Method;
 
-/// `GET /inbox`: one page, the unread count of every project the token can
+/// `GET /api/inbox/list`: one page, the unread count of every project the token can
 /// see, and the id to continue below (`next`, printed only in `--json`).
 #[derive(Deserialize)]
 struct Page {
-    notifications: Vec<Item>,
+    items: Vec<Item>,
     unread: u64,
     next: Option<String>,
 }
@@ -62,11 +62,11 @@ pub(super) fn run(target: &Target, a: InboxArgs) -> Result<()> {
     match a.action {
         None => {
             let client = Client::new(target)?;
-            let page: Page = client.get("/inbox", &query(&a))?;
+            let page: Page = client.read("/inbox/list", &query(&a))?;
             // Both forms build the lines first, so a page with an item this
             // yman cannot render prints nothing.
             let lines = page
-                .notifications
+                .items
                 .iter()
                 .map(line)
                 .collect::<Option<Vec<String>>>()
@@ -93,7 +93,7 @@ pub(super) fn run(target: &Target, a: InboxArgs) -> Result<()> {
     }
 }
 
-/// The `/inbox` query in the order the server documents it: `unread` first,
+/// The listing query in the order the server documents it: `unread` first,
 /// `limit` second, each only when it applies.
 fn query(a: &InboxArgs) -> Vec<(&'static str, String)> {
     let mut query = Vec::new();
@@ -123,10 +123,11 @@ fn line(item: &Item) -> Option<String> {
     ))
 }
 
-/// The page as one line, in api §18's key order; inside `event` every object's
+/// The page as one line, in api §18's key order, the list under the key
+/// `notifications`; inside `event` every object's
 /// keys are sorted by byte order, arrays keep their order.
 fn page_json(page: &Page) -> String {
-    let notifications = json::array(page.notifications.iter().map(item_json));
+    let notifications = json::array(page.items.iter().map(item_json));
     json::Object::new()
         .raw("notifications", notifications)
         .raw("unread", page.unread.to_string())
@@ -274,7 +275,7 @@ mod tests {
         item.task_id = Some("T".to_string());
         item.event = serde_json::from_str(r#"{"kind":"created","z":1,"a":{"c":3,"b":2}}"#).unwrap();
         let page = Page {
-            notifications: vec![item],
+            items: vec![item],
             unread: 4,
             next: Some("n9".to_string()),
         };

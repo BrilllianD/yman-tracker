@@ -1,6 +1,6 @@
 //! `yman ls` in cloud mode (cloud §9.3).
 //!
-//! One `GET /projects/<KEY>/tasks` with the flags as a query: the server
+//! One `POST /api/tasks/list` with the flags as a JSON body: the server
 //! filters, sorts and limits, so this module only maps each row to the git
 //! view and calls the git printer. `-t` is checked here first, with git's tag
 //! error, so a bad tag refuses before any request; an unknown `-s` status is
@@ -14,43 +14,63 @@ use crate::commands::ls;
 use crate::tags;
 use crate::task::TaskType;
 use anyhow::Result;
+use serde::Serialize;
+use std::ops::Not;
 
-/// The query pairs, in a fixed order, each only when set. The `all`/`limit`/
-/// `long` tail is [`wire::common_query`]; `assignee` goes trimmed, `-` and
-/// empty as given.
-fn query(a: &LsArgs) -> Result<Vec<(&'static str, String)>> {
-    let mut query: Vec<(&'static str, String)> = Vec::new();
-    for status in &a.statuses {
-        query.push(("status", status.clone()));
-    }
-    for tag in tags::normalize_all(&a.tags)? {
-        query.push(("tag", tag));
-    }
-    for task_type in &a.types {
-        query.push(("type", TaskType::from(*task_type).as_str().to_string()));
-    }
-    if let Some(who) = &a.assignee {
-        query.push(("assignee", who.trim().to_string()));
-    }
-    if let Some(priority) = a.priority {
-        query.push(("priority", priority.to_string()));
-    }
-    if let Some(id) = &a.related {
-        query.push(("related", id.clone()));
-    }
-    if let Some(text) = &a.grep {
-        query.push(("q", text.clone()));
-    }
-    query.extend(wire::common_query(a.all, a.limit, a.long));
-    Ok(query)
+/// The body of `POST /api/tasks/list` (api §8.5). A filter that is not set is
+/// left out; the server refuses a field it does not know.
+#[derive(Serialize, Debug)]
+struct Filters {
+    project: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    statuses: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    types: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    assignee: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    priority: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    related: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    q: Option<String>,
+    #[serde(skip_serializing_if = "Not::not")]
+    all: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit: Option<usize>,
+    #[serde(skip_serializing_if = "Not::not")]
+    long: bool,
+}
+
+/// The flags as the body; `assignee` goes trimmed, `-` and empty as given.
+fn filters(project: &str, a: &LsArgs) -> Result<Filters> {
+    Ok(Filters {
+        project: project.to_string(),
+        statuses: a.statuses.clone(),
+        tags: tags::normalize_all(&a.tags)?,
+        types: a
+            .types
+            .iter()
+            .map(|t| TaskType::from(*t).as_str())
+            .collect(),
+        assignee: a.assignee.as_ref().map(|who| who.trim().to_string()),
+        priority: a.priority,
+        related: a.related.clone(),
+        q: a.grep.clone(),
+        all: a.all,
+        limit: a.limit,
+        long: a.long,
+    })
 }
 
 pub fn run(target: &Target, a: LsArgs) -> Result<()> {
-    let query = query(&a)?;
+    let filters = filters(&target.project, &a)?;
     let client = Client::new(target)?;
-    let answer: wire::Tasks = client.get(&client.project("/tasks"), &query)?;
+    let answer: wire::Items<wire::Row> = client.ask("/tasks/list", &filters)?;
     let rows: Vec<ls::Row> = answer
-        .tasks
+        .items
         .into_iter()
         .map(|row| row.view(&target.project, &target.url))
         .collect();
@@ -83,13 +103,17 @@ mod tests {
         }
     }
 
-    #[test]
-    fn no_flags_send_no_query() {
-        assert_eq!(query(&none()).unwrap(), Vec::new());
+    fn body(a: &LsArgs) -> String {
+        serde_json::to_string(&filters("LGT", a).unwrap()).unwrap()
     }
 
     #[test]
-    fn every_flag_becomes_a_pair_in_order() {
+    fn no_flags_send_the_project_only() {
+        assert_eq!(body(&none()), r#"{"project":"LGT"}"#);
+    }
+
+    #[test]
+    fn every_flag_becomes_a_field() {
         let a = LsArgs {
             statuses: vec!["todo".to_string(), "doing".to_string()],
             tags: vec!["Auth".to_string()],
@@ -103,23 +127,14 @@ mod tests {
             long: true,
             json: false,
         };
-        let want: Vec<(&str, String)> = [
-            ("status", "todo"),
-            ("status", "doing"),
-            ("tag", "auth"),
-            ("type", "bug"),
-            ("assignee", "claude"),
-            ("priority", "2"),
-            ("related", "7"),
-            ("q", "login"),
-            ("all", "true"),
-            ("limit", "3"),
-            ("long", "true"),
-        ]
-        .into_iter()
-        .map(|(key, value)| (key, value.to_string()))
-        .collect();
-        assert_eq!(query(&a).unwrap(), want);
+        assert_eq!(
+            body(&a),
+            concat!(
+                r#"{"project":"LGT","statuses":["todo","doing"],"tags":["auth"],"types":["bug"],"#,
+                r#""assignee":"claude","priority":2,"related":"7","q":"login","all":true,"#,
+                r#""limit":3,"long":true}"#
+            )
+        );
     }
 
     #[test]
@@ -127,7 +142,7 @@ mod tests {
         let mut a = none();
         a.tags = vec!["a b".to_string()];
         assert_eq!(
-            query(&a).unwrap_err().to_string(),
+            filters("LGT", &a).unwrap_err().to_string(),
             "invalid tag \"a b\"; tags must not contain whitespace, commas or control characters"
         );
     }

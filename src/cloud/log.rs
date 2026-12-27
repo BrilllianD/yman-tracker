@@ -1,17 +1,17 @@
 //! `yman log` in cloud mode (cloud §9.4, api §8.7 and §7): the task's log or
 //! the project's event feed, one line per event, newest first.
 //!
-//! With an id, `GET /projects/<KEY>/tasks/<id>/log` answers for a deleted task
-//! too and carries the commits from before a conversion; a task the server
-//! never saw is exit 4 through `get_task`. Without an id, `GET /events` is the
-//! only paged route and the project's feed: there is no project log. Each
+//! With an id, `GET /api/tasks/log` answers for a deleted task too and carries
+//! the commits from before a conversion; a task the server never saw is exit 4
+//! through `read_task`. Without an id, `GET /api/sync/events` is the only paged
+//! route and the project's feed: there is no project log. Each
 //! event renders through [`subject`] into git mode's commit grammar; `-n`
 //! counts printed lines, so the task log re-reads with a doubled `limit` and
 //! the feed reads further pages with `before`.
 
 use crate::cli::LogArgs;
 use crate::cloud::Target;
-use crate::cloud::client::{self, Client};
+use crate::cloud::client::Client;
 use crate::cloud::set::change_tokens;
 use crate::cloud::wire;
 use crate::cloud::wire::{Event, EventPage, LogEntry, LogPage};
@@ -66,7 +66,7 @@ pub(super) fn run(target: &Target, a: LogArgs) -> Result<()> {
     }
 }
 
-/// The task's log, `GET .../tasks/<id>/log?limit=<L>`: re-read with `L * 2`
+/// The task's log, `GET /api/tasks/log?limit=<L>`: re-read with `L * 2`
 /// while fewer than `n` lines print and the server answered a full page.
 /// Then the current title, when the log holds no title before its creation,
 /// and the actor list when a printed line names a uuid.
@@ -77,23 +77,19 @@ fn task_log(target: &Target, id: &str, n: usize) -> Result<()> {
         return Err(NotFound::new(format!("task {id} not found")).into());
     }
     let client = Client::new(target)?;
-    let path = client.project(&format!("/tasks/{}/log", client::encode(id)));
     let mut limit = u32::try_from(n).unwrap_or(u32::MAX);
     let entries = loop {
-        let page: LogPage = client.get_task(id, &path, &[("limit", limit.to_string())])?;
-        let full = page.entries.len() == limit as usize;
-        let printed = walk_log(&page.entries, id, None, n, &HashMap::new())
-            .0
-            .len();
+        let page: LogPage = client.read_task("/tasks/log", id, &[("limit", limit.to_string())])?;
+        let full = page.items.len() == limit as usize;
+        let printed = walk_log(&page.items, id, None, n, &HashMap::new()).0.len();
         if printed >= n || !full || limit == u32::MAX {
-            break page.entries;
+            break page.items;
         }
         limit = limit.saturating_mul(2);
     };
 
     let title = if needs_title(&entries, id, n) {
-        let path = client.project(&format!("/tasks/{}", client::encode(id)));
-        let detail: wire::Detail = client.get_task(id, &path, &[])?;
+        let detail: wire::Detail = client.read_task("/tasks/get", id, &[])?;
         Some(detail.title)
     } else {
         None
@@ -107,7 +103,7 @@ fn task_log(target: &Target, id: &str, n: usize) -> Result<()> {
     Ok(())
 }
 
-/// The project's feed, `GET /events?project=<KEY>&limit=<P>` with
+/// The project's feed, `GET /api/sync/events?project=<KEY>&limit=<P>` with
 /// `P = min(n, 200)`, paged with `before=<next>` while fewer than `n` lines
 /// print. `-n 0` sends nothing.
 fn feed(target: &Target, n: usize) -> Result<()> {
@@ -126,9 +122,9 @@ fn feed(target: &Target, n: usize) -> Result<()> {
         if let Some(next) = before {
             query.push(("before", next.to_string()));
         }
-        let page: EventPage = client.get("/events", &query)?;
+        let page: EventPage = client.read("/sync/events", &query)?;
         let next = page.next;
-        events.extend(page.events);
+        events.extend(page.items);
         if event_items(&events, n, &HashMap::new()).len() >= n || next.is_none() {
             break;
         }
@@ -143,7 +139,7 @@ fn feed(target: &Target, n: usize) -> Result<()> {
     Ok(())
 }
 
-/// The `/actors?disabled=true` read, only when a printed line names a uuid:
+/// The `/api/actors/list?disabled=true` read, only when a printed line names a uuid:
 /// an `actor_id` of an event, or an `assignee_id` value of a printed update.
 /// A commit line prints no actor, so its `actor_id` counts for nothing.
 fn actor_names(client: &Client, items: &[Item]) -> Result<HashMap<String, String>> {
@@ -154,8 +150,10 @@ fn actor_names(client: &Client, items: &[Item]) -> Result<HashMap<String, String
     if !needed {
         return Ok(HashMap::new());
     }
-    let list: Vec<wire::ActorRef> = client.get("/actors", &[("disabled", "true".to_string())])?;
+    let list: wire::Items<wire::ActorRef> =
+        client.read("/actors/list", &[("disabled", "true".to_string())])?;
     Ok(list
+        .items
         .into_iter()
         .map(|actor| (actor.id, actor.handle))
         .collect())
@@ -584,7 +582,7 @@ mod tests {
     }
 
     /// A git project's log is commit lines only: none of them prints an
-    /// actor, so the run must not spend a request on `/actors`.
+    /// actor, so the run must not spend a request on the actor list.
     #[test]
     fn a_commit_only_log_reads_no_actors() {
         let entry = LogEntry {

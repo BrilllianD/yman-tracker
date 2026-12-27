@@ -1,6 +1,6 @@
 //! `yman plan` in cloud mode (cloud §9.3).
 //!
-//! One `GET /projects/<KEY>/tasks/<id>/plan`: the head task, the per-status
+//! One `GET /api/tasks/plan`: the head task, the per-status
 //! counts and the open steps, already filtered, sorted and limited by the
 //! server. `total` is the sum of the counts, which the server counts before
 //! hiding closed steps, as git mode does. The head task may come back from
@@ -9,7 +9,7 @@
 
 use crate::cli::PlanArgs;
 use crate::cloud::Target;
-use crate::cloud::client::{self, Client};
+use crate::cloud::client::Client;
 use crate::cloud::wire;
 use crate::commands::plan;
 use anyhow::Result;
@@ -18,8 +18,7 @@ pub fn run(target: &Target, a: PlanArgs) -> Result<()> {
     let query = wire::common_query(a.all, a.limit, a.long);
 
     let client = Client::new(target)?;
-    let path = client.project(&format!("/tasks/{}/plan", client::encode(&a.id)));
-    let answer: wire::Plan = client.get_task(&a.id, &path, &query)?;
+    let answer: wire::Plan = client.read_task("/tasks/plan", &a.id, &query)?;
 
     if let Some(note) = wire::moved_note(
         &a.id,

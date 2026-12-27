@@ -109,7 +109,7 @@ commit.
 | unknown task | `task <id> not found` |
 | task present but unloadable | `task <id> is broken: <dir>: <why>` |
 | duplicate folders for one id | `duplicate task id <id>: <relA>, <relB>` — paths relative to `.yman`, so the two may differ only in their status directory |
-| bad status | `unknown status "<s>"; allowed: <list joined by ", ">` |
+| bad status | `unknown status "<s>"; allowed: <list joined by ", ">` — cloud `ls` prints the same line, from the server's refusal |
 | bad type | `unknown type "<v>"; allowed: bug, feature, chore, epic` — an `m.yml` value, making the task broken; `--type` with a bad value is a usage error (exit 2): `error: invalid value '<v>' for '--type <TYPE>'` then `  [possible values: bug, feature, chore, epic]` |
 | unsupported config version | `invalid .yman/config.toml: unsupported version <n> (this yman understands 1 and 2)` |
 | a non-string `mirror.poke_url` | `invalid .yman/config.toml: mirror.poke_url must be a string` |
@@ -253,13 +253,15 @@ commit.
 | `429 rate_limited` with `retry_after_secs` over 10, or on the second answer | `too many requests to <url>; retry in <n> s` — exit 1 |
 | a `2xx` body the client cannot parse, a `3xx` answer (never followed), or any other non-`2xx` answer that is not the error envelope | `unexpected answer from <url>; the server may be newer than this yman` — exit 1 |
 | any other server error code, or a row above missing its detail key | the server's `message` — exit 1 |
-| `404 task_not_found`, or an id in `missing` of `show`'s `ids` request | `task <sent id> not found` — exit 4, decided by the error code, never by the status; for a `missing` id, `<sent id>` is the id as given |
+| `404 task_not_found` | `task <sent id> not found` — exit 4, decided by the error code, never by the status |
 
-### Cloud refusals: `status`, `init` and `login`
+### Cloud refusals: `status`, `init`, `login` and the read commands
 
-These three commands use the server's `/api/<context>` addresses, where a refusal is a code with
-parameters and `yman` words the message. The other cloud commands still use `/api/v1` and print the
-rows above. Common to both are the rows for a server that cannot be reached, a TLS failure, a `413`
+`status`, `init`, `login`, `ls`, `show`, `plan`, `log`, `tags` (the listing), `state` (printing) and
+`inbox` (listing) use the server's `/api/<context>` addresses, where a refusal is a code with
+parameters and `yman` words the message. The other cloud commands, `cat`, `inbox read`,
+`tags rename`, `tags rm`, `state set` and every other write among them, still use `/api/v1` and print
+the rows above. Common to both are the rows for a server that cannot be reached, a TLS failure, a `413`
 without an error object and an answer `yman` cannot parse or a `3xx`. Every text from the server is
 folded into one line. Exit 1 unless the row says otherwise.
 
@@ -281,7 +283,7 @@ folded into one line. Exit 1 unless the row says otherwise.
 | `request.id_taken` and every other conflict with a field | `<field> conflicts with an existing value` |
 | `auth.invalid_credentials` | `wrong e-mail or password, or the link is not valid` |
 | `auth.mail_not_configured` | `mail is not configured` |
-| `tasks.task_not_found` | `task <id> not found`, with the id `yman` sent — exit 4 |
+| `tasks.task_not_found`, or an id in `missing` of `show` with several ids | `task <id> not found`, with the id `yman` sent — exit 4 |
 | `tasks.invalid_status` | `unknown status "<status>"; allowed: <a>, <b>` |
 | `tasks.sections_invalid` | `sections refused: <reason>` |
 | `tasks.relation_invalid` | `relation refused: <reason>` |

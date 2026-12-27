@@ -209,12 +209,12 @@ pub(super) struct Removed {
     pub(super) notes: Vec<Note>,
 }
 
-/// `GET /projects/<KEY>/tasks/<id>/log` (api §8.7): the task's events, newest
+/// `GET /api/tasks/log` (api §8.7): the task's events, newest
 /// first, and the git commits from before a conversion after them. There is
 /// no cursor: the route takes a `limit` and the caller re-reads.
 #[derive(Deserialize)]
 pub(super) struct LogPage {
-    pub(super) entries: Vec<LogEntry>,
+    pub(super) items: Vec<LogEntry>,
 }
 
 /// One entry of [`LogPage`]. An event carries a `kind`; a commit entry has
@@ -236,11 +236,11 @@ pub(super) struct LogEntry {
     pub(super) subject: Option<String>,
 }
 
-/// `GET /events` (api §7): one page of the feed, newest first, and the `seq`
+/// `GET /api/sync/events` (api §7): one page of the feed, newest first, and the `seq`
 /// to pass as `before` for the next page, null at the end.
 #[derive(Deserialize)]
 pub(super) struct EventPage {
-    pub(super) events: Vec<Event>,
+    pub(super) items: Vec<Event>,
     #[serde(default)]
     pub(super) next: Option<i64>,
 }
@@ -498,10 +498,10 @@ pub(super) fn common_query(
     query
 }
 
-/// `GET /projects/<KEY>/tasks`.
+/// A list answer under `/api`.
 #[derive(Deserialize)]
-pub(super) struct Tasks {
-    pub(super) tasks: Vec<Row>,
+pub(super) struct Items<T> {
+    pub(super) items: Vec<T>,
 }
 
 /// `GET /projects/<KEY>/tasks/<id>/plan`.
@@ -604,11 +604,11 @@ pub(super) fn task_url(base: &str, full_id: &str) -> String {
     format!("{base}/tasks/{full_id}")
 }
 
-/// `GET /projects/<KEY>/tasks?ids=...` (api §8.5): the details in the given
-/// order, and the ids the server could not find.
+/// `GET /api/tasks/get-many` (api §8.5): the details in the given order, and
+/// the ids the server could not find.
 #[derive(Deserialize)]
 pub(super) struct Details {
-    pub(super) tasks: Vec<Detail>,
+    pub(super) items: Vec<Detail>,
     pub(super) missing: Vec<String>,
 }
 
@@ -1044,13 +1044,13 @@ mod tests {
     #[test]
     fn a_log_entry_parses_the_server_shape() {
         let page: LogPage = serde_json::from_str(
-            r#"{"entries":[{"at":"2026-12-21T13:04:00.5+03:00",
+            r#"{"items":[{"at":"2026-12-21T13:04:00.5+03:00",
                 "actor_id":"a1","actor_raw":null,"source":"cli",
                 "kind":"task.updated","changes":{"tags":[[],["ui"]]},
                 "seq":42,"commit":null,"subject":null}]}"#,
         )
         .unwrap();
-        let entry = &page.entries[0];
+        let entry = &page.items[0];
         assert_eq!(format_ts(&entry.at), "2026-12-21T10:04:00Z");
         assert_eq!(entry.actor_id.as_deref(), Some("a1"));
         assert_eq!(entry.actor_raw, None);
@@ -1065,14 +1065,14 @@ mod tests {
     #[test]
     fn a_log_commit_entry_leaves_kind_and_changes_null() {
         let page: LogPage = serde_json::from_str(
-            r#"{"entries":[{"at":"2026-12-20T23:30:00-01:00",
+            r#"{"items":[{"at":"2026-12-20T23:30:00-01:00",
                 "actor_id":null,"actor_raw":"alice","source":"git",
                 "kind":null,"changes":null,"seq":null,
                 "commit":"2ce4b20aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "subject":"task(1): add \"X\""}]}"#,
         )
         .unwrap();
-        let entry = &page.entries[0];
+        let entry = &page.items[0];
         assert_eq!(format_ts(&entry.at), "2026-12-21T00:30:00Z");
         assert_eq!(entry.actor_raw.as_deref(), Some("alice"));
         assert_eq!(entry.kind, None);
@@ -1089,25 +1089,25 @@ mod tests {
     #[test]
     fn an_event_page_ends_with_a_null_next_and_takes_a_null_row() {
         let page: EventPage = serde_json::from_str(
-            r#"{"events":[{"seq":41,"at":"2026-12-21T10:00:00Z",
+            r#"{"items":[{"seq":41,"at":"2026-12-21T10:00:00Z",
                 "actor_id":"a1","actor_raw":null,"source":"cli",
                 "task_id":null,"kind":"project.state_updated","changes":{},
                 "row":null,"request_id":null}],"next":null}"#,
         )
         .unwrap();
         assert_eq!(page.next, None);
-        assert_eq!(page.events[0].kind, "project.state_updated");
-        assert_eq!(page.events[0].task_id, None);
-        assert!(page.events[0].row.is_none());
+        assert_eq!(page.items[0].kind, "project.state_updated");
+        assert_eq!(page.items[0].task_id, None);
+        assert!(page.items[0].row.is_none());
 
         let with_row: EventPage = serde_json::from_str(
-            r#"{"events":[{"at":"2026-12-21T10:00:00Z","actor_id":null,
+            r#"{"items":[{"at":"2026-12-21T10:00:00Z","actor_id":null,
                 "actor_raw":"alice","kind":"comment.added","changes":{},
                 "row":{"local_id":"1","title":"Fix login"}}],"next":40}"#,
         )
         .unwrap();
         assert_eq!(with_row.next, Some(40));
-        let row = with_row.events[0].row.as_ref().unwrap();
+        let row = with_row.items[0].row.as_ref().unwrap();
         assert_eq!(row.local_id.as_deref(), Some("1"));
         assert_eq!(row.title, "Fix login");
     }

@@ -3,7 +3,7 @@
 //! [`Client`] builds the `ureq` agent once: timeouts, the user agent and
 //! `Accept` header, no redirect following (the bearer token must not travel to
 //! another host), and the proxy from the environment except for loopback.
-//! [`Client::read`] then either parses a `2xx` body with `serde_json` or hands
+//! [`Client::read`] and its neighbours then either parse a `2xx` body with `serde_json` or hands
 //! status and body to [`refusal::error_for`]. The commands not yet moved to the
 //! `/api` addresses still go to `/api/v1` through [`Client::get`] and its
 //! neighbours, whose refusals [`error_for`] words. Every request names this
@@ -50,11 +50,14 @@ const MAX_RETRY_AFTER: u64 = 10;
 type Mapper = fn(&str, &str, Option<&str>, u16, &str) -> anyhow::Error;
 
 /// What one request through [`Client::exchange`] sends: a read with its
-/// query, a write with its method, body, content type and `Idempotency-Key`,
+/// query or its body, a write with its method, body, content type and `Idempotency-Key`,
 /// or an attachment download. The key lives here so every attempt of that
 /// call reuses it.
 enum Req<'a> {
     Read(&'a [(&'a str, String)]),
+    /// A reading `POST`: its arguments are a JSON body and it changes
+    /// nothing, so it has no `Idempotency-Key`.
+    Ask(&'a [u8]),
     Write {
         method: &'a Method,
         body: &'a [u8],
@@ -71,7 +74,7 @@ enum Req<'a> {
 impl Req<'_> {
     fn timeout(&self) -> Duration {
         match self {
-            Req::Read(_) => REQUEST_TIMEOUT,
+            Req::Read(_) | Req::Ask(_) => REQUEST_TIMEOUT,
             Req::Write { transfer: true, .. } => TRANSFER_TIMEOUT,
             Req::Write { .. } => REQUEST_TIMEOUT,
             Req::Download => TRANSFER_TIMEOUT,
@@ -121,6 +124,29 @@ impl Client {
     pub fn read<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
         let path = format!("/api{path}");
         self.call(None, &path, Req::Read(query), refusal::error_for)
+    }
+
+    /// [`read`](Self::read) for a request about one id given on the command
+    /// line: it sends `task` and `project` itself, and `id` words `task <id>
+    /// not found`.
+    pub fn read_task<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        id: &str,
+        more: &[(&str, String)],
+    ) -> Result<T> {
+        let mut query = vec![("task", id.to_string()), ("project", self.project.clone())];
+        query.extend_from_slice(more);
+        let path = format!("/api{path}");
+        self.call(Some(id), &path, Req::Read(&query), refusal::error_for)
+    }
+
+    /// A reading `POST <url>/api<path>`: a JSON body, no `Idempotency-Key`
+    /// and no `YMAN_ACTOR` check.
+    pub fn ask<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
+        let bytes = serde_json::to_vec(body)?;
+        let path = format!("/api{path}");
+        self.call(None, &path, Req::Ask(&bytes), refusal::error_for)
     }
 
     /// `GET <url>/api/v1<path>`, with `path` starting at the slash.
@@ -368,6 +394,15 @@ impl Client {
                 }
                 request = request.header("Authorization", format!("Bearer {}", self.token));
                 request.call()
+            }
+            Req::Ask(body) => {
+                let request = ureq::http::Request::builder()
+                    .method(Method::POST)
+                    .uri(url)
+                    .header("Authorization", format!("Bearer {}", self.token))
+                    .header("Content-Type", "application/json")
+                    .body(*body);
+                self.run_with_timeout(request, req)
             }
             Req::Write {
                 method,

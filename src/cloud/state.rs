@@ -1,6 +1,6 @@
 //! `yman state` in cloud mode (cloud §6.2).
 //!
-//! One `GET /projects/<KEY>/state` answers `state_md`; this module prints it
+//! One `GET /api/projects/state/get` answers `state_md`; this module prints it
 //! as git mode prints `.yman/state.md`, adding the newline git mode's file
 //! always carries, and says the same note when there is no state yet.
 //! `state set` is one `PUT` with the trimmed text and prints `state updated`;
@@ -24,7 +24,10 @@ pub fn run(target: &Target, a: StateArgs) -> Result<()> {
 
 fn show(target: &Target) -> Result<()> {
     let client = Client::new(target)?;
-    let state: wire::State = client.get(&client.project("/state"), &[])?;
+    let state: wire::State = client.read(
+        "/projects/state/get",
+        &[("project", target.project.clone())],
+    )?;
     if state.state_md.trim().is_empty() {
         eprintln!("note: no project state yet; write one with yman state set -m <text>");
         return Ok(());
