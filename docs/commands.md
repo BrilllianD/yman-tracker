@@ -352,9 +352,10 @@ silently 0.
 In cloud mode `ls` sends one `POST /api/tasks/list`, a read, with `project` and the flags in a JSON
 body (`statuses`, `tags`, `types`, `assignee`, `priority`, `related`, `q`, `all`, `limit`, `long`),
 and the server filters, sorts and limits (cloud §9.3). `-t` is still checked here first, so an
-invalid tag is the git-mode error before any request; an unknown `-s` status is the server's error
-text, since only the server knows the project's statuses. There are no broken-folder rows. Text and
-`--json` print through the git printers, with the same columns, keys and order.
+invalid tag is the git-mode error before any request. An unknown `-s` status is refused by the
+server, since only it knows the project's statuses, and `yman` words the refusal
+([errors.md](errors.md#cloud-refusals)). There are no broken-folder rows. Text and `--json` print
+through the git printers, with the same columns, keys and order.
 
 ### `show`
 
@@ -1043,10 +1044,10 @@ In cloud mode one id is one request: `start`, `done`, `cancel` and `reopen` send
 are one `POST /api/tasks/bulk` with `project`, `tasks`, `atomic: false` and `comment` under `-m`,
 carrying the verb as `op` or, for `move` and `prio`, `op: "set"` with its fields under `set`. The
 change lines of the applied ids print in request order, then the server's notes, then the error of
-the id that stopped the run, with git mode's exit codes. The
-cancel status, the reopen check and the status name are the server's, so their
-messages are the server's. An empty id or a blank `-m` is refused before any
-request, for every id at once.
+the id that stopped the run, with git mode's exit codes. The server checks the cancel status, the
+reopen and the status name, and `yman` words those refusals
+([errors.md](errors.md#cloud-refusals)). An empty id or a blank `-m` is refused before any request,
+for every id at once.
 
 `cancel` has no fallback on purpose: picking one of several closed statuses by
 position is the guesswork the named roles exist to remove.

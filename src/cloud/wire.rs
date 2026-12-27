@@ -113,8 +113,9 @@ pub(super) struct NewTask {
 }
 
 /// One task in a write answer: the server's `TaskOut`, the list row
-/// (`server/src/model/task.rs`) plus `dir`. It carries no `project_key`, a
-/// local id may be absent, and so may the folder.
+/// (`server/src/model/task.rs`) plus `dir` and `project_key`, the project the
+/// task is in after the write, on which the note about a moved task depends.
+/// A local id may be absent, and so may the folder.
 #[derive(Deserialize)]
 pub(super) struct Created {
     /// The task uuid.

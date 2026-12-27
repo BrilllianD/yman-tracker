@@ -4352,8 +4352,9 @@ fn failed_line(url: &str, status: u16) -> String {
     format!("error: {url} failed ({status})\n  request_id: r-1\n")
 }
 
-/// A `200 {task, notes}` answer carrying one created task. The server's write
-/// row has no `project_key`, so the id is the target project's.
+/// A `200 {task, notes}` answer carrying one created task. The fixture leaves
+/// out the `project_key` of the server's write row, so the id is the target
+/// project's.
 fn created(local_id: &str, dir: &str) -> Reply {
     Reply::Json {
         status: 200,
@@ -4363,7 +4364,8 @@ fn created(local_id: &str, dir: &str) -> Reply {
 }
 
 /// The server's write row (`TaskOut`): every list-row field of
-/// `server/src/model/task.rs` in order, plus `dir`, and no `project_key`.
+/// `server/src/model/task.rs` in order, plus `dir`. The fixture leaves out the
+/// row's `project_key`.
 const SERVER_ROW: &str = concat!(
     r#"{"id":"0190f0a0-0000-7000-8000-000000000015","#,
     r#""project_id":"0190f0a0-0000-7000-8000-000000000001","#,
