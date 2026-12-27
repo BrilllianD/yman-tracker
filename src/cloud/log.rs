@@ -608,7 +608,7 @@ mod tests {
             project: "LGT".to_string(),
             leftover: false,
         };
-        let client = Client::with_token(&target, "ymc_test".to_string()).unwrap();
+        let client = Client::with_token(&target, "yms_test".to_string()).unwrap();
         assert!(actor_names(&client, &items).unwrap().is_empty());
     }
 

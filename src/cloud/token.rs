@@ -30,6 +30,19 @@ fn resolve(url: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<String> {
     bail!("no token for {url}; set YMAN_TOKEN or run: yman login")
 }
 
+/// Refuse a token of the old format. The server revoked every `ymc_` token,
+/// and its `401` would not say what to do about it, so the client knows the old
+/// prefix and names the way out. The token is never part of the text.
+pub fn refuse_old(token: &str) -> Result<()> {
+    if token.starts_with("ymc_") {
+        bail!(
+            "this token has the old format ymc_, which the server no longer accepts; \
+             create a new token in the web interface, then set YMAN_TOKEN or run: yman login"
+        );
+    }
+    Ok(())
+}
+
 /// Where the credentials file lives: an absolute `XDG_CONFIG_HOME`, else
 /// `$HOME/.config`. `None` means neither is usable, treated as "no file".
 pub fn path(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
@@ -159,20 +172,20 @@ mod tests {
         let table: toml::Table = toml::from_str(
             r#"
                 ["http://127.0.0.1:1"]
-                token = "ymc_one"
+                token = "yms_one"
                 ["http://127.0.0.1:12"]
-                token = "ymc_twelve"
+                token = "yms_twelve"
             "#,
         )
         .unwrap();
         let path = Path::new("/cfg/yman/credentials.toml");
         assert_eq!(
             lookup(&table, "http://127.0.0.1:1", path).unwrap(),
-            Some("ymc_one".to_string())
+            Some("yms_one".to_string())
         );
         assert_eq!(
             lookup(&table, "http://127.0.0.1:12", path).unwrap(),
-            Some("ymc_twelve".to_string())
+            Some("yms_twelve".to_string())
         );
         assert_eq!(lookup(&table, "http://127.0.0.1:2", path).unwrap(), None);
     }
@@ -180,7 +193,7 @@ mod tests {
     #[test]
     fn lookup_without_the_url_is_none() {
         let table: toml::Table =
-            toml::from_str("[\"http://127.0.0.1:1\"]\ntoken = \"ymc_one\"\n").unwrap();
+            toml::from_str("[\"http://127.0.0.1:1\"]\ntoken = \"yms_one\"\n").unwrap();
         let path = Path::new("/cfg/yman/credentials.toml");
         assert_eq!(lookup(&table, "http://127.0.0.1:12", path).unwrap(), None);
     }
@@ -223,12 +236,12 @@ mod tests {
             std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
         }
         let mut map = BTreeMap::from([
-            ("YMAN_TOKEN", "ymc_env"),
+            ("YMAN_TOKEN", "yms_env"),
             ("HOME", dir.path().to_str().unwrap()),
         ]);
         {
             let env = env_map(&map);
-            assert_eq!(resolve("http://u", &env).unwrap(), "ymc_env");
+            assert_eq!(resolve("http://u", &env).unwrap(), "yms_env");
         }
 
         // Without the env token the same malformed file is reached and fails.
@@ -239,6 +252,22 @@ mod tests {
             err.to_string().starts_with("invalid ") && err.to_string().contains("credentials.toml"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn refuse_old_knows_only_the_old_prefix() {
+        for token in ["ymc_", "ymc_SECRETPART"] {
+            let err = refuse_old(token).unwrap_err().to_string();
+            assert_eq!(
+                err,
+                "this token has the old format ymc_, which the server no longer accepts; \
+                 create a new token in the web interface, then set YMAN_TOKEN or run: yman login"
+            );
+            assert!(!err.contains("SECRETPART"), "{err}");
+        }
+        for token in ["yms_x", "YMC_x", "ymc", "ymcx", "xymc_x"] {
+            assert!(refuse_old(token).is_ok(), "{token}");
+        }
     }
 
     #[test]
@@ -257,7 +286,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("credentials.toml");
-        std::fs::write(&path, "[\"http://u\"]\ntoken = \"ymc_secret\"\n").unwrap();
+        std::fs::write(&path, "[\"http://u\"]\ntoken = \"yms_secret\"\n").unwrap();
         let p = path.display();
 
         // One bit at a time in both the group and the other triples: any of
@@ -270,7 +299,7 @@ mod tests {
                 format!("{p} is readable by others; run: chmod 600 {p}"),
                 "{mode:o}"
             );
-            assert!(!err.contains("ymc_secret"), "{mode:o}: {err}");
+            assert!(!err.contains("yms_secret"), "{mode:o}: {err}");
         }
 
         // No group or other bit: the token is read, even owner-read-only.
@@ -279,7 +308,7 @@ mod tests {
             let table = load(&path).unwrap().expect("the private file is read");
             assert_eq!(
                 table["http://u"]["token"].as_str(),
-                Some("ymc_secret"),
+                Some("yms_secret"),
                 "{mode:o}"
             );
         }

@@ -146,13 +146,13 @@ mod tests {
     fn store_creates_0600() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("home/.config/yman/credentials.toml");
-        store(&path, &table_of(&[("http://u", "ymc_x")])).unwrap();
+        store(&path, &table_of(&[("http://u", "yms_x")])).unwrap();
 
         assert_eq!(mode(&path), 0o600);
         assert_eq!(mode(path.parent().unwrap()), 0o700);
         let text = std::fs::read_to_string(&path).unwrap();
         let table: toml::Table = toml::from_str(&text).unwrap();
-        assert_eq!(table["http://u"]["token"].as_str(), Some("ymc_x"));
+        assert_eq!(table["http://u"]["token"].as_str(), Some("yms_x"));
     }
 
     #[cfg(unix)]
@@ -166,7 +166,7 @@ mod tests {
         std::fs::write(&tmp, "stale").unwrap();
         std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-        store(&path, &table_of(&[("http://u", "ymc_x")])).unwrap();
+        store(&path, &table_of(&[("http://u", "yms_x")])).unwrap();
 
         assert_eq!(mode(&path), 0o600);
         assert!(!tmp.exists(), "the temp file is gone");
@@ -176,13 +176,13 @@ mod tests {
     fn store_keeps_other_tables() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("credentials.toml");
-        let table = table_of(&[("http://one", "ymc_one"), ("http://two", "ymc_two")]);
+        let table = table_of(&[("http://one", "yms_one"), ("http://two", "yms_two")]);
 
         store(&path, &table).unwrap();
 
         let text = std::fs::read_to_string(&path).unwrap();
         let parsed: toml::Table = toml::from_str(&text).unwrap();
         assert_eq!(parsed, table);
-        assert_eq!(parsed["http://two"]["token"].as_str(), Some("ymc_two"));
+        assert_eq!(parsed["http://two"]["token"].as_str(), Some("yms_two"));
     }
 }

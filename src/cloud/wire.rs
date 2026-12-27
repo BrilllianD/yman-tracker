@@ -866,8 +866,9 @@ mod tests {
     }
 
     /// The `task` of a write answer: the server's `TaskOut`, every list-row
-    /// field of `server/src/model/task.rs` in order, plus `dir`, and no
-    /// `project_key`.
+    /// field of `server/src/model/task.rs` in order, plus `dir`. The server also
+    /// sends `project_key`; it is left out here, as in an answer stored for a
+    /// retry before the server had it, and the test below adds it.
     const CREATED: &str = r##"{"id":"0190f0a0-0000-7000-8000-000000000015",
         "project_id":"0190f0a0-0000-7000-8000-000000000001",
         "local_id":"15","title":"Fix login","status":"todo","category":"todo",

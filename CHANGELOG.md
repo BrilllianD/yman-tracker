@@ -18,6 +18,9 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Changed
 
+- **Breaking:** tokens that start with `ymc_` are refused before any request, because the server no
+  longer accepts them. Create a new token (`yms_...`) in the web interface, then set `YMAN_TOKEN` or
+  run `yman login`.
 - **Breaking:** cloud mode needs a tracker server with the `/api/<context>` addresses. Every cloud
   command that asks the server uses them: `status`, `init`, `login`, `ls` (`list`), `show`, `plan`,
   `log`, `tags`, `tags rename`, `tags rm`, `state`, `state set`, `inbox`, `inbox read`, `add`,

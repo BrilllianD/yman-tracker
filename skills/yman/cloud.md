@@ -10,7 +10,9 @@ run `yman git` or edit `.yman/state.md`: neither exists; `yman state` and
 
 The token is `YMAN_TOKEN` when set, else the one `yman login` stored; with
 neither, every command that asks the server fails with
-`no token for <url>; set YMAN_TOKEN or run: yman login`, exit 1. `yman login`
+`no token for <url>; set YMAN_TOKEN or run: yman login`, exit 1. A token that
+starts with `ymc_` is refused the same way: create a new one in the web
+interface, and change or unset an old `YMAN_TOKEN`. `yman login`
 reads the token from stdin to EOF when stdin is not a terminal, and prompts
 without echo on a terminal, so an agent pipes it:
 `printf %s "$TOKEN" | yman login`. `yman login --logout` forgets the stored

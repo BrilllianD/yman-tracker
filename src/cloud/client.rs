@@ -100,7 +100,11 @@ impl Client {
 
     /// A client for a token that is not stored yet: `yman login` checks the
     /// token with `/api/auth/me` before it writes the credentials file.
+    ///
+    /// A token of the old format is refused here, before anything is sent,
+    /// because every client passes here.
     pub fn with_token(target: &Target, token: String) -> Result<Client> {
+        token::refuse_old(&token)?;
         let proxy = proxy_for(&target.url)?;
         let proxy_note = proxy.as_ref().map(|p| format!("{}:{}", p.host(), p.port()));
         Ok(Client {
@@ -804,7 +808,7 @@ mod tests {
                 .unwrap();
             stream.write_all(&answer).unwrap();
         });
-        let client = Client::with_token(&target(addr), "ymc_test".to_string()).unwrap();
+        let client = Client::with_token(&target(addr), "yms_test".to_string()).unwrap();
         let mut out = Vec::new();
         client.download("/x", "1", &[], &mut out).unwrap();
         server.join().unwrap();
@@ -835,7 +839,7 @@ mod tests {
             let second = listener.accept();
             assert!(second.is_err(), "the client retried after the body bytes");
         });
-        let client = Client::with_token(&target(addr), "ymc_test".to_string()).unwrap();
+        let client = Client::with_token(&target(addr), "yms_test".to_string()).unwrap();
         let mut out = Vec::new();
         let err = client.download("/x", "1", &[], &mut out).unwrap_err();
         assert_eq!(exit_code_for(&err), exit::UNREACHABLE, "{err}");
@@ -889,7 +893,7 @@ mod tests {
             keys
         });
         let target = target(addr);
-        let client = Client::with_token(&target, "ymc_test".to_string()).unwrap();
+        let client = Client::with_token(&target, "yms_test".to_string()).unwrap();
         // The first `send` would ask GET /api/auth/me for the YMAN_ACTOR check.
         client.actor_checked.set(true);
         let body = serde_json::json!({});

@@ -195,7 +195,7 @@ impl Fx {
         let mut cmd = self.yman(dir);
         cmd.env("YMAN_URL", stub.url())
             .env("YMAN_PROJECT", "LGT")
-            .env("YMAN_TOKEN", "ymc_test");
+            .env("YMAN_TOKEN", "yms_test");
         cmd
     }
 

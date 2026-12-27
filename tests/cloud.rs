@@ -51,7 +51,7 @@ fn stub_answers_in_order_and_records_each_request() {
 
     let first = raw(
         &stub.url(),
-        b"GET /api/v1/a?x=1 HTTP/1.1\r\nAuthorization: Bearer ymc_test\r\n\r\n",
+        b"GET /api/v1/a?x=1 HTTP/1.1\r\nAuthorization: Bearer yms_test\r\n\r\n",
     );
     let second = raw(
         &stub.url(),
@@ -80,7 +80,7 @@ fn stub_answers_in_order_and_records_each_request() {
     assert!(
         seen[0]
             .headers
-            .contains(&("authorization".to_string(), "Bearer ymc_test".to_string())),
+            .contains(&("authorization".to_string(), "Bearer yms_test".to_string())),
         "{seen:?}"
     );
     assert_eq!(seen[1].method, "POST");
@@ -274,7 +274,7 @@ fn init_text(url: &str) -> String {
 /// `YMAN_PROJECT` stay unset: the flags name the target.
 fn init_cloud_cmd(fx: &common::Fx, dir: &Path, url: &str) -> assert_cmd::Command {
     let mut cmd = fx.yman(dir);
-    cmd.env("YMAN_TOKEN", "ymc_test")
+    cmd.env("YMAN_TOKEN", "yms_test")
         .args(["init", "--cloud", url, "--project", "LGT"]);
     cmd
 }
@@ -392,7 +392,7 @@ fn cloud_status_prints_the_four_lines() {
         };
         assert_eq!(
             header("authorization"),
-            Some("Bearer ymc_test"),
+            Some("Bearer yms_test"),
             "{request:?}"
         );
         assert_eq!(
@@ -529,7 +529,7 @@ fn cloud_old_server_is_named() {
     let out = fx
         .cloud(&plain, &stub)
         .arg("login")
-        .write_stdin("ymc_new\n")
+        .write_stdin("yms_new\n")
         .output()
         .unwrap();
     assert_refused(out, &stub.url());
@@ -881,7 +881,7 @@ fn cloud_init_cloud_writes_the_file_and_switches_mode() {
     // there.
     let out = fx
         .yman(&root)
-        .env("YMAN_TOKEN", "ymc_test")
+        .env("YMAN_TOKEN", "yms_test")
         .arg("init")
         .output()
         .unwrap();
@@ -1237,7 +1237,7 @@ fn cloud_status_rejected_token_is_not_authenticated() {
         )
     );
     assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
-    assert_bearer(&stub, "ymc_test");
+    assert_bearer(&stub, "yms_test");
 }
 
 #[test]
@@ -1249,7 +1249,7 @@ fn cloud_status_reads_the_credentials_file() {
     write_credentials(
         &fx,
         &format!(
-            "[\"https://other.example.test\"]\ntoken = \"ymc_other\"\n\n[\"{}\"]\ntoken = \"ymc_file\"\n",
+            "[\"https://other.example.test\"]\ntoken = \"yms_other\"\n\n[\"{}\"]\ntoken = \"yms_file\"\n",
             stub.url()
         ),
         0o600,
@@ -1265,7 +1265,7 @@ fn cloud_status_reads_the_credentials_file() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(stdout(&out), status_text(&stub.url()));
     assert_eq!(stderr(&out), "");
-    assert_bearer(&stub, "ymc_file");
+    assert_bearer(&stub, "yms_file");
 }
 
 #[test]
@@ -1277,7 +1277,7 @@ fn cloud_yman_token_wins_over_the_file() {
     write_credentials(
         &fx,
         &format!(
-            "[\"https://other.example.test\"]\ntoken = \"ymc_other\"\n\n[\"{}\"]\ntoken = \"ymc_file\"\n",
+            "[\"https://other.example.test\"]\ntoken = \"yms_other\"\n\n[\"{}\"]\ntoken = \"yms_file\"\n",
             stub.url()
         ),
         0o600,
@@ -1288,7 +1288,7 @@ fn cloud_yman_token_wins_over_the_file() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(stdout(&out), status_text(&stub.url()));
     assert_eq!(stderr(&out), "");
-    assert_bearer(&stub, "ymc_test");
+    assert_bearer(&stub, "yms_test");
 }
 
 #[test]
@@ -1299,7 +1299,7 @@ fn cloud_file_without_this_url_has_no_token() {
     let stub = Stub::start(vec![]);
     write_credentials(
         &fx,
-        "[\"https://other.example.test\"]\ntoken = \"ymc_other\"\n",
+        "[\"https://other.example.test\"]\ntoken = \"yms_other\"\n",
         0o600,
     );
 
@@ -1353,7 +1353,7 @@ fn cloud_credentials_readable_by_others_are_refused() {
     let stub = status_stub();
     write_credentials(
         &fx,
-        &format!("[\"{}\"]\ntoken = \"ymc_file\"\n", stub.url()),
+        &format!("[\"{}\"]\ntoken = \"yms_file\"\n", stub.url()),
         0o600,
     );
     let out = fx
@@ -1364,7 +1364,7 @@ fn cloud_credentials_readable_by_others_are_refused() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(stdout(&out), status_text(&stub.url()));
-    assert_bearer(&stub, "ymc_file");
+    assert_bearer(&stub, "yms_file");
 }
 
 #[cfg(unix)]
@@ -1376,7 +1376,7 @@ fn cloud_yman_token_skips_an_insecure_file() {
     let stub = status_stub();
     write_credentials(
         &fx,
-        &format!("[\"{}\"]\ntoken = \"ymc_file\"\n", stub.url()),
+        &format!("[\"{}\"]\ntoken = \"yms_file\"\n", stub.url()),
         0o644,
     );
 
@@ -1385,7 +1385,7 @@ fn cloud_yman_token_skips_an_insecure_file() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(stdout(&out), status_text(&stub.url()));
     assert_eq!(stderr(&out), "");
-    assert_bearer(&stub, "ymc_test");
+    assert_bearer(&stub, "yms_test");
 }
 
 #[test]
@@ -1425,30 +1425,85 @@ fn cloud_malformed_credentials_do_not_leak_the_token() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![]);
     let path = credentials_path(&fx);
-    write_credentials(
-        &fx,
-        &format!("[\"{}\"]\ntoken = \"ymc_secret\n", stub.url()),
-        0o600,
-    );
 
-    let out = fx
-        .cloud(&plain, &stub)
-        .env_remove("YMAN_TOKEN")
-        .arg("status")
-        .output()
-        .unwrap();
+    for body in [
+        "token = \"yms_secret\n",
+        "token = yms_secret\n",
+        "token = \"yms_secret\"\ntoken = \"yms_secret\"\n",
+    ] {
+        let stub = Stub::start(vec![]);
+        write_credentials(&fx, &format!("[\"{}\"]\n{body}", stub.url()), 0o600);
 
-    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
-    assert_eq!(stdout(&out), "");
-    let err = stderr(&out);
-    assert!(
-        err.starts_with(&format!("error: invalid {path}: ")),
-        "{err}"
-    );
-    assert!(!err.contains("ymc_secret"), "{err}");
-    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+        let out = fx
+            .cloud(&plain, &stub)
+            .env_remove("YMAN_TOKEN")
+            .arg("status")
+            .output()
+            .unwrap();
+
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "");
+        let err = stderr(&out);
+        assert!(
+            err.starts_with(&format!("error: invalid {path}: ")),
+            "{err}"
+        );
+        assert!(!err.contains("yms_secret"), "{err}");
+        assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+    }
+}
+
+/// Only the token that would be sent is judged: the variable, else the table of
+/// this server.
+#[test]
+fn cloud_old_token_is_refused_per_source_and_server() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let path = credentials_path(&fx);
+    let other = "http://other.example.test";
+    let table = |url: &str, token: &str| format!("[\"{url}\"]\ntoken = \"{token}\"\n");
+    let status = |stub: &Stub, variable: Option<&str>| {
+        let mut cmd = fx.cloud(&plain, stub);
+        match variable {
+            Some(token) => cmd.env("YMAN_TOKEN", token),
+            None => cmd.env_remove("YMAN_TOKEN"),
+        };
+        cmd.arg("status").output().unwrap()
+    };
+    let refused = |variable: Option<&str>, stored: &str| {
+        let stub = Stub::start(vec![]);
+        let file = table(&stub.url(), stored);
+        write_credentials(&fx, &file, 0o600);
+        let out = status(&stub, variable);
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "");
+        assert_eq!(stderr(&out), OLD_TOKEN);
+        assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), file);
+    };
+    let works = |variable: Option<&str>, stored: &str, elsewhere: Option<&str>, sent: &str| {
+        let stub = status_stub();
+        let mut file = table(&stub.url(), stored);
+        if let Some(token) = elsewhere {
+            file.push_str(&table(other, token));
+        }
+        write_credentials(&fx, &file, 0o600);
+        let out = status(&stub, variable);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert_eq!(stdout(&out), status_text(&stub.url()));
+        assert_bearer(&stub, sent);
+    };
+
+    // (a) The stored token of this server is old.
+    refused(None, "ymc_SECRETPART");
+    // (b) The old one belongs to another server.
+    works(None, "yms_file", Some("ymc_SECRETPART"), "yms_file");
+    // (c) An old variable wins over a good stored token.
+    refused(Some("ymc_SECRETPART"), "yms_file");
+    // (d) A good variable wins over an old stored token.
+    works(Some("yms_test"), "ymc_SECRETPART", None, "yms_test");
 }
 
 #[test]
@@ -1462,7 +1517,7 @@ fn cloud_refused_connection_exits_5() {
         .yman(&plain)
         .env("YMAN_URL", &url)
         .env("YMAN_PROJECT", "LGT")
-        .env("YMAN_TOKEN", "ymc_test")
+        .env("YMAN_TOKEN", "yms_test")
         .arg("status")
         .output()
         .unwrap();
@@ -1704,7 +1759,7 @@ fn cloud_proxy_failure_names_the_proxy() {
         .yman(&plain)
         .env("YMAN_URL", "https://t.example.test")
         .env("YMAN_PROJECT", "LGT")
-        .env("YMAN_TOKEN", "ymc_test")
+        .env("YMAN_TOKEN", "yms_test")
         .env("HTTPS_PROXY", &proxy)
         .arg("status")
         .output()
@@ -1731,7 +1786,7 @@ fn cloud_login_reads_stdin_and_writes_0600() {
     let out = fx
         .cloud(&plain, &stub)
         .arg("login")
-        .write_stdin("ymc_new\n")
+        .write_stdin("yms_new\n")
         .output()
         .unwrap();
 
@@ -1745,11 +1800,11 @@ fn cloud_login_reads_stdin_and_writes_0600() {
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
     assert_eq!(seen[0].path_and_query, "/api/auth/me");
-    assert_bearer(&stub, "ymc_new");
+    assert_bearer(&stub, "yms_new");
 
     let path = credentials_path(&fx);
     let table: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(table[&stub.url()]["token"].as_str(), Some("ymc_new"));
+    assert_eq!(table[&stub.url()]["token"].as_str(), Some("yms_new"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1764,17 +1819,17 @@ fn cloud_login_keeps_other_servers() {
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![me_answer()]);
-    let other = "[\"http://other.example.test\"]\ntoken = \"ymc_other\"\n".to_string();
+    let other = "[\"http://other.example.test\"]\ntoken = \"yms_other\"\n".to_string();
     write_credentials(
         &fx,
-        &format!("{other}\n[\"{}\"]\ntoken = \"ymc_old\"\n", stub.url()),
+        &format!("{other}\n[\"{}\"]\ntoken = \"yms_old\"\n", stub.url()),
         0o600,
     );
 
     let out = fx
         .cloud(&plain, &stub)
         .arg("login")
-        .write_stdin("ymc_new\n")
+        .write_stdin("yms_new\n")
         .output()
         .unwrap();
 
@@ -1786,7 +1841,7 @@ fn cloud_login_keeps_other_servers() {
         table["http://other.example.test"],
         other_table["http://other.example.test"]
     );
-    assert_eq!(table[&stub.url()]["token"].as_str(), Some("ymc_new"));
+    assert_eq!(table[&stub.url()]["token"].as_str(), Some("yms_new"));
 }
 
 #[test]
@@ -1809,7 +1864,7 @@ fn cloud_login_rejected_token_writes_nothing() {
     let out = fx
         .cloud(&plain, &stub)
         .arg("login")
-        .write_stdin("ymc_new\n")
+        .write_stdin("yms_new\n")
         .output()
         .unwrap();
 
@@ -1848,6 +1903,102 @@ fn cloud_login_empty_stdin() {
 }
 
 #[test]
+fn cloud_login_refuses_an_old_token() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![]);
+    let path = credentials_path(&fx);
+    let stored = format!(
+        "[\"{}\"]\ntoken = \"yms_old\"\n\n[\"http://other.example.test\"]\ntoken = \"yms_other\"\n",
+        stub.url()
+    );
+
+    for file in [None, Some(&stored)] {
+        if let Some(text) = file {
+            write_credentials(&fx, text, 0o600);
+        }
+        let out = fx
+            .cloud(&plain, &stub)
+            .arg("login")
+            .write_stdin("  ymc_SECRETPART \n")
+            .output()
+            .unwrap();
+
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "");
+        assert_eq!(stderr(&out), OLD_TOKEN);
+        assert!(stub.seen().is_empty(), "{:?}", stub.seen());
+        match file {
+            Some(text) => assert_eq!(&std::fs::read_to_string(&path).unwrap(), text),
+            None => assert!(!std::path::Path::new(&path).exists()),
+        }
+    }
+}
+
+/// A stored old token does not stand in the way of the two commands that get
+/// rid of it.
+#[test]
+fn cloud_login_replaces_and_logout_removes_an_old_token() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![
+        me_answer(),
+        meta_answer(),
+        me_answer(),
+        project_answer(),
+    ]);
+    let path = credentials_path(&fx);
+    let other = "http://other.example.test";
+    let stored = format!(
+        "[\"{}\"]\ntoken = \"ymc_SECRETPART\"\n\n[\"{other}\"]\ntoken = \"ymc_other\"\n",
+        stub.url()
+    );
+    let read_table =
+        || -> toml::Table { toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap() };
+
+    write_credentials(&fx, &stored, 0o600);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("YMAN_TOKEN", "ymc_env")
+        .arg("login")
+        .write_stdin("yms_new\n")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_bearer(&stub, "yms_new");
+    let table = read_table();
+    assert_eq!(table[&stub.url()]["token"].as_str(), Some("yms_new"));
+    assert_eq!(table[other]["token"].as_str(), Some("ymc_other"));
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .env_remove("YMAN_TOKEN")
+        .arg("status")
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_bearer(&stub, "yms_new");
+
+    write_credentials(&fx, &stored, 0o600);
+    let sent = stub.seen().len();
+    for _ in 0..2 {
+        let out = fx
+            .cloud(&plain, &stub)
+            .env("YMAN_TOKEN", "ymc_env")
+            .args(["login", "--logout"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert_eq!(stub.seen().len(), sent, "{:?}", stub.seen());
+        let table = read_table();
+        assert!(!table.contains_key(&stub.url()), "{table:?}");
+        assert_eq!(table[other]["token"].as_str(), Some("ymc_other"));
+    }
+}
+
+#[test]
 fn cloud_login_reports_a_non_utf8_stdin() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
@@ -1883,7 +2034,7 @@ fn cloud_login_cannot_locate_the_credentials_file() {
         .arg("login")
         .env("HOME", "")
         .env("XDG_CONFIG_HOME", "")
-        .write_stdin("ymc_new\n")
+        .write_stdin("yms_new\n")
         .output()
         .unwrap();
 
@@ -1902,7 +2053,7 @@ fn cloud_login_write_failure_keeps_the_old_file() {
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![me_answer()]);
-    let old = format!("[\"{}\"]\ntoken = \"ymc_old\"\n", stub.url());
+    let old = format!("[\"{}\"]\ntoken = \"yms_old\"\n", stub.url());
     write_credentials(&fx, &old, 0o600);
     // A directory where the temp file goes makes the write fail even as root,
     // and the rename is never reached, so the old file must stay untouched.
@@ -1917,7 +2068,7 @@ fn cloud_login_write_failure_keeps_the_old_file() {
     let out = fx
         .cloud(&plain, &stub)
         .arg("login")
-        .write_stdin("ymc_new\n")
+        .write_stdin("yms_new\n")
         .output()
         .unwrap();
 
@@ -1944,14 +2095,14 @@ fn cloud_login_refuses_an_insecure_file_first() {
     let path = credentials_path(&fx);
     write_credentials(
         &fx,
-        &format!("[\"{}\"]\ntoken = \"ymc_old\"\n", stub.url()),
+        &format!("[\"{}\"]\ntoken = \"yms_old\"\n", stub.url()),
         0o644,
     );
 
     let out = fx
         .cloud(&plain, &stub)
         .arg("login")
-        .write_stdin("ymc_new\n")
+        .write_stdin("yms_new\n")
         .output()
         .unwrap();
 
@@ -1973,7 +2124,7 @@ fn cloud_logout_removes_only_this_server() {
     write_credentials(
         &fx,
         &format!(
-            "[\"http://other.example.test\"]\ntoken = \"ymc_other\"\n\n[\"{}\"]\ntoken = \"ymc_old\"\n",
+            "[\"http://other.example.test\"]\ntoken = \"yms_other\"\n\n[\"{}\"]\ntoken = \"yms_old\"\n",
             stub.url()
         ),
         0o600,
@@ -1993,7 +2144,7 @@ fn cloud_logout_removes_only_this_server() {
     let table: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(
         table["http://other.example.test"]["token"].as_str(),
-        Some("ymc_other")
+        Some("yms_other")
     );
     assert!(table.get(&stub.url()).is_none());
     #[cfg(unix)]
@@ -2071,7 +2222,7 @@ fn cloud_key_check_logout_keeps_other_servers() {
         .cloud(&plain, &other)
         .env_remove("YMAN_TOKEN")
         .arg("login")
-        .write_stdin("ymc_other\n")
+        .write_stdin("yms_other\n")
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -2081,7 +2232,7 @@ fn cloud_key_check_logout_keeps_other_servers() {
         .cloud(&plain, &ours)
         .env_remove("YMAN_TOKEN")
         .arg("login")
-        .write_stdin("ymc_ours\n")
+        .write_stdin("yms_ours\n")
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -2092,8 +2243,8 @@ fn cloud_key_check_logout_keeps_other_servers() {
 
     let path = credentials_path(&fx);
     let table: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert_eq!(table[&other.url()]["token"].as_str(), Some("ymc_other"));
-    assert_eq!(table[&ours.url()]["token"].as_str(), Some("ymc_ours"));
+    assert_eq!(table[&other.url()]["token"].as_str(), Some("yms_other"));
+    assert_eq!(table[&ours.url()]["token"].as_str(), Some("yms_ours"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -2124,7 +2275,7 @@ fn cloud_key_check_logout_keeps_other_servers() {
     }
     let table: toml::Table = toml::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert!(table.get(&ours.url()).is_none(), "{table:?}");
-    assert_eq!(table[&other.url()]["token"].as_str(), Some("ymc_other"));
+    assert_eq!(table[&other.url()]["token"].as_str(), Some("yms_other"));
     assert!(
         !std::path::Path::new(&path)
             .with_file_name("credentials.toml.tmp")
@@ -2141,7 +2292,7 @@ fn cloud_key_check_logout_keeps_other_servers() {
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(stdout(&out), status_text(&other.url()));
-    assert_bearer(&other, "ymc_other");
+    assert_bearer(&other, "yms_other");
 
     // e. The logged-out server has no token left, and logout sent nothing.
     let out = fx
@@ -2172,7 +2323,7 @@ fn cloud_key_check_insecure_file_is_left_alone() {
     let stub = Stub::start(vec![]);
     let path = credentials_path(&fx);
     let text = format!(
-        "[\"{}\"]\ntoken = \"ymc_ours\"\n\n[\"http://other.example.test\"]\ntoken = \"ymc_other\"\n",
+        "[\"{}\"]\ntoken = \"yms_ours\"\n\n[\"http://other.example.test\"]\ntoken = \"yms_other\"\n",
         stub.url()
     );
 
@@ -2210,8 +2361,8 @@ fn cloud_key_check_insecure_file_is_left_alone() {
     assert!(stub.seen().is_empty(), "{:?}", stub.seen());
     assert!(err.starts_with("error: "), "{err}");
     assert!(err.contains(&path), "{err}");
-    assert!(!err.contains("ymc_ours"), "{err}");
-    assert!(!err.contains("ymc_other"), "{err}");
+    assert!(!err.contains("yms_ours"), "{err}");
+    assert!(!err.contains("yms_other"), "{err}");
 }
 
 /// One CLI row (api §16.1) with the fields `wire::Row` reads, the rest left
@@ -4471,7 +4622,7 @@ fn cloud_add_retry_keeps_the_idempotency_key() {
     let first = sent_key(&seen[0]);
     assert_key_format(&first);
     assert_eq!(sent_key(&seen[1]), first);
-    assert_bearer(&stub, "ymc_test");
+    assert_bearer(&stub, "yms_test");
 }
 
 #[test]
@@ -4561,7 +4712,7 @@ fn cloud_add_posts_the_task_and_prints_added() {
             .contains(&("content-type".to_string(), "application/json".to_string())),
         "{seen:?}"
     );
-    assert_bearer(&stub, "ymc_test");
+    assert_bearer(&stub, "yms_test");
 }
 
 #[test]
@@ -7319,7 +7470,7 @@ fn cloud_rm_prints_notes_before_removed() {
     fx.sandbox(&mut cmd);
     cmd.env("YMAN_URL", stub.url())
         .env("YMAN_PROJECT", "LGT")
-        .env("YMAN_TOKEN", "ymc_test");
+        .env("YMAN_TOKEN", "yms_test");
     let out = cmd.output().unwrap();
 
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -9782,6 +9933,10 @@ enum Want {
     Local(i32),
 }
 
+/// stderr of a command that refused a token of the old format.
+const OLD_TOKEN: &str = "error: this token has the old format ymc_, which the server no longer \
+    accepts; create a new token in the web interface, then set YMAN_TOKEN or run: yman login\n";
+
 /// The key check: every subcommand `yman --help` lists either reaches for the
 /// server or gives its decided local outcome in cloud mode. No command may
 /// still refuse because cloud mode has not learned it yet.
@@ -9888,36 +10043,64 @@ fn cloud_key_check_every_command_is_served() {
         ("refresh", &["refresh"], Want::Local(0)),
     ];
 
-    for (name, argv, want) in table {
-        let mut cmd = fx.yman(&plain);
-        cmd.env("YMAN_URL", &url)
-            .env("YMAN_PROJECT", "LGT")
-            .env("YMAN_TOKEN", "ymc_test")
-            .args(*argv);
-        if *name == "login" {
-            cmd.write_stdin("ymc_x\n");
-        }
-        let out = cmd.output().unwrap();
-        let err = stderr(&out);
-        match want {
-            Want::Reach => {
-                assert_eq!(out.status.code(), Some(5), "{name}: {err}");
-                assert_eq!(stdout(&out), "", "{name}");
-                assert!(
-                    err.starts_with(&format!("error: cannot reach {url}: ")),
-                    "{name}: {err}"
-                );
+    // The second pass is the same table with a token of the old format: a
+    // command that would reach for the server refuses instead. The URL refuses
+    // connections, so an attempt would exit 5.
+    for (token, login_input, old) in [
+        ("yms_test", "yms_x\n", false),
+        ("ymc_SECRETPART", "ymc_SECRETPART\n", true),
+    ] {
+        for (name, argv, want) in table {
+            let mut cmd = fx.yman(&plain);
+            cmd.env("YMAN_URL", &url)
+                .env("YMAN_PROJECT", "LGT")
+                .env("YMAN_TOKEN", token)
+                .args(*argv);
+            if *name == "login" {
+                cmd.write_stdin(login_input);
             }
-            Want::Local(code) => {
-                assert_eq!(out.status.code(), Some(*code), "{name}: {err}");
+            let out = cmd.output().unwrap();
+            let err = stderr(&out);
+            match want {
+                Want::Reach if old => {
+                    assert_eq!(out.status.code(), Some(1), "{name}: {err}");
+                    assert_eq!(stdout(&out), "", "{name}");
+                    assert_eq!(err, OLD_TOKEN, "{name}");
+                }
+                Want::Reach => {
+                    assert_eq!(out.status.code(), Some(5), "{name}: {err}");
+                    assert_eq!(stdout(&out), "", "{name}");
+                    assert!(
+                        err.starts_with(&format!("error: cannot reach {url}: ")),
+                        "{name}: {err}"
+                    );
+                }
+                Want::Local(code) => {
+                    assert_eq!(out.status.code(), Some(*code), "{name}: {err}");
+                    assert!(!err.contains("old format"), "{name}: {err}");
+                }
             }
+            assert!(
+                !err.contains("not supported in cloud mode"),
+                "{name}: {err}"
+            );
+            assert!(!err.contains("needs cloud mode"), "{name}: {err}");
         }
-        assert!(
-            !err.contains("not supported in cloud mode"),
-            "{name}: {err}"
-        );
-        assert!(!err.contains("needs cloud mode"), "{name}: {err}");
     }
+
+    // `init --cloud` has no configuration yet, and writes none.
+    let empty = fx.tmp.path().join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let out = fx
+        .yman(&empty)
+        .env("YMAN_TOKEN", "ymc_SECRETPART")
+        .args(["init", "--cloud", &url, "--project", "LGT"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), OLD_TOKEN);
+    assert!(!empty.join(".yman.toml").exists(), ".yman.toml was written");
 
     let mut rows: Vec<String> = table.iter().map(|(name, _, _)| name.to_string()).collect();
     rows.sort_unstable();
