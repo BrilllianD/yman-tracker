@@ -31,7 +31,7 @@ fn stub_answers_in_order_and_records_each_request() {
     let stub = Stub::start(vec![
         Exchange::new(
             "GET",
-            "/api/v1/a?x=1",
+            "/api/a?x=1",
             Reply::Json {
                 status: 200,
                 headers: vec![("X-Test".into(), "1".into())],
@@ -40,7 +40,7 @@ fn stub_answers_in_order_and_records_each_request() {
         ),
         Exchange::new(
             "POST",
-            "/api/v1/b",
+            "/api/b",
             Reply::Bytes {
                 status: 201,
                 headers: vec![],
@@ -51,11 +51,11 @@ fn stub_answers_in_order_and_records_each_request() {
 
     let first = raw(
         &stub.url(),
-        b"GET /api/v1/a?x=1 HTTP/1.1\r\nAuthorization: Bearer yms_test\r\n\r\n",
+        b"GET /api/a?x=1 HTTP/1.1\r\nAuthorization: Bearer yms_test\r\n\r\n",
     );
     let second = raw(
         &stub.url(),
-        b"POST /api/v1/b HTTP/1.1\r\nContent-Length: 7\r\n\r\n{\"b\":2}",
+        b"POST /api/b HTTP/1.1\r\nContent-Length: 7\r\n\r\n{\"b\":2}",
     );
 
     let first = String::from_utf8(first).expect("first response is text");
@@ -76,7 +76,7 @@ fn stub_answers_in_order_and_records_each_request() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
-    assert_eq!(seen[0].path_and_query, "/api/v1/a?x=1");
+    assert_eq!(seen[0].path_and_query, "/api/a?x=1");
     assert!(
         seen[0]
             .headers
@@ -84,7 +84,7 @@ fn stub_answers_in_order_and_records_each_request() {
         "{seen:?}"
     );
     assert_eq!(seen[1].method, "POST");
-    assert_eq!(seen[1].path_and_query, "/api/v1/b");
+    assert_eq!(seen[1].path_and_query, "/api/b");
     assert_eq!(seen[1].body, b"{\"b\":2}".to_vec());
 }
 
@@ -493,49 +493,6 @@ fn cloud_outdated_note_goes_with_a_refusal() {
             "error: yman {v} is too old for {} (needs 99.0.0 or newer)\n",
             stub.url()
         )
-    );
-}
-
-/// A server with `/api/v1` only answers its own error object under `/api`: each
-/// of the three commands says so and writes nothing.
-#[test]
-fn cloud_old_server_is_named() {
-    let fx = common::Fx::new();
-    let body = r#"{"error":{"code":"not_found","message":"route /api/server/meta not found","details":{}}}"#;
-    let too_old = |url: &str| {
-        format!(
-            "error: the server at {url} is too old for yman {}; update the server\n",
-            env!("CARGO_PKG_VERSION")
-        )
-    };
-    let assert_refused = |out: std::process::Output, url: &str| {
-        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
-        assert_eq!(stdout(&out), "");
-        assert_eq!(stderr(&out), too_old(url));
-    };
-    let plain = fx.tmp.path().join("plain");
-    std::fs::create_dir_all(&plain).unwrap();
-
-    let stub = Stub::start(vec![refusal("/api/server/meta", 404, body)]);
-    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
-    assert_refused(out, &stub.url());
-
-    let stub = Stub::start(vec![refusal("/api/server/meta", 404, body)]);
-    let out = init_cloud_cmd(&fx, &fx.b, &stub.url()).output().unwrap();
-    assert_refused(out, &stub.url());
-    assert!(!fx.b.join(".yman.toml").exists(), ".yman.toml was written");
-
-    let stub = Stub::start(vec![refusal("/api/auth/me", 404, body)]);
-    let out = fx
-        .cloud(&plain, &stub)
-        .arg("login")
-        .write_stdin("yms_new\n")
-        .output()
-        .unwrap();
-    assert_refused(out, &stub.url());
-    assert!(
-        !std::path::Path::new(&credentials_path(&fx)).exists(),
-        "credentials were written"
     );
 }
 
@@ -1454,58 +1411,6 @@ fn cloud_malformed_credentials_do_not_leak_the_token() {
     }
 }
 
-/// Only the token that would be sent is judged: the variable, else the table of
-/// this server.
-#[test]
-fn cloud_old_token_is_refused_per_source_and_server() {
-    let fx = common::Fx::new();
-    let plain = fx.tmp.path().join("plain");
-    std::fs::create_dir_all(&plain).unwrap();
-    let path = credentials_path(&fx);
-    let other = "http://other.example.test";
-    let table = |url: &str, token: &str| format!("[\"{url}\"]\ntoken = \"{token}\"\n");
-    let status = |stub: &Stub, variable: Option<&str>| {
-        let mut cmd = fx.cloud(&plain, stub);
-        match variable {
-            Some(token) => cmd.env("YMAN_TOKEN", token),
-            None => cmd.env_remove("YMAN_TOKEN"),
-        };
-        cmd.arg("status").output().unwrap()
-    };
-    let refused = |variable: Option<&str>, stored: &str| {
-        let stub = Stub::start(vec![]);
-        let file = table(&stub.url(), stored);
-        write_credentials(&fx, &file, 0o600);
-        let out = status(&stub, variable);
-        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
-        assert_eq!(stdout(&out), "");
-        assert_eq!(stderr(&out), OLD_TOKEN);
-        assert!(stub.seen().is_empty(), "{:?}", stub.seen());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), file);
-    };
-    let works = |variable: Option<&str>, stored: &str, elsewhere: Option<&str>, sent: &str| {
-        let stub = status_stub();
-        let mut file = table(&stub.url(), stored);
-        if let Some(token) = elsewhere {
-            file.push_str(&table(other, token));
-        }
-        write_credentials(&fx, &file, 0o600);
-        let out = status(&stub, variable);
-        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-        assert_eq!(stdout(&out), status_text(&stub.url()));
-        assert_bearer(&stub, sent);
-    };
-
-    // (a) The stored token of this server is old.
-    refused(None, "ymc_SECRETPART");
-    // (b) The old one belongs to another server.
-    works(None, "yms_file", Some("ymc_SECRETPART"), "yms_file");
-    // (c) An old variable wins over a good stored token.
-    refused(Some("ymc_SECRETPART"), "yms_file");
-    // (d) A good variable wins over an old stored token.
-    works(Some("yms_test"), "ymc_SECRETPART", None, "yms_test");
-}
-
 #[test]
 fn cloud_refused_connection_exits_5() {
     let fx = common::Fx::new();
@@ -1611,7 +1516,7 @@ fn cloud_redirect_is_not_followed() {
         "/api/server/meta",
         Reply::Json {
             status: 302,
-            headers: vec![("Location".into(), "/api/v1/moved".into())],
+            headers: vec![("Location".into(), "/api/moved".into())],
             body: r#"{"code":"request.csrf_failed","params":{},"detail":"d","request_id":"r-1"}"#
                 .into(),
         },
@@ -1902,44 +1807,10 @@ fn cloud_login_empty_stdin() {
     assert!(!std::path::Path::new(&credentials_path(&fx)).exists());
 }
 
+/// The two commands that rewrite the credentials file replace or remove this
+/// server's token and keep the tables of other servers.
 #[test]
-fn cloud_login_refuses_an_old_token() {
-    let fx = common::Fx::new();
-    let plain = fx.tmp.path().join("plain");
-    std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![]);
-    let path = credentials_path(&fx);
-    let stored = format!(
-        "[\"{}\"]\ntoken = \"yms_old\"\n\n[\"http://other.example.test\"]\ntoken = \"yms_other\"\n",
-        stub.url()
-    );
-
-    for file in [None, Some(&stored)] {
-        if let Some(text) = file {
-            write_credentials(&fx, text, 0o600);
-        }
-        let out = fx
-            .cloud(&plain, &stub)
-            .arg("login")
-            .write_stdin("  ymc_SECRETPART \n")
-            .output()
-            .unwrap();
-
-        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
-        assert_eq!(stdout(&out), "");
-        assert_eq!(stderr(&out), OLD_TOKEN);
-        assert!(stub.seen().is_empty(), "{:?}", stub.seen());
-        match file {
-            Some(text) => assert_eq!(&std::fs::read_to_string(&path).unwrap(), text),
-            None => assert!(!std::path::Path::new(&path).exists()),
-        }
-    }
-}
-
-/// A stored old token does not stand in the way of the two commands that get
-/// rid of it.
-#[test]
-fn cloud_login_replaces_and_logout_removes_an_old_token() {
+fn cloud_login_replaces_and_logout_removes_a_stored_token() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
@@ -1952,7 +1823,7 @@ fn cloud_login_replaces_and_logout_removes_an_old_token() {
     let path = credentials_path(&fx);
     let other = "http://other.example.test";
     let stored = format!(
-        "[\"{}\"]\ntoken = \"ymc_SECRETPART\"\n\n[\"{other}\"]\ntoken = \"ymc_other\"\n",
+        "[\"{}\"]\ntoken = \"yms_stored\"\n\n[\"{other}\"]\ntoken = \"yms_other\"\n",
         stub.url()
     );
     let read_table =
@@ -1961,7 +1832,7 @@ fn cloud_login_replaces_and_logout_removes_an_old_token() {
     write_credentials(&fx, &stored, 0o600);
     let out = fx
         .cloud(&plain, &stub)
-        .env("YMAN_TOKEN", "ymc_env")
+        .env("YMAN_TOKEN", "yms_env")
         .arg("login")
         .write_stdin("yms_new\n")
         .output()
@@ -1970,7 +1841,7 @@ fn cloud_login_replaces_and_logout_removes_an_old_token() {
     assert_bearer(&stub, "yms_new");
     let table = read_table();
     assert_eq!(table[&stub.url()]["token"].as_str(), Some("yms_new"));
-    assert_eq!(table[other]["token"].as_str(), Some("ymc_other"));
+    assert_eq!(table[other]["token"].as_str(), Some("yms_other"));
 
     let out = fx
         .cloud(&plain, &stub)
@@ -1986,7 +1857,7 @@ fn cloud_login_replaces_and_logout_removes_an_old_token() {
     for _ in 0..2 {
         let out = fx
             .cloud(&plain, &stub)
-            .env("YMAN_TOKEN", "ymc_env")
+            .env("YMAN_TOKEN", "yms_env")
             .args(["login", "--logout"])
             .output()
             .unwrap();
@@ -1994,7 +1865,7 @@ fn cloud_login_replaces_and_logout_removes_an_old_token() {
         assert_eq!(stub.seen().len(), sent, "{:?}", stub.seen());
         let table = read_table();
         assert!(!table.contains_key(&stub.url()), "{table:?}");
-        assert_eq!(table[other]["token"].as_str(), Some("ymc_other"));
+        assert_eq!(table[other]["token"].as_str(), Some("yms_other"));
     }
 }
 
@@ -2786,38 +2657,6 @@ fn cloud_ls_is_retried_after_a_lost_answer() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(seen[0].body, seen[1].body);
-}
-
-/// A server without the `/api/<context>` addresses answers the old error
-/// object.
-#[test]
-fn cloud_ls_against_an_old_server_says_it_is_too_old() {
-    let fx = common::Fx::new();
-    let plain = fx.tmp.path().join("plain");
-    std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![Exchange::new(
-        "POST",
-        "/api/tasks/list",
-        Reply::Json {
-            status: 404,
-            headers: vec![],
-            body: r#"{"error":{"code":"not_found","message":"route not found","details":{}}}"#
-                .into(),
-        },
-    )]);
-
-    let out = fx.cloud(&plain, &stub).arg("ls").output().unwrap();
-
-    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
-    assert_eq!(stdout(&out), "");
-    assert_eq!(
-        stderr(&out),
-        format!(
-            "error: the server at {} is too old for yman {}; update the server\n",
-            stub.url(),
-            env!("CARGO_PKG_VERSION")
-        )
-    );
 }
 
 /// An answer that still has the old list key is not an empty list.
@@ -9933,10 +9772,6 @@ enum Want {
     Local(i32),
 }
 
-/// stderr of a command that refused a token of the old format.
-const OLD_TOKEN: &str = "error: this token has the old format ymc_, which the server no longer \
-    accepts; create a new token in the web interface, then set YMAN_TOKEN or run: yman login\n";
-
 /// The key check: every subcommand `yman --help` lists either reaches for the
 /// server or gives its decided local outcome in cloud mode. No command may
 /// still refuse because cloud mode has not learned it yet.
@@ -10043,64 +9878,36 @@ fn cloud_key_check_every_command_is_served() {
         ("refresh", &["refresh"], Want::Local(0)),
     ];
 
-    // The second pass is the same table with a token of the old format: a
-    // command that would reach for the server refuses instead. The URL refuses
-    // connections, so an attempt would exit 5.
-    for (token, login_input, old) in [
-        ("yms_test", "yms_x\n", false),
-        ("ymc_SECRETPART", "ymc_SECRETPART\n", true),
-    ] {
-        for (name, argv, want) in table {
-            let mut cmd = fx.yman(&plain);
-            cmd.env("YMAN_URL", &url)
-                .env("YMAN_PROJECT", "LGT")
-                .env("YMAN_TOKEN", token)
-                .args(*argv);
-            if *name == "login" {
-                cmd.write_stdin(login_input);
-            }
-            let out = cmd.output().unwrap();
-            let err = stderr(&out);
-            match want {
-                Want::Reach if old => {
-                    assert_eq!(out.status.code(), Some(1), "{name}: {err}");
-                    assert_eq!(stdout(&out), "", "{name}");
-                    assert_eq!(err, OLD_TOKEN, "{name}");
-                }
-                Want::Reach => {
-                    assert_eq!(out.status.code(), Some(5), "{name}: {err}");
-                    assert_eq!(stdout(&out), "", "{name}");
-                    assert!(
-                        err.starts_with(&format!("error: cannot reach {url}: ")),
-                        "{name}: {err}"
-                    );
-                }
-                Want::Local(code) => {
-                    assert_eq!(out.status.code(), Some(*code), "{name}: {err}");
-                    assert!(!err.contains("old format"), "{name}: {err}");
-                }
-            }
-            assert!(
-                !err.contains("not supported in cloud mode"),
-                "{name}: {err}"
-            );
-            assert!(!err.contains("needs cloud mode"), "{name}: {err}");
+    for (name, argv, want) in table {
+        let mut cmd = fx.yman(&plain);
+        cmd.env("YMAN_URL", &url)
+            .env("YMAN_PROJECT", "LGT")
+            .env("YMAN_TOKEN", "yms_test")
+            .args(*argv);
+        if *name == "login" {
+            cmd.write_stdin("yms_x\n");
         }
+        let out = cmd.output().unwrap();
+        let err = stderr(&out);
+        match want {
+            Want::Reach => {
+                assert_eq!(out.status.code(), Some(5), "{name}: {err}");
+                assert_eq!(stdout(&out), "", "{name}");
+                assert!(
+                    err.starts_with(&format!("error: cannot reach {url}: ")),
+                    "{name}: {err}"
+                );
+            }
+            Want::Local(code) => {
+                assert_eq!(out.status.code(), Some(*code), "{name}: {err}");
+            }
+        }
+        assert!(
+            !err.contains("not supported in cloud mode"),
+            "{name}: {err}"
+        );
+        assert!(!err.contains("needs cloud mode"), "{name}: {err}");
     }
-
-    // `init --cloud` has no configuration yet, and writes none.
-    let empty = fx.tmp.path().join("empty");
-    std::fs::create_dir_all(&empty).unwrap();
-    let out = fx
-        .yman(&empty)
-        .env("YMAN_TOKEN", "ymc_SECRETPART")
-        .args(["init", "--cloud", &url, "--project", "LGT"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
-    assert_eq!(stdout(&out), "");
-    assert_eq!(stderr(&out), OLD_TOKEN);
-    assert!(!empty.join(".yman.toml").exists(), ".yman.toml was written");
 
     let mut rows: Vec<String> = table.iter().map(|(name, _, _)| name.to_string()).collect();
     rows.sort_unstable();

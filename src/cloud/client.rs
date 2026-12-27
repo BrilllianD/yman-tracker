@@ -100,11 +100,7 @@ impl Client {
 
     /// A client for a token that is not stored yet: `yman login` checks the
     /// token with `/api/auth/me` before it writes the credentials file.
-    ///
-    /// A token of the old format is refused here, before anything is sent,
-    /// because every client passes here.
     pub fn with_token(target: &Target, token: String) -> Result<Client> {
-        token::refuse_old(&token)?;
         let proxy = proxy_for(&target.url)?;
         let proxy_note = proxy.as_ref().map(|p| format!("{}:{}", p.host(), p.port()));
         Ok(Client {

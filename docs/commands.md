@@ -162,22 +162,13 @@ any of the bits `0o077` set is refused with `<path> is readable by others; run: 
 before the file is read; other platforms have no such check. `yman login` writes this file: it
 checks the token with the server, then stores it under the server's table with mode 0600.
 
-A token that starts with `ymc_` has the old format, which the server no longer accepts. A command
-with such a token fails before any request with `this token has the old format ymc_, which the server no
-longer accepts; create a new token in the web interface, then set YMAN_TOKEN or run: yman login`,
-exit 1. Only the token of the target server counts: an old one stored for another server changes
-nothing. `YMAN_TOKEN` still wins over the file, so an old value there is refused even when a good
-token is stored; change or unset the variable.
-
 ### `login`
 
 `yman login` stores the cloud token for the target server (cloud mode only). It reads the token
 from stdin to EOF when stdin is not a terminal; on a terminal it asks with a no-echo `token: `
 prompt. The token is trimmed, and an empty one is `empty token`, exit 1, before any request. The
 token is checked with `GET /api/auth/me` before anything is written; a rejected token keeps the usual
-`401` line and writes nothing. A token of the old format `ymc_` ([Token](#token)) is refused before
-that request and writes nothing. An old token already stored does not stop `login`: a new one
-replaces it, and `--logout` removes it.
+`401` line and writes nothing.
 
 The credentials file is then rewritten atomically with the token in the server's table, keeping
 every other table; on Unix the file is created `0600` and a missing parent directory `0700`. The

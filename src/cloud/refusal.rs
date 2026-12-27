@@ -1,4 +1,5 @@
-//! The words for a refusal of an `/api` request (http-contract §5 and §6).
+//! The words for a refusal of an `/api` request. The codes are in the server's
+//! `docs/api.md` section 3, the sentences in its `docs/yman-cloud.md` section 7.
 //!
 //! The server sends a code with its parameters and no sentence for the user;
 //! [`error_for`] builds the sentence. Every text the server does send is
@@ -28,7 +29,7 @@ pub(super) fn error_for(
 ) -> anyhow::Error {
     let body: Value = serde_json::from_str(body).unwrap_or_default();
     let Some(code) = body["code"].as_str() else {
-        return without_code(url, status, &body);
+        return without_code(url, status);
     };
     let request_id = text(&body["request_id"]).filter(|id| !id.is_empty());
     if status >= 500 {
@@ -38,17 +39,11 @@ pub(super) fn error_for(
         .unwrap_or_else(|| refused(url, code, &body["detail"], request_id.as_deref()))
 }
 
-/// An answer that is not the error object of `/api`: from a server with only
-/// the old addresses, from a proxy, or from something else.
-fn without_code(url: &str, status: u16, body: &Value) -> anyhow::Error {
-    // The old error object under a new address: this server has no `/api`.
-    let old_server = body["error"]["code"].is_string();
+/// An answer that is not the error object of `/api`: from a proxy or from
+/// something else.
+fn without_code(url: &str, status: u16) -> anyhow::Error {
     match status {
         500.. => failed(url, status, None),
-        _ if old_server => anyhow!(
-            "the server at {url} is too old for yman {}; update the server",
-            env!("CARGO_PKG_VERSION")
-        ),
         401 => not_authenticated(url),
         413 => anyhow!("{url} refused the request as too large (413)"),
         _ => unexpected(url),
@@ -80,7 +75,7 @@ fn refused(url: &str, code: &str, detail: &Value, request_id: Option<&str>) -> a
     anyhow!("{url} refused the request ({code}){tail}")
 }
 
-/// The sentence of http-contract §6 for `code`; `None` when the code has none,
+/// The sentence of `docs/yman-cloud.md` section 7 for `code`; `None` when the code has none,
 /// or a parameter its sentence needs is absent or of another type.
 fn sentence(
     url: &str,
@@ -240,20 +235,19 @@ mod tests {
         format!("{URL} refused the request ({code})\n  why (request_id: r-1)")
     }
 
-    /// `(status, body, sent_id, message, exit)`: every row of http-contract §6
-    /// and every answer that is not the new error object.
+    /// `(status, body, sent_id, message, exit)`: every row of
+    /// `docs/yman-cloud.md` section 7 and every answer that is not the error
+    /// object.
     #[test]
     fn error_for_maps_the_contract() {
         let html = "<html><body>Internal Server Error</body></html>";
-        let old = r#"{"error":{"code":"not_found","message":"route not found","details":{}}}"#;
         let auth = format!("not authenticated at {URL}; set YMAN_TOKEN or run: yman login");
         let v = env!("CARGO_PKG_VERSION");
-        let too_old = format!("the server at {URL} is too old for yman {v}; update the server");
         let unexpected_answer =
             format!("unexpected answer from {URL}; the server may be newer than this yman");
         let too_large = format!("{URL} refused the request as too large (413)");
 
-        // Rows whose body is the new error object with these params; the
+        // Rows whose body is the error object with these params; the
         // request has no sent id and the command fails with exit 1.
         let plain: Vec<(u16, &str, &str, String)> = vec![
             (401, "request.unauthenticated", "{}", auth.clone()),
@@ -583,12 +577,10 @@ mod tests {
             ));
         }
 
-        // Answers that are not the new error object.
+        // Answers that are not the error object.
         for (status, body, message, code) in [
             (401, html, &auth, exit::ERROR),
             (401, "", &auth, exit::ERROR),
-            (401, old, &too_old, exit::ERROR),
-            (404, old, &too_old, exit::ERROR),
             (404, html, &unexpected_answer, exit::ERROR),
             (404, "{}", &unexpected_answer, exit::ERROR),
             (404, r#"{"code":7}"#, &unexpected_answer, exit::ERROR),
@@ -597,7 +589,7 @@ mod tests {
         ] {
             rows.push((status, body.to_string(), None, message.clone(), code));
         }
-        for (status, body) in [(500, old), (502, html), (503, "{}")] {
+        for (status, body) in [(500, "{}"), (502, html), (503, "{}")] {
             rows.push((
                 status,
                 body.to_string(),

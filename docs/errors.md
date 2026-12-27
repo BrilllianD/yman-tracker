@@ -232,7 +232,6 @@ commit.
 | cloud `attach` with a body more than 64 KiB over the server's limit | `cannot attach these files together: they exceed the server's limit of <max> bytes; attach them one at a time` — exit 1, before any upload |
 | a TLS certificate or handshake failure | `cannot reach <url>: <why>` — exit 1 |
 | no token in `YMAN_TOKEN` or the credentials file | `no token for <url>; set YMAN_TOKEN or run: yman login` — exit 1, sent before any request |
-| the token starts with `ymc_`, taken from `YMAN_TOKEN` or the credentials file, or typed into `yman login` | `this token has the old format ymc_, which the server no longer accepts; create a new token in the web interface, then set YMAN_TOKEN or run: yman login` — exit 1, before any request, nothing stored |
 | the credentials file has a bit of `0o077` set | `<path> is readable by others; run: chmod 600 <path>` — exit 1; Unix only, any of the bits `0o077`, checked before the file is read |
 | `yman login` in git mode | `yman login needs cloud mode; git mode uses no token` — exit 1, `--logout` included |
 | `yman inbox` in git mode | `yman inbox needs cloud mode; notifications live on the server` — exit 1, every form included (`inbox`, `inbox --all`, `inbox read <id>...`, `inbox read --all`) |
@@ -258,7 +257,6 @@ its exit code. Exit 1 unless the row says otherwise.
 |---|---|
 | any `5xx` | `<url> failed (<status>)<tail>` — exit 5; `<tail>` is a second line `  request_id: <rid>` when the answer carries one, else empty |
 | `request.unauthenticated`, or `401` without an error object | `not authenticated at <url>; set YMAN_TOKEN or run: yman login` |
-| an older error object, with its code under `error`, instead (a server without the `/api/<context>` addresses) | `the server at <url> is too old for yman <v>; update the server`; with a `5xx` status `<url> failed (<status>)` — exit 5 |
 | `request.forbidden`, reason `token_projects` | `this token has no access to project <KEY>` |
 | `request.forbidden`, reason `level` | `you have <level> access to project <KEY>; this needs <required>` |
 | `request.forbidden`, any other reason | `forbidden: <reason>` |

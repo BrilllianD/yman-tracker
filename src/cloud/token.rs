@@ -30,19 +30,6 @@ fn resolve(url: &str, env: &dyn Fn(&str) -> Option<String>) -> Result<String> {
     bail!("no token for {url}; set YMAN_TOKEN or run: yman login")
 }
 
-/// Refuse a token of the old format. The server revoked every `ymc_` token,
-/// and its `401` would not say what to do about it, so the client knows the old
-/// prefix and names the way out. The token is never part of the text.
-pub fn refuse_old(token: &str) -> Result<()> {
-    if token.starts_with("ymc_") {
-        bail!(
-            "this token has the old format ymc_, which the server no longer accepts; \
-             create a new token in the web interface, then set YMAN_TOKEN or run: yman login"
-        );
-    }
-    Ok(())
-}
-
 /// Where the credentials file lives: an absolute `XDG_CONFIG_HOME`, else
 /// `$HOME/.config`. `None` means neither is usable, treated as "no file".
 pub fn path(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
@@ -252,22 +239,6 @@ mod tests {
             err.to_string().starts_with("invalid ") && err.to_string().contains("credentials.toml"),
             "{err}"
         );
-    }
-
-    #[test]
-    fn refuse_old_knows_only_the_old_prefix() {
-        for token in ["ymc_", "ymc_SECRETPART"] {
-            let err = refuse_old(token).unwrap_err().to_string();
-            assert_eq!(
-                err,
-                "this token has the old format ymc_, which the server no longer accepts; \
-                 create a new token in the web interface, then set YMAN_TOKEN or run: yman login"
-            );
-            assert!(!err.contains("SECRETPART"), "{err}");
-        }
-        for token in ["yms_x", "YMC_x", "ymc", "ymcx", "xymc_x"] {
-            assert!(refuse_old(token).is_ok(), "{token}");
-        }
     }
 
     #[test]

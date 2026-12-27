@@ -18,23 +18,18 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Changed
 
-- **Breaking:** tokens that start with `ymc_` are refused before any request, because the server no
-  longer accepts them. Create a new token (`yms_...`) in the web interface, then set `YMAN_TOKEN` or
-  run `yman login`.
 - **Breaking:** cloud mode needs a tracker server with the `/api/<context>` addresses. Every cloud
   command that asks the server uses them: `status`, `init`, `login`, `ls` (`list`), `show`, `plan`,
   `log`, `tags`, `tags rename`, `tags rm`, `state`, `state set`, `inbox`, `inbox read`, `add`,
   `set`, `edit`, `comment`, `rm`, `attach`, `detach`, `cat`, `start`, `done` (`close`), `move`,
-  `cancel`, `reopen` and `prio`. Such a server refuses `yman` before 0.14.0 as too old. An older
-  server is answered with `the server at <url> is too old for yman <v>; update the server`; `inbox`
-  and `inbox read` need a server that has the inbox. Error messages changed: `5xx` prints
+  `cancel`, `reopen` and `prio`. Such a server refuses `yman` before 0.14.0 as too old. `inbox` and
+  `inbox read` need a server that has the inbox. Error messages changed: `5xx` prints
   `<url> failed (<status>)` and the `request_id` without the server's message, an unknown refusal
   prints `<url> refused the request (<code>)`, `ls` with a status the project does not have prints
   git mode's `unknown status "<s>"; allowed: <list>`, and `state set` with a text over the limit
   prints `state_md: too_long`.
 - **Breaking:** the mirror poke after `sync` counts only a `200` as done. Point `[mirror] poke_url`
-  at `/api/mirror/poke/<poke_key>`; one under `/api/v1` only gives a `cannot poke` warning, with the
-  exit code unchanged.
+  at `/api/mirror/poke/<poke_key>`.
 - Cloud `tags rename` and `tags rm` print one line per changed task, as git mode does, in place of a
   count.
 - The yman skill loads less text: cloud mode, the special exit 3 cases, first-time setup and
