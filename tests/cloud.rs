@@ -227,26 +227,6 @@ fn project_answer() -> Exchange {
             headers: vec![],
             body: concat!(
                 r#"{"key":"LGT","name":"Logistic","statuses":{"list":["#,
-                r#"{"name":"todo"},{"name":"doing"},{"name":"blocked"},"#,
-                r#"{"name":"done"},{"name":"cancelled"}]},"#,
-                r#""task_counts":{"todo":31,"doing":2,"blocked":1,"done":420,"cancelled":12}}"#
-            )
-            .into(),
-        },
-    )
-}
-
-/// The project answer `yman init` needs: the same counts with a category on
-/// every listed status.
-fn init_project_answer() -> Exchange {
-    Exchange::new(
-        "GET",
-        "/api/projects/get?project=LGT&counts=true",
-        Reply::Json {
-            status: 200,
-            headers: vec![],
-            body: concat!(
-                r#"{"key":"LGT","name":"Logistic","statuses":{"list":["#,
                 r#"{"name":"todo","category":"open"},{"name":"doing","category":"started"},"#,
                 r#"{"name":"blocked","category":"blocked"},{"name":"done","category":"done"},"#,
                 r#"{"name":"cancelled","category":"canceled"}]},"#,
@@ -519,7 +499,7 @@ fn cloud_init_prints_the_summary() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![meta_answer(), me_answer(), init_project_answer()]);
+    let stub = Stub::start(vec![meta_answer(), me_answer(), project_answer()]);
 
     let out = fx.cloud(&plain, &stub).arg("init").output().unwrap();
 
@@ -548,7 +528,7 @@ fn cloud_init_ignores_git_flags() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![meta_answer(), me_answer(), init_project_answer()]);
+    let stub = Stub::start(vec![meta_answer(), me_answer(), project_answer()]);
 
     let out = fx
         .cloud(&plain, &stub)
@@ -659,7 +639,7 @@ fn cloud_key_check_init_fails_closed_and_writes_nothing() {
 
     // (a) All three reads succeed: the summary is the only output, and it
     // comes only once every check passed.
-    let stub = Stub::start(vec![meta_answer(), me_answer(), init_project_answer()]);
+    let stub = Stub::start(vec![meta_answer(), me_answer(), project_answer()]);
     std::fs::write(&toml_path, toml_text(&stub.url())).unwrap();
     let before = snapshot();
     let out = fx.cloud(&fx.a, &stub).arg("init").output().unwrap();
@@ -802,7 +782,7 @@ fn cloud_init_cloud_writes_the_file_and_switches_mode() {
 
     // One stub serves all three runs: the file pins the URL, so a stub on a
     // new port could not be the one the file names.
-    let script = || vec![meta_answer(), me_answer(), init_project_answer()];
+    let script = || vec![meta_answer(), me_answer(), project_answer()];
     let stub = Stub::start([script(), script(), script()].concat());
 
     // (a) From a subdirectory the file goes to the repository root and the
@@ -884,7 +864,7 @@ fn cloud_key_check_init_cloud_refuses() {
             config: std::fs::read(dir.join(".git/config")).expect("read .git/config"),
         }
     };
-    let happy = || Stub::start(vec![meta_answer(), me_answer(), init_project_answer()]);
+    let happy = || Stub::start(vec![meta_answer(), me_answer(), project_answer()]);
 
     // (a) A git-mode tracker in `.yman`: nothing is sent and nothing is
     // written; the tracker's refs stay.

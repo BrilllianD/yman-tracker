@@ -127,9 +127,8 @@ fn file_text(url: &str, project: &str) -> String {
 }
 
 /// Tasks in open statuses: the sum of `counts` over `statuses.list` entries
-/// whose category is neither `done` nor `canceled`. An empty category (an
-/// older server) counts as open; a count for an unlisted status is not
-/// counted.
+/// whose category is neither `done` nor `canceled`. A count for an unlisted
+/// status is not counted.
 fn open_count(project: &Project, counts: &BTreeMap<String, i64>) -> i64 {
     project
         .statuses
@@ -238,13 +237,6 @@ mod tests {
         let p = project(&[("closed", "done"), ("todo", "open")]);
         let c = counts(&[("closed", 5), ("todo", 3)]);
         assert_eq!(open_count(&p, &c), 3);
-    }
-
-    #[test]
-    fn open_count_counts_an_empty_category() {
-        let p = project(&[("review", "")]);
-        let c = counts(&[("review", 4)]);
-        assert_eq!(open_count(&p, &c), 4);
     }
 
     #[test]

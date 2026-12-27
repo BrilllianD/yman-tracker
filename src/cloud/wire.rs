@@ -417,9 +417,7 @@ pub(super) struct Statuses {
 #[derive(Deserialize)]
 pub(super) struct StatusName {
     pub(super) name: String,
-    /// `open`, `started`, `blocked`, `done` or `canceled` (api §10); absent
-    /// on an older server, which counts as open.
-    #[serde(default)]
+    /// `open`, `started`, `blocked`, `done` or `canceled` (api §10).
     pub(super) category: String,
 }
 
