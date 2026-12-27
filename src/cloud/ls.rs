@@ -138,6 +138,18 @@ mod tests {
     }
 
     #[test]
+    fn a_dash_or_empty_assignee_goes_as_given() {
+        for who in ["-", ""] {
+            let mut a = none();
+            a.assignee = Some(who.to_string());
+            assert_eq!(
+                body(&a),
+                format!(r#"{{"project":"LGT","assignee":"{who}"}}"#)
+            );
+        }
+    }
+
+    #[test]
     fn a_bad_tag_is_the_git_tag_error() {
         let mut a = none();
         a.tags = vec!["a b".to_string()];

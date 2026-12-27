@@ -105,7 +105,7 @@ impl Client {
     }
 
     /// A client for a token that is not stored yet: `yman login` checks the
-    /// token with `/auth/me` before it writes the credentials file.
+    /// token with `/api/auth/me` before it writes the credentials file.
     pub fn with_token(target: &Target, token: String) -> Result<Client> {
         let proxy = proxy_for(&target.url)?;
         let proxy_note = proxy.as_ref().map(|p| format!("{}:{}", p.host(), p.port()));

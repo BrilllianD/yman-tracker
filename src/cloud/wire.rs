@@ -16,7 +16,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 
-/// `GET /meta`.
+/// `GET /api/server/meta`; `attach` reads it from `GET /api/v1/meta`.
 #[derive(Deserialize)]
 pub(super) struct Meta {
     pub(super) server_version: String,
@@ -25,7 +25,8 @@ pub(super) struct Meta {
     pub(super) max_upload_bytes: Option<u64>,
 }
 
-/// `GET /auth/me`. `pub(super)` for `login`, which needs only the handle.
+/// `GET /api/auth/me`; the writes read it from `GET /api/v1/auth/me`.
+/// `pub(super)` for `login`, which needs only the handle.
 #[derive(Deserialize)]
 pub(super) struct Me {
     pub(super) actor: Actor,
@@ -365,7 +366,7 @@ pub(super) fn actor_name(
         .or_else(|| raw.clone())
 }
 
-/// `GET /projects/<KEY>?counts=true`.
+/// `GET /api/projects/get?project=<KEY>&counts=true`.
 #[derive(Deserialize)]
 pub(super) struct Project {
     pub(super) key: String,
@@ -504,7 +505,7 @@ pub(super) struct Items<T> {
     pub(super) items: Vec<T>,
 }
 
-/// `GET /projects/<KEY>/tasks/<id>/plan`.
+/// `GET /api/tasks/plan`.
 #[derive(Deserialize)]
 pub(super) struct Plan {
     pub(super) task: Row,
@@ -525,7 +526,8 @@ pub(super) struct Step {
     pub(super) waits_on: Vec<String>,
 }
 
-/// `GET /projects/<KEY>/tasks/<id>` (api §16.2): one task as the server
+/// `GET /api/tasks/get` and `get-many`; `cat` and the writes read it from
+/// `GET /api/v1/projects/<KEY>/tasks/<id>` (api §16.2): one task as the server
 /// stores it. `rev`, `relations`, `watching` and the other list-row fields
 /// `show` does not print are ignored, as api §16 allows.
 #[derive(Deserialize)]
@@ -583,7 +585,8 @@ pub(super) struct Attachment {
     pub(super) added_by_raw: Option<String>,
 }
 
-/// `GET /projects/<KEY>/tags`: one folded tag and the tasks carrying it, in
+/// `GET /api/projects/tags/list`, and `GET /api/v1/projects/<KEY>/tags` for
+/// `tags rename` and `tags rm`: one folded tag and the tasks carrying it, in
 /// the order the server sends (already folded and sorted).
 #[derive(Deserialize)]
 pub(super) struct TagCount {
@@ -591,7 +594,7 @@ pub(super) struct TagCount {
     pub(super) tasks: usize,
 }
 
-/// `GET /projects/<KEY>/state`: `state_md` is never null and `""` means no
+/// `GET /api/projects/state/get`: `state_md` is never null and `""` means no
 /// state; the two metadata fields are ignored.
 #[derive(Deserialize)]
 pub(super) struct State {
@@ -612,8 +615,9 @@ pub(super) struct Details {
     pub(super) missing: Vec<String>,
 }
 
-/// One actor of `GET /actors?disabled=true` (api §11): `show` keeps only the
-/// uuid and the handle, to name the uuids a [`Detail`] carries.
+/// One actor of `GET /api/actors/list?disabled=true`, which `set` reads from
+/// `GET /api/v1/actors?disabled=true` (api §11): only the uuid and the handle
+/// are kept, to name the uuids a task carries.
 #[derive(Deserialize)]
 pub(super) struct ActorRef {
     pub(super) id: String,

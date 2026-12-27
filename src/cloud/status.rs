@@ -1,10 +1,10 @@
 //! `yman status` in cloud mode (cloud §6.1).
 //!
-//! Three reads — `/server/meta` for the server version, `/auth/me` for the
-//! acting actor, `/projects/get` with `counts=true` for the project and its
-//! counts — then a pure text or JSON renderer. The JSON keeps every git-mode
-//! key with its neutral value, so a script testing `merge.in_progress` or
-//! `worktree.dirty` keeps working, and adds a `cloud` object.
+//! Three reads — `/api/server/meta` for the server version, `/api/auth/me` for
+//! the acting actor, `/api/projects/get` with `counts=true` for the project
+//! and its counts — then a pure text or JSON renderer. The JSON keeps every
+//! git-mode key with its neutral value, so a script testing `merge.in_progress`
+//! or `worktree.dirty` keeps working, and adds a `cloud` object.
 
 use crate::cli::StatusArgs;
 use crate::cloud::Target;
@@ -31,8 +31,8 @@ struct Report {
     other: i64,
 }
 
-/// The three reads of cloud §6.5 and their answer shapes: `/server/meta`,
-/// `/auth/me` and `/projects/get`, in that order.
+/// The three reads of cloud §6.5 and their answer shapes: `/api/server/meta`,
+/// `/api/auth/me` and `/api/projects/get`, in that order.
 pub(super) struct Snapshot {
     pub(super) meta: Meta,
     pub(super) me: Me,

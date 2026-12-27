@@ -1,11 +1,12 @@
 //! `yman login` and `yman login --logout` (cloud §3).
 //!
 //! Login reads a token from stdin (or prompts without echo on a terminal),
-//! checks it with `GET /auth/me`, and only then stores it in the credentials
-//! file under the server's table, keeping every other table. Logout removes
-//! that table only and sends no request. Both write through [`store`]: a temp
-//! file created `0600` and renamed over the file, so the token is never
-//! readable by others and a failed write leaves the old file alone.
+//! checks it with `GET /api/auth/me`, and only then stores it in the
+//! credentials file under the server's table, keeping every other table.
+//! Logout removes that table only and sends no request. Both write through
+//! [`store`]: a temp file created `0600` and renamed over the file, so the
+//! token is never readable by others and a failed write leaves the old file
+//! alone.
 
 use crate::cli::LoginArgs;
 use crate::cloud::Target;

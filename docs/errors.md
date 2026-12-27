@@ -267,7 +267,7 @@ folded into one line. Exit 1 unless the row says otherwise.
 
 | Answer | Message |
 |---|---|
-| any `500` or `503` | `<url> failed (<status>)<tail>` — exit 5; `<tail>` is a second line `  request_id: <rid>` when the answer carries one, else empty |
+| any `5xx` | `<url> failed (<status>)<tail>` — exit 5; `<tail>` is a second line `  request_id: <rid>` when the answer carries one, else empty |
 | `request.unauthenticated`, or `401` without an error object | `not authenticated at <url>; set YMAN_TOKEN or run: yman login` |
 | the error object of `/api/v1` instead (a server without the new addresses) | `the server at <url> is too old for yman <v>; update the server`; with a `5xx` status `<url> failed (<status>)` — exit 5 |
 | `request.forbidden`, reason `token_projects` | `this token has no access to project <KEY>` |

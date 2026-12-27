@@ -6281,6 +6281,12 @@ fn cloud_log_deleted_task_exits_0() {
             r#""task.deleted""#,
             r#"{"local_id":"3","title":"Gone"}"#,
         ),
+        entry(
+            "2026-12-21T10:00:30Z",
+            "null",
+            r#""task.updated""#,
+            r#"{"relations":{"added":[{"kind":"relates","to":"0190f0a0-0000-7000-8000-000000000007","project_key":"LGT","local_id":"7","own":true}]}}"#,
+        ),
         entry("2026-12-21T10:00:00Z", "null", r#""task.created""#, "{}"),
     ];
     let stub = Stub::start(vec![log_get("3", 20, ok_json(log_body(&entries)))]);
@@ -6292,6 +6298,7 @@ fn cloud_log_deleted_task_exits_0() {
     assert_eq!(
         stdout(&out),
         "2026-12-21T10:01:00Z  -  task(3): remove \"Gone\"\n\
+         2026-12-21T10:00:30Z  -  task(3): set related\n\
          2026-12-21T10:00:00Z  -  task(3): add \"Gone\"\n"
     );
     assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
@@ -6391,20 +6398,28 @@ fn cloud_log_project_pages_with_before() {
         "null",
     )
     .replace(r#""task_id":null"#, r#""task_id":"t1""#);
+    let related = event(
+        38,
+        "2026-12-21T09:59:00Z",
+        "null",
+        "task.updated",
+        r#"{"relations":{"added":[{"kind":"relates","to":"0190f0a0-0000-7000-8000-000000000007","project_key":"LGT","local_id":"7","own":true}]}}"#,
+        r#"{"local_id":"1","title":"Fix login"}"#,
+    );
     let stub = Stub::start(vec![
         events_get(
-            "project=LGT&limit=3",
+            "project=LGT&limit=4",
             ok_json(events_body(&first, Some(41))),
         ),
         events_get(
-            "project=LGT&limit=3&before=41",
-            ok_json(events_body(&[comment, purged], None)),
+            "project=LGT&limit=4&before=41",
+            ok_json(events_body(&[comment, purged, related], None)),
         ),
     ]);
 
     let out = fx
         .cloud(&plain, &stub)
-        .args(["log", "-n", "3"])
+        .args(["log", "-n", "4"])
         .output()
         .unwrap();
 
@@ -6414,17 +6429,18 @@ fn cloud_log_project_pages_with_before() {
         stdout(&out),
         "2026-12-21T10:03:00Z  -  yman: state\n\
          2026-12-21T10:01:00Z  -  task(1): comment\n\
-         2026-12-21T10:00:00Z  -  task(-): history.purged\n"
+         2026-12-21T10:00:00Z  -  task(-): history.purged\n\
+         2026-12-21T09:59:00Z  -  task(1): set related\n"
     );
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(
         seen[0].path_and_query,
-        "/api/sync/events?project=LGT&limit=3"
+        "/api/sync/events?project=LGT&limit=4"
     );
     assert_eq!(
         seen[1].path_and_query,
-        "/api/sync/events?project=LGT&limit=3&before=41"
+        "/api/sync/events?project=LGT&limit=4&before=41"
     );
 }
 
