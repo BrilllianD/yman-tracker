@@ -162,8 +162,8 @@ any of the bits `0o077` set is refused with `<path> is readable by others; run: 
 before the file is read; other platforms have no such check. `yman login` writes this file: it
 checks the token with the server, then stores it under the server's table with mode 0600.
 
-A token that starts with `ymc_` has the old format, which the server no longer accepts. Such a
-command fails before any request with `this token has the old format ymc_, which the server no
+A token that starts with `ymc_` has the old format, which the server no longer accepts. A command
+with such a token fails before any request with `this token has the old format ymc_, which the server no
 longer accepts; create a new token in the web interface, then set YMAN_TOKEN or run: yman login`,
 exit 1. Only the token of the target server counts: an old one stored for another server changes
 nothing. `YMAN_TOKEN` still wins over the file, so an old value there is refused even when a good
