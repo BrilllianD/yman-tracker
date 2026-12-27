@@ -1,11 +1,12 @@
-status: doing
+status: done
 tags:
 - cloud
 assignee: claude-code
 created: 2026-12-26T23:57:29Z
-updated: 2026-12-27T00:21:55Z
+updated: 2026-12-27T01:15:53Z
 attachments: []
 links: []
 related:
 - '122'
 type: feature
+closed: 2026-12-27T01:15:53Z
