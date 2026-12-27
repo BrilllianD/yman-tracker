@@ -1,7 +1,7 @@
 //! `yman start`, `done`, `cancel`, `reopen`, `move` and `prio` in cloud mode
-//! (cloud §6.2-6.3, api §8.3-8.4): one request per call, a verb `POST` or a
-//! plain `PATCH` for one id, one `POST /tasks/bulk` with `atomic: false` for
-//! several, and git mode's change lines.
+//! (cloud §6.2-6.3, api §8.3-8.4): one request per call, the verb's address or
+//! `/api/tasks/update` for one id, one `/api/tasks/bulk` with `atomic: false`
+//! for several, and git mode's change lines.
 //!
 //! Every pure refusal git mode makes without project config runs before a
 //! client is built and before any request, for every id at once: an empty id
@@ -11,14 +11,14 @@
 
 use crate::cli::{MoveArgs, PrioArgs, VerbArgs};
 use crate::cloud::Target;
-use crate::cloud::client::{self, Client};
+use crate::cloud::client::Client;
+use crate::cloud::refusal::{self, Sent};
 use crate::cloud::set;
 use crate::cloud::wire;
 use crate::errors::NotFound;
 use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 use std::collections::HashMap;
-use ureq::http::Method;
 
 pub(super) fn verb(target: &Target, verb: &'static str, a: VerbArgs) -> Result<()> {
     let comment = checks(&a.ids, a.message)?;
@@ -84,26 +84,20 @@ fn checks(ids: &[String], message: Option<String>) -> Result<Option<String>> {
     Ok(Some(text.to_string()))
 }
 
-/// The failure a bulk answer stopped on, through the one §7 mapping: a
-/// `task_not_found` stays exit 4, `unauthenticated` reads as a missing token,
-/// every other code prints the server's message with exit 1.
+/// The failure a bulk answer stopped on, worded from its error object like a
+/// refused request: a `tasks.task_not_found` stays exit 4, every other code
+/// exits 1. The answer itself was a `200`, so the status only says "refused";
+/// the server never puts a `5xx` there.
 pub(super) fn failed_error(target: &Target, error: &Value) -> anyhow::Error {
-    let status = if error.get("code").and_then(Value::as_str) == Some("unauthenticated") {
-        401
-    } else {
-        422
+    let sent = Sent {
+        path: "/tasks/bulk",
+        id: None,
     };
-    client::error_for(
-        &target.url,
-        &target.project,
-        None,
-        status,
-        &format!("{{\"error\":{error}}}"),
-    )
+    refusal::error_for(&target.url, &target.project, &sent, 422, &error.to_string())
 }
 
-/// What one id sends: a verb `POST` with its optional comment, or the plain
-/// `PATCH` of `move`/`prio`.
+/// What one id sends: a verb with its optional comment, or the plain update
+/// of `move`/`prio`.
 enum Body<'a> {
     Verb(&'static str, wire::VerbBody),
     Patch(&'a wire::TaskPatch),
@@ -111,16 +105,30 @@ enum Body<'a> {
 
 fn single(target: &Target, id: &str, body: Body<'_>) -> Result<()> {
     let client = Client::new(target)?;
-    let path = client.project(&format!("/tasks/{}", client::encode(id)));
+    let project = &target.project;
     let answer: wire::Patched = match body {
-        Body::Verb(verb, body) => client.send(Method::POST, &format!("{path}/{verb}"), &body)?,
-        Body::Patch(patch) => client.send(Method::PATCH, &path, patch)?,
+        Body::Verb(verb, body) => client.send(
+            &format!("/tasks/{verb}"),
+            &wire::OnTask {
+                task: id,
+                project,
+                body,
+            },
+        )?,
+        Body::Patch(body) => client.send(
+            "/tasks/update",
+            &wire::OnTask {
+                task: id,
+                project,
+                body,
+            },
+        )?,
     };
     set::print_patched(target, id, &answer, &HashMap::new());
     Ok(())
 }
 
-/// Several ids in one `POST /tasks/bulk` with `atomic: false`: one
+/// Several ids in one `POST /api/tasks/bulk` with `atomic: false`: one
 /// `Idempotency-Key` per invocation, then the change lines of the applied ids
 /// in request order, the notes, and the error of the id that stopped the run.
 fn bulk(
@@ -139,9 +147,14 @@ fn bulk(
         comment,
         atomic: false,
     };
-    let answer: wire::BulkDone =
-        client.send(Method::POST, &client.project("/tasks/bulk"), &body)?;
-    let applied = answer.tasks.len();
+    let answer: wire::BulkDone = client.send(
+        "/tasks/bulk",
+        &wire::InProject {
+            project: &target.project,
+            body,
+        },
+    )?;
+    let applied = answer.items.len();
     if applied != answer.changes.len()
         || applied > ids.len()
         || (answer.failed.is_none() && applied < ids.len())
@@ -152,7 +165,7 @@ fn bulk(
             target.url
         ));
     }
-    for (i, (task, changes)) in answer.tasks.into_iter().zip(answer.changes).enumerate() {
+    for (i, (task, changes)) in answer.items.into_iter().zip(answer.changes).enumerate() {
         let patched = wire::Patched {
             task,
             changes,
@@ -209,14 +222,15 @@ mod tests {
     #[test]
     fn failed_error_keeps_the_exit_code_of_a_bulk_failure() {
         let not_found = failed(
-            r#"{"code":"task_not_found","message":"task 99 not found",
-                "details":{"ref":"99","task":"99"}}"#,
+            r#"{"code":"tasks.task_not_found","params":{"ref":"99"},"errors":[],
+                "detail":"task 99 not found","request_id":"r-1"}"#,
         );
         assert_eq!(not_found.to_string(), "task 99 not found");
         assert_eq!(exit_code_for(&not_found), exit::NOT_FOUND);
 
         let auth = failed(
-            r#"{"code":"unauthenticated","message":"authentication required","details":{}}"#,
+            r#"{"code":"request.unauthenticated","params":{},"errors":[],
+                "detail":"authentication required","request_id":"r-1"}"#,
         );
         assert_eq!(
             auth.to_string(),
@@ -225,8 +239,9 @@ mod tests {
         assert_eq!(exit_code_for(&auth), exit::ERROR);
 
         let closed = failed(
-            r#"{"code":"not_closed","message":"task status todo is not closed",
-                "details":{"status":"todo","closed":["done","cancelled"]}}"#,
+            r#"{"code":"tasks.not_closed",
+                "params":{"status":"todo","closed":["done","cancelled"]},"errors":[],
+                "detail":"not closed","request_id":"r-1"}"#,
         );
         assert_eq!(closed.to_string(), "task status todo is not closed");
         assert_eq!(exit_code_for(&closed), exit::ERROR);

@@ -3,7 +3,7 @@
 
 use crate::cli::CatArgs;
 use crate::cloud::Target;
-use crate::cloud::client::{self, Client};
+use crate::cloud::client::Client;
 use crate::cloud::wire;
 use crate::errors::NotFound;
 use anyhow::{Result, bail};
@@ -13,8 +13,7 @@ pub(super) fn run(target: &Target, a: CatArgs) -> Result<()> {
         return Err(NotFound::new(format!("task {} not found", a.id)).into());
     }
     let client = Client::new(target)?;
-    let task_path = client.project(&format!("/tasks/{}", client::encode(&a.id)));
-    let detail: wire::Detail = client.get_task(&a.id, &task_path, &[])?;
+    let detail: wire::Detail = client.read_task("/tasks/get", &a.id, &[])?;
     let shown = wire::display_id(&target.project, &detail.project_key, &detail.local_id);
     if let Some(note) = wire::moved_note(
         &a.id,
@@ -29,7 +28,11 @@ pub(super) fn run(target: &Target, a: CatArgs) -> Result<()> {
     };
     // The stored spelling is what the server matches and what git tracks.
     let stored = &detail.attachments[i].name;
-    let path = format!("{task_path}/attachments/{}", client::encode(stored));
     let mut out = std::io::stdout().lock();
-    client.download(&a.id, &path, &mut out)
+    client.download(
+        "/tasks/attachments/download",
+        &a.id,
+        &[("name", stored.clone())],
+        &mut out,
+    )
 }

@@ -3,34 +3,32 @@
 //! [`Client`] builds the `ureq` agent once: timeouts, the user agent and
 //! `Accept` header, no redirect following (the bearer token must not travel to
 //! another host), and the proxy from the environment except for loopback.
-//! [`Client::read`] and its neighbours then either parse a `2xx` body with `serde_json` or hands
-//! status and body to [`refusal::error_for`]. The commands not yet moved to the
-//! `/api` addresses still go to `/api/v1` through [`Client::get`] and its
-//! neighbours, whose refusals [`error_for`] words. Every request names this
-//! build in `Client-Version`. [`poke`] is the one request outside `Client`: a
-//! credential-free `POST` to the mirror's poke URL.
+//! [`Client::read`] and its neighbours send one request under `/api`, then
+//! either parse a `2xx` body with `serde_json` or hand status and body to
+//! [`refusal::error_for`]. Every request names this build in `Client-Version`.
+//! [`poke`] is the one request outside `Client`: a credential-free `POST` to
+//! the mirror's poke URL.
 //!
 //! Transport failures are classified by [`classify`], which decides exit 5
 //! (retried once) from exit 1; a pure function, so the timeout and TLS cases
 //! are unit-tested without a real wait or a real certificate.
 
 use crate::cloud::Target;
-use crate::cloud::refusal;
+use crate::cloud::refusal::{self, Sent};
 use crate::cloud::token;
 use crate::cloud::wire;
-use crate::errors::{NotFound, Unreachable};
+use crate::errors::Unreachable;
 use anyhow::{Result, anyhow};
-use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::cell::Cell;
 use std::io::{ErrorKind, Read, Write};
 use std::thread;
 use std::time::Duration;
-use ureq::http::{HeaderMap, HeaderValue, Method};
+use ureq::http::{HeaderMap, HeaderValue};
 use ureq::middleware::MiddlewareNext;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
-use ureq::{Agent, Proxy, SendBody};
+use ureq::{Agent, Proxy, RequestBuilder, SendBody};
 
 /// Connect timeout, cloud §4.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -45,21 +43,17 @@ const POKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest `429` wait the client takes on itself, cloud §4.
 const MAX_RETRY_AFTER: u64 = 10;
 
-/// Words the refusal of one non-`2xx` answer: the configured URL and project,
-/// the id the command sent, the status and the body.
-type Mapper = fn(&str, &str, Option<&str>, u16, &str) -> anyhow::Error;
-
 /// What one request through [`Client::exchange`] sends: a read with its
-/// query or its body, a write with its method, body, content type and `Idempotency-Key`,
-/// or an attachment download. The key lives here so every attempt of that
-/// call reuses it.
+/// query or its body, a write with its query, body, content type and
+/// `Idempotency-Key`, or an attachment download. The key lives here so every
+/// attempt of that call reuses it.
 enum Req<'a> {
     Read(&'a [(&'a str, String)]),
     /// A reading `POST`: its arguments are a JSON body and it changes
     /// nothing, so it has no `Idempotency-Key`.
     Ask(&'a [u8]),
     Write {
-        method: &'a Method,
+        query: &'a [(&'a str, String)],
         body: &'a [u8],
         key: &'a str,
         content_type: &'a str,
@@ -68,7 +62,7 @@ enum Req<'a> {
         transfer: bool,
     },
     /// A `GET` whose body streams to the caller, with no size limit.
-    Download,
+    Download(&'a [(&'a str, String)]),
 }
 
 impl Req<'_> {
@@ -77,7 +71,7 @@ impl Req<'_> {
             Req::Read(_) | Req::Ask(_) => REQUEST_TIMEOUT,
             Req::Write { transfer: true, .. } => TRANSFER_TIMEOUT,
             Req::Write { .. } => REQUEST_TIMEOUT,
-            Req::Download => TRANSFER_TIMEOUT,
+            Req::Download(_) => TRANSFER_TIMEOUT,
         }
     }
 }
@@ -122,8 +116,7 @@ impl Client {
 
     /// `GET <url>/api<path>`; `path` is "/tasks/get" and the like.
     pub fn read<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
-        let path = format!("/api{path}");
-        self.call(None, &path, Req::Read(query), refusal::error_for)
+        self.call(&Sent { path, id: None }, Req::Read(query))
     }
 
     /// [`read`](Self::read) for a request about one id given on the command
@@ -135,56 +128,33 @@ impl Client {
         id: &str,
         more: &[(&str, String)],
     ) -> Result<T> {
-        let mut query = vec![("task", id.to_string()), ("project", self.project.clone())];
-        query.extend_from_slice(more);
-        let path = format!("/api{path}");
-        self.call(Some(id), &path, Req::Read(&query), refusal::error_for)
+        let sent = Sent { path, id: Some(id) };
+        self.call(&sent, Req::Read(&self.task_query(id, more)))
     }
 
     /// A reading `POST <url>/api<path>`: a JSON body, no `Idempotency-Key`
     /// and no `YMAN_ACTOR` check.
     pub fn ask<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
         let bytes = serde_json::to_vec(body)?;
-        let path = format!("/api{path}");
-        self.call(None, &path, Req::Ask(&bytes), refusal::error_for)
+        self.call(&Sent { path, id: None }, Req::Ask(&bytes))
     }
 
-    /// `GET <url>/api/v1<path>`, with `path` starting at the slash.
-    pub fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
-        self.call_v1(None, path, Req::Read(query))
-    }
-
-    /// [`get`](Self::get) for a request about one id given on the command
-    /// line: a `task_not_found` is worded `task <id> not found` from `id`,
-    /// never from the server's message.
-    pub fn get_task<T: DeserializeOwned>(
-        &self,
-        id: &str,
-        path: &str,
-        query: &[(&str, String)],
-    ) -> Result<T> {
-        self.call_v1(Some(id), path, Req::Read(query))
-    }
-
-    /// A write: one request with `body`, and one `Idempotency-Key` for the
-    /// whole call, shared by both retries inside it (api §4). A second
-    /// [`send`](Self::send) on this client mints a new key, so it is never
-    /// answered with the first write's replay. On its first call this also
-    /// runs the once-per-invocation `YMAN_ACTOR` check.
-    pub fn send<B: Serialize, T: DeserializeOwned>(
-        &self,
-        method: Method,
-        path: &str,
-        body: &B,
-    ) -> Result<T> {
+    /// A write, `POST <url>/api<path>`: one request with `body`, and one
+    /// `Idempotency-Key` for the whole call, shared by both retries inside it
+    /// (api §4). A second [`send`](Self::send) on this client mints a new key,
+    /// so it is never answered with the first write's replay. On its first
+    /// call this also runs the once-per-invocation `YMAN_ACTOR` check.
+    ///
+    /// The server names a missing task itself, so no id is passed on: the one
+    /// it misses may be a related task, not the id of the command.
+    pub fn send<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
         self.check_actor_once()?;
         let key = idempotency_key();
         let bytes = serde_json::to_vec(body)?;
-        self.call_v1(
-            None,
-            path,
+        self.call(
+            &Sent { path, id: None },
             Req::Write {
-                method: &method,
+                query: &[],
                 body: &bytes,
                 key: &key,
                 content_type: "application/json",
@@ -199,17 +169,16 @@ impl Client {
     pub fn upload<T: DeserializeOwned>(
         &self,
         path: &str,
+        query: &[(&str, String)],
         content_type: &str,
         body: &[u8],
     ) -> Result<T> {
         self.check_actor_once()?;
         let key = idempotency_key();
-        let method = Method::POST;
-        self.call_v1(
-            None,
-            path,
+        self.call(
+            &Sent { path, id: None },
             Req::Write {
-                method: &method,
+                query,
                 body,
                 key: &key,
                 content_type,
@@ -218,14 +187,20 @@ impl Client {
         )
     }
 
-    /// An attachment download: one `GET` whose body streams, unchanged and
-    /// with no size limit, into `out`. Nothing is written before a `2xx`
-    /// arrives, so every error before the first body byte leaves `out`
-    /// untouched; a transfer cut midway keeps the bytes already written and
-    /// fails as exit 5.
-    pub fn download(&self, id: &str, path: &str, out: &mut dyn Write) -> Result<()> {
-        let url = format!("{}/api/v1{path}", self.url);
-        let response = self.exchange(Some(id), &url, &Req::Download, error_for)?;
+    /// An attachment download: one `GET`, which sends `task` and `project`
+    /// itself, whose body streams, unchanged and with no size limit, into
+    /// `out`. Nothing is written before a `2xx` arrives, so every error before
+    /// the first body byte leaves `out` untouched; a transfer cut midway keeps
+    /// the bytes already written and fails as exit 5.
+    pub fn download(
+        &self,
+        path: &str,
+        id: &str,
+        more: &[(&str, String)],
+        out: &mut dyn Write,
+    ) -> Result<()> {
+        let sent = Sent { path, id: Some(id) };
+        let response = self.exchange(&sent, &Req::Download(&self.task_query(id, more)))?;
         let mut reader = response.into_body().into_with_config().reader();
         let mut buf = [0u8; 64 * 1024];
         loop {
@@ -239,6 +214,13 @@ impl Client {
         }
         out.flush()?;
         Ok(())
+    }
+
+    /// The query of a request about one task: `task`, `project`, then `more`.
+    fn task_query<'a>(&self, id: &str, more: &[(&'a str, String)]) -> Vec<(&'a str, String)> {
+        let mut query = vec![("task", id.to_string()), ("project", self.project.clone())];
+        query.extend_from_slice(more);
+        query
     }
 
     /// The `YMAN_ACTOR` check runs once per invocation, however many writes
@@ -261,7 +243,7 @@ impl Client {
         if value.is_empty() {
             return Ok(());
         }
-        let me: wire::Me = self.get("/auth/me", &[])?;
+        let me: wire::Me = self.read("/auth/me", &[])?;
         if actor_ignored(&value, &me.actor.handle, &me.actor.aliases) {
             eprintln!(
                 "warning: YMAN_ACTOR \"{value}\" ignored in cloud mode; acting as {}",
@@ -271,58 +253,26 @@ impl Client {
         Ok(())
     }
 
-    /// `/projects/<KEY><rest>`, the key percent-encoded.
-    pub fn project(&self, rest: &str) -> String {
-        format!("/projects/{}{rest}", encode(&self.project))
-    }
-
-    /// [`call`](Self::call) for a request under `/api/v1`.
-    fn call_v1<T: DeserializeOwned>(
-        &self,
-        sent_id: Option<&str>,
-        path: &str,
-        req: Req<'_>,
-    ) -> Result<T> {
-        self.call(sent_id, &format!("/api/v1{path}"), req, error_for)
-    }
-
-    /// The request core. `path` is the whole path under the configured URL;
-    /// `sent_id` is the id a "task not found" message is worded from.
-    fn call<T: DeserializeOwned>(
-        &self,
-        sent_id: Option<&str>,
-        path: &str,
-        req: Req<'_>,
-        mapper: Mapper,
-    ) -> Result<T> {
-        let url = format!("{}{path}", self.url);
-        let response = self.exchange(sent_id, &url, &req, mapper)?;
-        let status = response.status().as_u16();
+    /// The request core of every answer read as JSON.
+    fn call<T: DeserializeOwned>(&self, sent: &Sent<'_>, req: Req<'_>) -> Result<T> {
+        let response = self.exchange(sent, &req)?;
         let body = match response.into_body().read_to_string() {
             Ok(body) => body,
             // The status arrived, so there is nothing left to retry.
             Err(e) => return Err(self.reach(self.failure(&e))),
         };
-        // A `204` has no body; a caller that reads nothing (`IgnoredAny`)
-        // still expects JSON.
-        let body: &str = if status == 204 { "null" } else { &body };
-        serde_json::from_str::<T>(body).map_err(|_| unexpected(&self.url))
+        serde_json::from_str::<T>(&body).map_err(|_| unexpected(&self.url))
     }
 
     /// The retry loop of one request: a transport failure is retried once; a
     /// short `429` is read as text, slept and retried once. A `2xx` comes
     /// back with its body unread, so [`download`](Self::download) can stream
     /// it; any other status is mapped to its error here.
-    fn exchange(
-        &self,
-        sent_id: Option<&str>,
-        url: &str,
-        req: &Req<'_>,
-        mapper: Mapper,
-    ) -> Result<ureq::http::Response<ureq::Body>> {
+    fn exchange(&self, sent: &Sent<'_>, req: &Req<'_>) -> Result<ureq::http::Response<ureq::Body>> {
+        let url = format!("{}/api{}", self.url, sent.path);
         let mut attempt = 1;
         loop {
-            let response = match self.transmit(url, req) {
+            let response = match self.transmit(&url, req) {
                 Ok(response) => response,
                 // A failure before any response is retried once.
                 Err(e) => match self.failure(&e) {
@@ -359,7 +309,13 @@ impl Client {
                 // A redirect is never followed, so its body is not an answer.
                 return Err(unexpected(&self.url));
             }
-            return Err(mapper(&self.url, &self.project, sent_id, status, &body));
+            return Err(refusal::error_for(
+                &self.url,
+                &self.project,
+                sent,
+                status,
+                &body,
+            ));
         }
     }
 
@@ -386,68 +342,39 @@ impl Client {
         url: &str,
         req: &Req<'_>,
     ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+        let bearer = format!("Bearer {}", self.token);
         match req {
-            Req::Read(query) => {
-                let mut request = self.agent.get(url);
-                for (key, value) in *query {
-                    request = request.query(*key, value);
-                }
-                request = request.header("Authorization", format!("Bearer {}", self.token));
-                request.call()
-            }
-            Req::Ask(body) => {
-                let request = ureq::http::Request::builder()
-                    .method(Method::POST)
-                    .uri(url)
-                    .header("Authorization", format!("Bearer {}", self.token))
-                    .header("Content-Type", "application/json")
-                    .body(*body);
-                self.run_with_timeout(request, req)
-            }
+            Req::Read(query) => with_query(self.agent.get(url), query)
+                .header("Authorization", bearer)
+                .call(),
+            Req::Ask(body) => self
+                .agent
+                .post(url)
+                .header("Authorization", bearer)
+                .header("Content-Type", "application/json")
+                .send(*body),
+            // A transfer gets its longer timeout per request; the agent's
+            // default stays at the ordinary one.
             Req::Write {
-                method,
+                query,
                 body,
                 key,
                 content_type,
                 ..
-            } => {
-                let request = ureq::http::Request::builder()
-                    .method((*method).clone())
-                    .uri(url)
-                    .header("Authorization", format!("Bearer {}", self.token))
-                    .header("Content-Type", *content_type)
-                    .header("Idempotency-Key", *key)
-                    .body(*body);
-                self.run_with_timeout(request, req)
-            }
-            Req::Download => {
-                let request = ureq::http::Request::builder()
-                    .method(Method::GET)
-                    .uri(url)
-                    .header("Authorization", format!("Bearer {}", self.token))
-                    .body(());
-                self.run_with_timeout(request, req)
-            }
-        }
-    }
-
-    /// Run one configured request with its own timeout. A transfer gets its
-    /// longer one per request; the agent's default stays at the ordinary one.
-    fn run_with_timeout<B: ureq::AsSendBody>(
-        &self,
-        request: Result<ureq::http::Request<B>, ureq::http::Error>,
-        req: &Req<'_>,
-    ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-        match request {
-            Ok(request) => {
-                let request = self
-                    .agent
-                    .configure_request(request)
-                    .timeout_global(Some(req.timeout()))
-                    .build();
-                self.agent.run(request)
-            }
-            Err(e) => Err(ureq::Error::Http(e)),
+            } => with_query(self.agent.post(url), query)
+                .header("Authorization", bearer)
+                .header("Content-Type", *content_type)
+                .header("Idempotency-Key", *key)
+                .config()
+                .timeout_global(Some(req.timeout()))
+                .build()
+                .send(*body),
+            Req::Download(query) => with_query(self.agent.get(url), query)
+                .header("Authorization", bearer)
+                .config()
+                .timeout_global(Some(req.timeout()))
+                .build()
+                .call(),
         }
     }
 
@@ -471,6 +398,14 @@ impl Client {
             Failure::Fatal(why) => anyhow!("cannot reach {}: {why}", self.url),
         }
     }
+}
+
+/// `request` with one query parameter per pair, encoded by `ureq`.
+fn with_query<B>(mut request: RequestBuilder<B>, query: &[(&str, String)]) -> RequestBuilder<B> {
+    for (key, value) in query {
+        request = request.query(*key, value);
+    }
+    request
 }
 
 /// Whether the version `theirs` is newer than `own`. The three numbers decide,
@@ -549,7 +484,7 @@ fn uuid_v7(ms: u64, random: [u8; 10]) -> String {
 }
 
 /// One `POST` to the mirroring server's poke URL: no credential, no body, one
-/// attempt. The server always answers `202`; any other status is a failure.
+/// attempt. The server answers `200`; any other status is a failure.
 pub fn poke(url: &str) -> Result<()> {
     url.parse::<ureq::http::Uri>()
         .map_err(|_| anyhow!("invalid url"))?;
@@ -566,7 +501,7 @@ pub fn poke(url: &str) -> Result<()> {
         }
     };
     let status = response.status().as_u16();
-    if status == 202 {
+    if status == 200 {
         Ok(())
     } else {
         Err(anyhow!("unexpected status {status}"))
@@ -660,34 +595,15 @@ enum Failure {
     Fatal(String),
 }
 
-/// The wait a `429` body asks for: `params.retry_after_secs`, or
-/// `error.details.retry_after_secs` under `/api/v1`.
+/// The wait a `429` body asks for, `params.retry_after_secs`.
 fn retry_after_secs(body: &str) -> Option<u64> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
-    value
-        .pointer("/params/retry_after_secs")
-        .or_else(|| value.pointer("/error/details/retry_after_secs"))?
-        .as_u64()
-}
-
-/// Percent-encode every byte outside `A-Za-z0-9-._~`, for a path segment.
-pub fn encode(segment: &str) -> String {
-    let mut out = String::with_capacity(segment.len());
-    for &byte in segment.as_bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                out.push(byte as char);
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
+    value.pointer("/params/retry_after_secs")?.as_u64()
 }
 
 /// The server's `409 body_conflict` (api §8.3): the body changed after the
 /// `base_rev` the edit read, so nothing in the patch was applied. `edit`
-/// recognises it by downcast and prints its own line; the message is the
-/// server's.
+/// recognises it by downcast and prints its own line.
 #[derive(Debug)]
 pub struct BodyConflict(pub String);
 
@@ -699,288 +615,10 @@ impl std::fmt::Display for BodyConflict {
 
 impl std::error::Error for BodyConflict {}
 
-/// The server's error envelope, cloud §7 / api §3.
-#[derive(Deserialize)]
-struct Envelope {
-    error: EnvelopeError,
-}
-
-#[derive(Deserialize)]
-struct EnvelopeError {
-    code: String,
-    message: String,
-    #[serde(default)]
-    details: serde_json::Value,
-}
-
-fn detail_str<'a>(details: &'a serde_json::Value, key: &str) -> Option<&'a str> {
-    details.get(key).and_then(serde_json::Value::as_str)
-}
-
-fn detail_u64(details: &serde_json::Value, key: &str) -> Option<u64> {
-    details.get(key).and_then(serde_json::Value::as_u64)
-}
-
-/// The single §7 mapping from a non-`2xx` answer to an error. `url` is the
-/// configured base URL; `project` is the target key.
-pub fn error_for(
-    url: &str,
-    project: &str,
-    sent_id: Option<&str>,
-    status: u16,
-    body: &str,
-) -> anyhow::Error {
-    if status == 401 {
-        return anyhow!("not authenticated at {url}; set YMAN_TOKEN or run: yman login");
-    }
-    let Ok(envelope) = serde_json::from_str::<Envelope>(body) else {
-        if status >= 500 {
-            return Unreachable::new(format!("{url} failed ({status})")).into();
-        }
-        // A proxy or a server that cuts an over-large upload before it can
-        // read the body answers `413` with a page, not the envelope.
-        if status == 413 {
-            return anyhow!("{url} refused the request as too large (413)");
-        }
-        return anyhow!("unexpected answer from {url}; the server may be newer than this yman");
-    };
-    let error = envelope.error;
-    if status >= 500 {
-        return Unreachable::new(format!("{url} failed ({status}): {}", error.message)).into();
-    }
-    match error.code.as_str() {
-        "task_not_found" => match sent_id {
-            Some(id) => NotFound::new(format!("task {id} not found")).into(),
-            None => NotFound::new(error.message).into(),
-        },
-        "forbidden" => match detail_str(&error.details, "reason") {
-            Some("token_projects") => {
-                anyhow!("this token has no access to project {project}")
-            }
-            Some("level") => {
-                match (
-                    detail_str(&error.details, "level"),
-                    detail_str(&error.details, "required"),
-                ) {
-                    (Some(level), Some(required)) => {
-                        anyhow!(
-                            "you have {level} access to project {project}; this needs {required}"
-                        )
-                    }
-                    _ => anyhow!("{}", error.message),
-                }
-            }
-            _ => anyhow!("{}", error.message),
-        },
-        "project_not_found" => anyhow!("no project {project} at {url}; check .yman.toml"),
-        "project_archived" => anyhow!("project {project} is archived"),
-        "git_project" => {
-            anyhow!("project {project} is mirrored from git; use git mode in its repository")
-        }
-        "client_too_old" => match detail_str(&error.details, "minimum") {
-            Some(minimum) => anyhow!(
-                "yman {} is too old for {url} (needs {minimum} or newer)",
-                env!("CARGO_PKG_VERSION")
-            ),
-            None => anyhow!("{}", error.message),
-        },
-        "rate_limited" => match detail_u64(&error.details, "retry_after_secs") {
-            Some(secs) => anyhow!("too many requests to {url}; retry in {secs} s"),
-            None => anyhow!("{}", error.message),
-        },
-        "body_conflict" => BodyConflict(error.message).into(),
-        _ => anyhow!("{}", error.message),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::errors::{exit, exit_code_for};
-
-    fn envelope(code: &str, message: &str, details: &str) -> String {
-        format!(r#"{{"error":{{"code":"{code}","message":"{message}","details":{details}}}}}"#)
-    }
-
-    /// Every cloud §7 row this client implements: `(status, body, sent_id,
-    /// message, exit)`.
-    #[test]
-    fn error_for_maps_the_cloud_table() {
-        let url = "https://t.example.test";
-        let html = "<html><body>Internal Server Error</body></html>";
-        let auth = "not authenticated at https://t.example.test; set YMAN_TOKEN or run: yman login";
-        let rows: Vec<(u16, String, Option<&str>, String, i32)> = vec![
-            (
-                401,
-                envelope("unauthenticated", "no token", "{}"),
-                None,
-                auth.to_string(),
-                exit::ERROR,
-            ),
-            (401, html.to_string(), None, auth.to_string(), exit::ERROR),
-            (
-                403,
-                envelope("forbidden", "no", r#"{"reason":"token_projects"}"#),
-                None,
-                "this token has no access to project LGT".to_string(),
-                exit::ERROR,
-            ),
-            (
-                403,
-                envelope(
-                    "forbidden",
-                    "no",
-                    r#"{"reason":"level","level":"read","required":"write"}"#,
-                ),
-                None,
-                "you have read access to project LGT; this needs write".to_string(),
-                exit::ERROR,
-            ),
-            (
-                403,
-                envelope("forbidden", "your role cannot do this", r#"{"reason":"role"}"#),
-                None,
-                "your role cannot do this".to_string(),
-                exit::ERROR,
-            ),
-            (
-                404,
-                envelope("project_not_found", "no project", "{}"),
-                None,
-                "no project LGT at https://t.example.test; check .yman.toml".to_string(),
-                exit::ERROR,
-            ),
-            (
-                404,
-                envelope("not_found", "no such route", "{}"),
-                None,
-                "no such route".to_string(),
-                exit::ERROR,
-            ),
-            (
-                404,
-                envelope("task_not_found", "task 99 not found", "{}"),
-                Some("14"),
-                "task 14 not found".to_string(),
-                exit::NOT_FOUND,
-            ),
-            (
-                422,
-                envelope("validation_failed", "title is required", "{}"),
-                None,
-                "title is required".to_string(),
-                exit::ERROR,
-            ),
-            (
-                409,
-                envelope("project_archived", "archived", "{}"),
-                None,
-                "project LGT is archived".to_string(),
-                exit::ERROR,
-            ),
-            (
-                409,
-                envelope("git_project", "mirrored", "{}"),
-                None,
-                "project LGT is mirrored from git; use git mode in its repository".to_string(),
-                exit::ERROR,
-            ),
-            (
-                426,
-                envelope("client_too_old", "old", r#"{"minimum":"0.13.0"}"#),
-                None,
-                format!(
-                    "yman {} is too old for https://t.example.test (needs 0.13.0 or newer)",
-                    env!("CARGO_PKG_VERSION")
-                ),
-                exit::ERROR,
-            ),
-            (
-                429,
-                envelope("rate_limited", "slow down", r#"{"retry_after_secs":30}"#),
-                None,
-                "too many requests to https://t.example.test; retry in 30 s".to_string(),
-                exit::ERROR,
-            ),
-            (
-                413,
-                envelope(
-                    "payload_too_large",
-                    "payload too large, at most 1048576 bytes",
-                    "{}",
-                ),
-                None,
-                "payload too large, at most 1048576 bytes".to_string(),
-                exit::ERROR,
-            ),
-            (
-                413,
-                html.to_string(),
-                None,
-                "https://t.example.test refused the request as too large (413)".to_string(),
-                exit::ERROR,
-            ),
-            (
-                418,
-                html.to_string(),
-                None,
-                "unexpected answer from https://t.example.test; the server may be newer than this yman"
-                    .to_string(),
-                exit::ERROR,
-            ),
-            (
-                500,
-                envelope("internal", "boom", "{}"),
-                None,
-                "https://t.example.test failed (500): boom".to_string(),
-                exit::UNREACHABLE,
-            ),
-            (
-                502,
-                envelope("mirror_unreachable", "mirror down", "{}"),
-                None,
-                "https://t.example.test failed (502): mirror down".to_string(),
-                exit::UNREACHABLE,
-            ),
-            (
-                503,
-                html.to_string(),
-                None,
-                "https://t.example.test failed (503)".to_string(),
-                exit::UNREACHABLE,
-            ),
-        ];
-
-        for (status, body, sent_id, want_message, want_exit) in rows {
-            let err = error_for(url, "LGT", sent_id, status, &body);
-            assert_eq!(err.to_string(), want_message, "{status} {body}");
-            assert_eq!(exit_code_for(&err), want_exit, "{status} {body}");
-        }
-    }
-
-    /// The `409 body_conflict` keeps its own type, so `edit` can replace the
-    /// server's message with the line the spec pins down; the message and exit
-    /// code are otherwise the server's.
-    #[test]
-    fn a_body_conflict_keeps_the_servers_message() {
-        let err = error_for(
-            "https://t.example.test",
-            "LGT",
-            Some("14"),
-            409,
-            &envelope(
-                "body_conflict",
-                "the body changed after base_rev",
-                r#"{"rev":8,"body_md":"theirs","changed_by":null}"#,
-            ),
-        );
-        assert_eq!(
-            err.downcast_ref::<BodyConflict>().map(|e| e.0.as_str()),
-            Some("the body changed after base_rev")
-        );
-        assert_eq!(err.to_string(), "the body changed after base_rev");
-        assert_eq!(exit_code_for(&err), exit::ERROR);
-    }
 
     /// Only an attachment transfer gets the 10-minute budget: an ordinary write
     /// that took 30 s would otherwise be retried and fail as exit 5.
@@ -989,9 +627,8 @@ mod tests {
         let read = Req::Read(&[]);
         assert_eq!(read.timeout(), Duration::from_secs(30));
 
-        let method = Method::POST;
         let write = Req::Write {
-            method: &method,
+            query: &[],
             body: b"{}",
             key: "k",
             content_type: "application/json",
@@ -1000,7 +637,7 @@ mod tests {
         assert_eq!(write.timeout(), Duration::from_secs(30));
 
         let transfer = Req::Write {
-            method: &method,
+            query: &[],
             body: b"{}",
             key: "k",
             content_type: "multipart/form-data; boundary=b",
@@ -1008,7 +645,7 @@ mod tests {
         };
         assert_eq!(transfer.timeout(), Duration::from_secs(600));
 
-        assert_eq!(Req::Download.timeout(), Duration::from_secs(600));
+        assert_eq!(Req::Download(&[]).timeout(), Duration::from_secs(600));
     }
 
     /// `check_url` rejects a bad URL before the client exists, so this line is
@@ -1022,13 +659,6 @@ mod tests {
             parse_url("http://127.0.0.1:8080").unwrap().host(),
             Some("127.0.0.1")
         );
-    }
-
-    #[test]
-    fn encode_leaves_the_unreserved_set_and_escapes_the_rest() {
-        assert_eq!(encode("LGT"), "LGT");
-        assert_eq!(encode("a b/é"), "a%20b%2F%C3%A9");
-        assert_eq!(encode("-._~"), "-._~");
     }
 
     #[test]
@@ -1176,7 +806,7 @@ mod tests {
         });
         let client = Client::with_token(&target(addr), "ymc_test".to_string()).unwrap();
         let mut out = Vec::new();
-        client.download("1", "/x", &mut out).unwrap();
+        client.download("/x", "1", &[], &mut out).unwrap();
         server.join().unwrap();
         assert_eq!(out, body);
     }
@@ -1207,7 +837,7 @@ mod tests {
         });
         let client = Client::with_token(&target(addr), "ymc_test".to_string()).unwrap();
         let mut out = Vec::new();
-        let err = client.download("1", "/x", &mut out).unwrap_err();
+        let err = client.download("/x", "1", &[], &mut out).unwrap_err();
         assert_eq!(exit_code_for(&err), exit::UNREACHABLE, "{err}");
         assert!(out.len() <= 4, "{}", out.len());
         server.join().unwrap();
@@ -1251,7 +881,7 @@ mod tests {
                 keys.push(key.expect("Idempotency-Key"));
                 stream
                     .write_all(
-                        b"HTTP/1.1 201 Created\r\nContent-Type: application/json\r\n\
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
                           Content-Length: 2\r\nConnection: close\r\n\r\n{}",
                     )
                     .unwrap();
@@ -1260,12 +890,11 @@ mod tests {
         });
         let target = target(addr);
         let client = Client::with_token(&target, "ymc_test".to_string()).unwrap();
-        // The first `send` would ask GET /auth/me for the YMAN_ACTOR check.
+        // The first `send` would ask GET /api/auth/me for the YMAN_ACTOR check.
         client.actor_checked.set(true);
         let body = serde_json::json!({});
-        let method = Method::POST;
-        let first: serde_json::Value = client.send(method.clone(), "/x", &body).unwrap();
-        let second: serde_json::Value = client.send(method, "/x", &body).unwrap();
+        let first: serde_json::Value = client.send("/x", &body).unwrap();
+        let second: serde_json::Value = client.send("/x", &body).unwrap();
         assert_eq!(first, serde_json::json!({}));
         assert_eq!(second, serde_json::json!({}));
         let keys = server.join().unwrap();

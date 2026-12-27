@@ -18,12 +18,17 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Changed
 
-- **Breaking:** cloud mode needs a tracker server with the `/api/<context>` addresses; `status`,
-  `init`, `login`, `ls`, `show`, `plan`, `log`, `tags`, `state` and the `inbox` listing answer an
-  older one with `the server at <url> is too old for yman <v>; update the server`. Their error
-  messages changed: `5xx` prints `<url> failed (<status>)` and the `request_id` without the server's
-  message, an unknown refusal prints `<url> refused the request (<code>)`, and `ls` with a status
-  the project does not have prints git mode's `unknown status "<s>"; allowed: <list>`.
+- **Breaking:** cloud mode needs a tracker server with the `/api/<context>` addresses. Every cloud
+  command and the mirror poke after `sync` use them: `status`, `init`, `login`, `ls`, `show`,
+  `plan`, `log`, `tags`, `state`, `inbox`, `add`, `set`, `edit`, `comment`, `rm`, `attach`,
+  `detach`, `cat`, `done`, `cancel`, `mv`, `prio`, `tags rename` and `tags rm`. An older server is
+  answered with `the server at <url> is too old for yman <v>; update the server`; `inbox read` needs
+  a server that has the inbox. Error messages changed: `5xx` prints `<url> failed (<status>)` and
+  the `request_id` without the server's message, an unknown refusal prints
+  `<url> refused the request (<code>)`, and `ls` with a status the project does not have prints git
+  mode's `unknown status "<s>"; allowed: <list>`. A mirror poke counts only a `200` as done.
+- Cloud `tags rename` and `tags rm` print one line per changed task, as git mode does, in place of a
+  count.
 - The yman skill loads less text: cloud mode, the special exit 3 cases, first-time setup and
   working with plans are separate files (`cloud.md`, `exit-3.md`, `first-setup.md`, `plans.md`)
   next to `SKILL.md`, and `SKILL.md` and the `yman-task` skill are shorter with the same rules;

@@ -3,26 +3,25 @@
 //! `attach` runs git mode's pure checks through
 //! [`commands::attach::source`], so no refusal wording drifts, then reads the
 //! task once for the moved note, the folder and the names already taken, and
-//! sends one multipart `POST`. A body over 1 MiB is checked against the
-//! server's advertised limit first: a request the server cuts mid-stream
-//! reaches the client as a reset, and only the wording of an explicit `413`
-//! is under our control. `detach` reads the task to resolve the name as git
-//! mode does (exact spelling first, then case-folded) and sends one `DELETE`
-//! for the stored spelling.
+//! sends one multipart `/api/tasks/attachments/upload`. A body over 1 MiB is
+//! checked against the server's advertised limit first: a request the server
+//! cuts mid-stream reaches the client as a reset, and only the wording of an
+//! explicit `413` is under our control. `detach` reads the task to resolve the name as git
+//! mode does (exact spelling first, then case-folded) and sends one
+//! `/api/tasks/attachments/delete` for the stored spelling.
 
 use crate::cli::{AttachArgs, DetachArgs};
 use crate::cloud::Target;
-use crate::cloud::client::{self, Client};
+use crate::cloud::client::Client;
 use crate::cloud::wire;
 use crate::errors::NotFound;
 use crate::task;
 use anyhow::{Result, anyhow, bail};
 use serde::de::IgnoredAny;
 use std::path::PathBuf;
-use ureq::http::Method;
 
-/// A multipart body above this is checked against `GET /meta`'s limit before
-/// the upload: over the limit, the server would cut the request mid-body.
+/// A multipart body above this is checked against `/api/server/meta`'s limit
+/// before the upload: over the limit, the server would cut the request mid-body.
 const LIMIT_CHECK_ABOVE: usize = 1_048_576;
 /// The slack the server allows the whole body over its limit (api §8).
 const BODY_SLACK: u64 = 65_536;
@@ -51,8 +50,7 @@ pub(super) fn run(target: &Target, a: AttachArgs) -> Result<()> {
     }
 
     let client = Client::new(target)?;
-    let task_path = client.project(&format!("/tasks/{}", client::encode(&a.id)));
-    let detail: wire::Detail = client.get_task(&a.id, &task_path, &[])?;
+    let detail: wire::Detail = client.read_task("/tasks/get", &a.id, &[])?;
     let shown = wire::display_id(&target.project, &detail.project_key, &detail.local_id);
     if let Some(note) = wire::moved_note(
         &a.id,
@@ -85,7 +83,7 @@ pub(super) fn run(target: &Target, a: AttachArgs) -> Result<()> {
     let content_type = format!("multipart/form-data; boundary={boundary}");
 
     if body.len() > LIMIT_CHECK_ABOVE {
-        let meta: wire::Meta = client.get("/meta", &[])?;
+        let meta: wire::Meta = client.read("/server/meta", &[])?;
         if let Some(max) = meta.max_upload_bytes {
             if let Some((src, _, bytes)) = files.iter().find(|(_, _, b)| b.len() as u64 > max) {
                 bail!(
@@ -102,13 +100,14 @@ pub(super) fn run(target: &Target, a: AttachArgs) -> Result<()> {
         }
     }
 
-    let path = format!(
-        "{task_path}/attachments{}",
-        if a.force { "?replace=true" } else { "" }
-    );
-    let answer: wire::Uploaded = client.upload(&path, &content_type, &body)?;
+    let mut query = vec![("task", a.id.clone()), ("project", target.project.clone())];
+    if a.force {
+        query.push(("replace", "true".to_string()));
+    }
+    let answer: wire::Uploaded =
+        client.upload("/tasks/attachments/upload", &query, &content_type, &body)?;
     wire::print_notes(&answer.notes);
-    for attachment in &answer.attachments {
+    for attachment in &answer.items {
         match &detail.dir {
             Some(dir) => println!(
                 "attached {} -> {dir}/f/{}",
@@ -125,8 +124,7 @@ pub(super) fn run_detach(target: &Target, a: DetachArgs) -> Result<()> {
         return Err(NotFound::new(format!("task {} not found", a.id)).into());
     }
     let client = Client::new(target)?;
-    let task_path = client.project(&format!("/tasks/{}", client::encode(&a.id)));
-    let detail: wire::Detail = client.get_task(&a.id, &task_path, &[])?;
+    let detail: wire::Detail = client.read_task("/tasks/get", &a.id, &[])?;
     let shown = wire::display_id(&target.project, &detail.project_key, &detail.local_id);
     if let Some(note) = wire::moved_note(
         &a.id,
@@ -141,8 +139,14 @@ pub(super) fn run_detach(target: &Target, a: DetachArgs) -> Result<()> {
     };
     // The stored spelling is what the server matches and what git tracks.
     let stored = &detail.attachments[i].name;
-    let path = format!("{task_path}/attachments/{}", client::encode(stored));
-    let _: IgnoredAny = client.send(Method::DELETE, &path, &serde_json::Map::new())?;
+    let _: IgnoredAny = client.send(
+        "/tasks/attachments/delete",
+        &wire::OnTask {
+            task: &a.id,
+            project: &target.project,
+            body: wire::AttachmentName { name: stored },
+        },
+    )?;
     println!("detached {stored}");
     Ok(())
 }

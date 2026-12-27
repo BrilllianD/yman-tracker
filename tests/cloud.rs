@@ -2329,7 +2329,7 @@ fn cloud_list_and_close_are_aliases_of_ls_and_done() {
         };
     let closing = || {
         let changes = r#"{"status":["todo","done"]}"#;
-        verb_post("14", "done", patched(changes, true, ""))
+        verb_post("done", patched(changes, true, ""))
     };
     let stub = Stub::start(vec![listing(), listing(), closing(), closing()]);
     let run = |args: &[&str]| {
@@ -3802,18 +3802,18 @@ fn a_sync_that_pushed_pokes_the_mirror_once() {
     fx.yman(&fx.a).arg("init").assert().success();
     let stub = Stub::start(vec![Exchange::new(
         "POST",
-        "/api/v1/mirror/poke/k",
-        Reply::Bytes {
-            status: 202,
+        "/api/mirror/poke/k",
+        Reply::Json {
+            status: 200,
             headers: vec![],
-            body: vec![],
+            body: "{}".into(),
         },
     )]);
     let text = fx.read(&fx.a.join(".yman/config.toml"));
     fx.set_config(
         &fx.a,
         &format!(
-            "{text}\n[mirror]\npoke_url = \"{}/api/v1/mirror/poke/k\"\n",
+            "{text}\n[mirror]\npoke_url = \"{}/api/mirror/poke/k\"\n",
             stub.url()
         ),
     );
@@ -3830,7 +3830,7 @@ fn a_sync_that_pushed_pokes_the_mirror_once() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].method, "POST");
-    assert_eq!(seen[0].path_and_query, "/api/v1/mirror/poke/k");
+    assert_eq!(seen[0].path_and_query, "/api/mirror/poke/k");
     assert!(seen[0].body.is_empty(), "{seen:?}");
     assert_client_version(&seen[0]);
     assert!(
@@ -3848,18 +3848,18 @@ fn a_sync_that_pushed_nothing_does_not_poke() {
     fx.yman(&fx.a).arg("init").assert().success();
     let stub = Stub::start(vec![Exchange::new(
         "POST",
-        "/api/v1/mirror/poke/k",
-        Reply::Bytes {
-            status: 202,
+        "/api/mirror/poke/k",
+        Reply::Json {
+            status: 200,
             headers: vec![],
-            body: vec![],
+            body: "{}".into(),
         },
     )]);
     let text = fx.read(&fx.a.join(".yman/config.toml"));
     fx.set_config(
         &fx.a,
         &format!(
-            "{text}\n[mirror]\npoke_url = \"{}/api/v1/mirror/poke/k\"\n",
+            "{text}\n[mirror]\npoke_url = \"{}/api/mirror/poke/k\"\n",
             stub.url()
         ),
     );
@@ -3884,7 +3884,7 @@ fn sync_no_push_does_not_poke() {
     fx.set_config(
         &fx.a,
         &format!(
-            "{text}\n[mirror]\npoke_url = \"{}/api/v1/mirror/poke/k\"\n",
+            "{text}\n[mirror]\npoke_url = \"{}/api/mirror/poke/k\"\n",
             stub.url()
         ),
     );
@@ -3901,14 +3901,14 @@ fn a_poke_answered_500_warns_and_sync_exits_0() {
     fx.yman(&fx.a).arg("init").assert().success();
     let stub = Stub::start(vec![Exchange::new(
         "POST",
-        "/api/v1/mirror/poke/k",
+        "/api/mirror/poke/k",
         Reply::Bytes {
             status: 500,
             headers: vec![],
             body: vec![],
         },
     )]);
-    let url = format!("{}/api/v1/mirror/poke/k", stub.url());
+    let url = format!("{}/api/mirror/poke/k", stub.url());
     let text = fx.read(&fx.a.join(".yman/config.toml"));
     fx.set_config(&fx.a, &format!("{text}\n[mirror]\npoke_url = \"{url}\"\n"));
 
@@ -3927,23 +3927,23 @@ fn a_poke_answered_500_warns_and_sync_exits_0() {
 }
 
 #[test]
-fn a_poke_answered_200_warns() {
+fn a_poke_answered_202_warns() {
     let fx = common::Fx::new();
     fx.yman(&fx.a).arg("init").assert().success();
     let stub = Stub::start(vec![Exchange::new(
         "POST",
-        "/api/v1/mirror/poke/k",
+        "/api/mirror/poke/k",
         Reply::Bytes {
-            status: 200,
+            status: 202,
             headers: vec![],
             body: vec![],
         },
     )]);
-    let url = format!("{}/api/v1/mirror/poke/k", stub.url());
+    let url = format!("{}/api/mirror/poke/k", stub.url());
     let text = fx.read(&fx.a.join(".yman/config.toml"));
     fx.set_config(&fx.a, &format!("{text}\n[mirror]\npoke_url = \"{url}\"\n"));
 
-    // Only 202 is success: any other 2xx is a wrong URL or an intermediary.
+    // Only 200 is success: any other 2xx is a wrong URL or an intermediary.
     let out = fx.yman(&fx.a).arg("sync").output().unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(
@@ -3953,7 +3953,7 @@ fn a_poke_answered_200_warns() {
     );
     assert_eq!(
         stderr(&out),
-        format!("warning: cannot poke {url}: unexpected status 200\n")
+        format!("warning: cannot poke {url}: unexpected status 202\n")
     );
     assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 }
@@ -3962,7 +3962,7 @@ fn a_poke_answered_200_warns() {
 fn a_failed_poke_warns_and_sync_still_exits_0() {
     let fx = common::Fx::new();
     fx.yman(&fx.a).arg("init").assert().success();
-    let url = format!("{}/api/v1/mirror/poke/k", common::stub::refused_url());
+    let url = format!("{}/api/mirror/poke/k", common::stub::refused_url());
     let text = fx.read(&fx.a.join(".yman/config.toml"));
     fx.set_config(&fx.a, &format!("{text}\n[mirror]\npoke_url = \"{url}\"\n"));
 
@@ -4311,16 +4311,52 @@ fn cloud_no_ops_send_no_request() {
     }
 }
 
-/// One `POST /api/v1/projects/LGT/tasks` with `reply`.
+/// One `POST /api/tasks/create` with `reply`.
 fn post_add(reply: Reply) -> Exchange {
-    Exchange::new("POST", "/api/v1/projects/LGT/tasks", reply)
+    Exchange::new("POST", "/api/tasks/create", reply)
 }
 
-/// A `201 {task, notes}` answer carrying one created task. The server's write
+/// One `POST /api/tasks/create-from-sections` with `reply`.
+fn post_add_sections(reply: Reply) -> Exchange {
+    Exchange::new("POST", "/api/tasks/create-from-sections", reply)
+}
+
+/// A refusal in the error object of `/api`.
+fn problem(status: u16, code: &str, params: &str) -> Reply {
+    Reply::Json {
+        status,
+        headers: vec![],
+        body: problem_body(code, params),
+    }
+}
+
+fn problem_body(code: &str, params: &str) -> String {
+    format!(
+        r#"{{"code":"{code}","params":{params},"errors":[],"detail":"why","request_id":"r-1"}}"#
+    )
+}
+
+/// The `422` of one refused field.
+fn invalid(field: &str, reason: &str) -> Reply {
+    Reply::Json {
+        status: 422,
+        headers: vec![],
+        body: format!(
+            r#"{{"code":"request.validation_failed","params":{{}},"errors":[{{"field":"{field}","code":"{reason}","params":{{}}}}],"detail":"why","request_id":"r-1"}}"#
+        ),
+    }
+}
+
+/// The lines of a `5xx` refusal: the server's text is never shown.
+fn failed_line(url: &str, status: u16) -> String {
+    format!("error: {url} failed ({status})\n  request_id: r-1\n")
+}
+
+/// A `200 {task, notes}` answer carrying one created task. The server's write
 /// row has no `project_key`, so the id is the target project's.
 fn created(local_id: &str, dir: &str) -> Reply {
     Reply::Json {
-        status: 201,
+        status: 200,
         headers: vec![],
         body: format!(r#"{{"task":{{"local_id":"{local_id}","dir":"{dir}"}}}}"#),
     }
@@ -4445,8 +4481,7 @@ fn cloud_add_429_keeps_the_key() {
         post_add(Reply::Json {
             status: 429,
             headers: vec![("Retry-After".into(), "0".into())],
-            body: r#"{"error":{"code":"rate_limited","message":"slow down","details":{"retry_after_secs":0}}}"#
-                .into(),
+            body: problem_body("request.rate_limited", r#"{"retry_after_secs":0}"#),
         }),
         post_add(created("15", "todo/5.15.fix-login")),
     ]);
@@ -4513,10 +4548,10 @@ fn cloud_add_posts_the_task_and_prints_added() {
     // No YMAN_ACTOR: the one-entry script proves no `/auth/me` is sent.
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].method, "POST");
-    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks");
+    assert_eq!(seen[0].path_and_query, "/api/tasks/create");
     assert_eq!(
         String::from_utf8_lossy(&seen[0].body),
-        r#"{"title":"Fix login","body_md":"body","priority":2,"type":"bug","assignee":"bob","tags":["ui"],"links":["https://x.example"],"relate":["3"]}"#
+        r#"{"project":"LGT","title":"Fix login","body_md":"body","priority":2,"type":"bug","assignee":"bob","tags":["ui"],"links":["https://x.example"],"relate":["3"]}"#
     );
     assert!(
         seen[0]
@@ -4534,11 +4569,11 @@ fn cloud_add_sections_creates_all_in_one_request() {
     std::fs::create_dir_all(&plain).unwrap();
     let plan = fx.tmp.path().join("plan.md");
     fx.write(&plan, "# First\nbody one\n\n# Second\nbody two\n");
-    let stub = Stub::start(vec![post_add(Reply::Json {
-        status: 201,
+    let stub = Stub::start(vec![post_add_sections(Reply::Json {
+        status: 200,
         headers: vec![],
         body: concat!(
-            r#"{"tasks":[{"local_id":"15","dir":"todo/5.15.first"},"#,
+            r#"{"items":[{"local_id":"15","dir":"todo/5.15.first"},"#,
             r#"{"local_id":"16","dir":"todo/5.16.second"}]}"#
         )
         .into(),
@@ -4564,7 +4599,7 @@ fn cloud_add_sections_creates_all_in_one_request() {
     assert_eq!(
         String::from_utf8_lossy(&seen[0].body),
         format!(
-            r#"{{"sections":"{}","tags":["x"]}}"#,
+            r#"{{"project":"LGT","sections":"{}","tags":["x"]}}"#,
             text.replace('\n', "\\n")
         )
     );
@@ -4668,10 +4703,11 @@ fn cloud_add_edit_posts_the_edited_text() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].method, "POST");
-    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks");
+    assert_eq!(seen[0].path_and_query, "/api/tasks/create");
     assert_eq!(
         seen[0].body,
-        br#"{"title":"Fix logout","body_md":"new body","priority":2,"tags":["ui"]}"#.to_vec()
+        br#"{"project":"LGT","title":"Fix logout","body_md":"new body","priority":2,"tags":["ui"]}"#
+            .to_vec()
     );
     assert!(temp_files(&tmpdir).is_empty());
 }
@@ -4698,7 +4734,10 @@ fn cloud_add_edit_keeps_title_and_message() {
     assert_eq!(stderr(&out), "");
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
-    assert_eq!(seen[0].body, br#"{"title":"T","body_md":"body"}"#.to_vec());
+    assert_eq!(
+        seen[0].body,
+        br#"{"project":"LGT","title":"T","body_md":"body"}"#.to_vec()
+    );
     assert!(temp_files(&tmpdir).is_empty());
 }
 
@@ -4778,7 +4817,7 @@ fn cloud_add_edit_invalid_text_keeps_it() {
 fn me_with_aliases() -> Exchange {
     Exchange::new(
         "GET",
-        "/api/v1/auth/me",
+        "/api/auth/me",
         Reply::Json {
             status: 200,
             headers: vec![],
@@ -4814,8 +4853,8 @@ fn cloud_add_actor_warning_once() {
     );
     let seen = bob_stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
-    assert_eq!(seen[0].path_and_query, "/api/v1/auth/me");
-    assert_eq!(seen[1].path_and_query, "/api/v1/projects/LGT/tasks");
+    assert_eq!(seen[0].path_and_query, "/api/auth/me");
+    assert_eq!(seen[1].path_and_query, "/api/tasks/create");
 
     for who in ["Claude", "CL"] {
         let stub = Stub::start(vec![
@@ -4843,11 +4882,11 @@ fn cloud_add_actor_check_5xx_aborts_before_the_post() {
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![Exchange::new(
         "GET",
-        "/api/v1/auth/me",
+        "/api/auth/me",
         Reply::Json {
             status: 503,
             headers: vec![],
-            body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+            body: problem_body("request.internal", "{}"),
         },
     )]);
 
@@ -4863,7 +4902,7 @@ fn cloud_add_actor_check_5xx_aborts_before_the_post() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
-    assert_eq!(seen[0].path_and_query, "/api/v1/auth/me");
+    assert_eq!(seen[0].path_and_query, "/api/auth/me");
 }
 
 #[test]
@@ -4874,17 +4913,14 @@ fn cloud_add_5xx_exits_5_and_prints_nothing() {
     let stub = Stub::start(vec![post_add(Reply::Json {
         status: 503,
         headers: vec![],
-        body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+        body: problem_body("request.internal", "{}"),
     })]);
 
     let out = fx.cloud(&plain, &stub).args(["add", "T"]).output().unwrap();
 
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
     assert_eq!(stdout(&out), "");
-    assert_eq!(
-        stderr(&out),
-        format!("error: {} failed (503): boom\n", stub.url())
-    );
+    assert_eq!(stderr(&out), failed_line(&stub.url(), 503));
     assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 }
 
@@ -4909,14 +4945,9 @@ fn cloud_add_unreachable_exits_5_after_one_retry() {
     assert_eq!(sent_key(&seen[0]), sent_key(&seen[1]));
 }
 
-/// One `PATCH /api/v1/projects/LGT/tasks/<id>` with `reply`.
-fn patch(id: &str, reply: Reply) -> Exchange {
-    Exchange::new("PATCH", &format!("/api/v1/projects/LGT/tasks/{id}"), reply)
-}
-
-/// One `PATCH /api/v1/projects/LGT/tasks/14` with `reply`.
-fn patch_14(reply: Reply) -> Exchange {
-    patch("14", reply)
+/// One `POST /api/tasks/update` with `reply`.
+fn patch(reply: Reply) -> Exchange {
+    Exchange::new("POST", "/api/tasks/update", reply)
 }
 
 /// The server's `TaskOut` row for task `local_id`, its folder in `todo`.
@@ -4945,17 +4976,17 @@ fn patched(changes: &str, commented: bool, notes: &str) -> Reply {
     patched_with(&set_row("14"), changes, commented, notes)
 }
 
-/// `GET /api/v1/actors?disabled=true` with one actor, `UUID_A` / `alice`.
+/// `GET /api/actors/list?disabled=true` with one actor, `UUID_A` / `alice`.
 const UUID_A: &str = "0190f0a0-0000-7000-8000-0000000000aa";
 
 fn actors_alice() -> Exchange {
     Exchange::new(
         "GET",
-        "/api/v1/actors?disabled=true",
+        "/api/actors/list?disabled=true",
         Reply::Json {
             status: 200,
             headers: vec![],
-            body: format!(r#"[{{"id":"{UUID_A}","handle":"alice"}}]"#),
+            body: format!(r#"{{"items":[{{"id":"{UUID_A}","handle":"alice"}}]}}"#),
         },
     )
 }
@@ -5005,10 +5036,12 @@ fn cloud_set_write_parity() {
 
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![patch(
-        "1",
-        patched_with(&set_row("1"), PARITY_CHANGES, true, ""),
-    )]);
+    let stub = Stub::start(vec![patch(patched_with(
+        &set_row("1"),
+        PARITY_CHANGES,
+        true,
+        "",
+    ))]);
     let cloud = fx.cloud(&plain, &stub).args(flags).output().unwrap();
 
     assert_eq!(cloud.status.code(), Some(0), "{}", stderr(&cloud));
@@ -5016,12 +5049,12 @@ fn cloud_set_write_parity() {
     assert_eq!(stderr(&cloud), "");
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
-    assert_eq!(seen[0].method, "PATCH");
-    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks/1");
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path_and_query, "/api/tasks/update");
     assert_eq!(
         String::from_utf8_lossy(&seen[0].body),
         concat!(
-            r#"{"title":"New","body_md":"b","status":"doing","priority":1,"type":"bug","#,
+            r#"{"task":"1","project":"LGT","title":"New","body_md":"b","status":"doing","priority":1,"type":"bug","#,
             r#""tags_add":["ui"],"tags_remove":["old"],"links_add":["L"],"relate":["2"],"#,
             r#""comment":"note"}"#
         )
@@ -5033,7 +5066,7 @@ fn cloud_set_waits_on_sends_no_status() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![patch_14(patched("{}", false, ""))]);
+    let stub = Stub::start(vec![patch(patched("{}", false, ""))]);
 
     let out = fx
         .cloud(&plain, &stub)
@@ -5047,7 +5080,7 @@ fn cloud_set_waits_on_sends_no_status() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
     let body = String::from_utf8_lossy(&seen[0].body);
-    assert_eq!(body, r#"{"waits_on":["2"]}"#);
+    assert_eq!(body, r#"{"task":"14","project":"LGT","waits_on":["2"]}"#);
     assert!(!body.contains("status"), "{body}");
 }
 
@@ -5057,8 +5090,8 @@ fn cloud_set_no_changes_and_a_comment() {
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![
-        patch_14(patched("{}", false, "")),
-        patch_14(patched("{}", true, "")),
+        patch(patched("{}", false, "")),
+        patch(patched("{}", true, "")),
     ]);
 
     let none = fx
@@ -5091,7 +5124,7 @@ fn cloud_set_assignee_reads_actors_and_clears() {
         &["set", "14", "--no-assignee"][..],
         &["set", "14", "-a", ""][..],
     ] {
-        let stub = Stub::start(vec![actors_alice(), patch_14(patched(&changes, false, ""))]);
+        let stub = Stub::start(vec![actors_alice(), patch(patched(&changes, false, ""))]);
         let out = fx.cloud(&plain, &stub).args(argv).output().unwrap();
         assert_eq!(out.status.code(), Some(0), "{argv:?}: {}", stderr(&out));
         assert_eq!(stdout(&out), "14: assignee alice -> -\n", "{argv:?}");
@@ -5099,16 +5132,16 @@ fn cloud_set_assignee_reads_actors_and_clears() {
         let seen = stub.seen();
         assert_eq!(seen.len(), 2, "{argv:?}: {seen:?}");
         assert_eq!(seen[0].method, "GET");
-        assert_eq!(seen[0].path_and_query, "/api/v1/actors?disabled=true");
-        assert_eq!(seen[1].method, "PATCH");
+        assert_eq!(seen[0].path_and_query, "/api/actors/list?disabled=true");
+        assert_eq!(seen[1].method, "POST");
         assert_eq!(
             String::from_utf8_lossy(&seen[1].body),
-            r#"{"assignee":null}"#,
+            r#"{"task":"14","project":"LGT","assignee":null}"#,
             "{argv:?}"
         );
     }
 
-    let stub = Stub::start(vec![actors_alice(), patch_14(patched("{}", false, ""))]);
+    let stub = Stub::start(vec![actors_alice(), patch(patched("{}", false, ""))]);
     let out = fx
         .cloud(&plain, &stub)
         .args(["set", "14", "-a", "bob"])
@@ -5118,10 +5151,10 @@ fn cloud_set_assignee_reads_actors_and_clears() {
     assert_eq!(stdout(&out), "no changes\n");
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
-    assert_eq!(seen[1].method, "PATCH");
+    assert_eq!(seen[1].method, "POST");
     assert_eq!(
         String::from_utf8_lossy(&seen[1].body),
-        r#"{"assignee":"bob"}"#
+        r#"{"task":"14","project":"LGT","assignee":"bob"}"#
     );
 }
 
@@ -5132,11 +5165,11 @@ fn cloud_set_actors_read_fails_before_the_patch() {
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![Exchange::new(
         "GET",
-        "/api/v1/actors?disabled=true",
+        "/api/actors/list?disabled=true",
         Reply::Json {
             status: 503,
             headers: vec![],
-            body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+            body: problem_body("request.internal", "{}"),
         },
     )]);
 
@@ -5148,14 +5181,11 @@ fn cloud_set_actors_read_fails_before_the_patch() {
 
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
     assert_eq!(stdout(&out), "");
-    assert_eq!(
-        stderr(&out),
-        format!("error: {} failed (503): boom\n", stub.url())
-    );
+    assert_eq!(stderr(&out), failed_line(&stub.url(), 503));
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
-    assert_eq!(seen[0].path_and_query, "/api/v1/actors?disabled=true");
+    assert_eq!(seen[0].path_and_query, "/api/actors/list?disabled=true");
 }
 
 #[test]
@@ -5168,7 +5198,7 @@ fn cloud_set_prints_the_server_notes_after_the_lines() {
         r#"{"level":"warning","code":"epic_closed_with_open_steps","#,
         r#""message":"14 closed with open tasks relating to it: 3"}"#
     );
-    let stub = Stub::start(vec![patch_14(patched(
+    let stub = Stub::start(vec![patch(patched(
         r#"{"status":["doing","done"]}"#,
         false,
         notes,
@@ -5198,7 +5228,7 @@ fn cloud_set_names_a_task_the_server_moved() {
         r#""title":"Fix login""#,
         r#""project_key":"OPS","title":"Fix login""#,
     );
-    let stub = Stub::start(vec![patch_14(patched_with(
+    let stub = Stub::start(vec![patch(patched_with(
         &moved_row,
         r#"{"title":["Old","New"]}"#,
         false,
@@ -5215,7 +5245,7 @@ fn cloud_set_names_a_task_the_server_moved() {
     assert_eq!(stderr(&out), "note: 14 moved to OPS-4\n");
 
     // An absent project key is the target project: no move, no note.
-    let stub = Stub::start(vec![patch_14(patched(
+    let stub = Stub::start(vec![patch(patched(
         r#"{"title":["Old","New"]}"#,
         false,
         "",
@@ -5231,13 +5261,11 @@ fn cloud_set_names_a_task_the_server_moved() {
 }
 
 fn not_found(reference: &str) -> Reply {
-    Reply::Json {
-        status: 404,
-        headers: vec![],
-        body: format!(
-            r#"{{"error":{{"code":"task_not_found","message":"task {reference} not found","details":{{"ref":"{reference}"}}}}}}"#
-        ),
-    }
+    problem(
+        404,
+        "tasks.task_not_found",
+        &format!(r#"{{"ref":"{reference}"}}"#),
+    )
 }
 
 #[test]
@@ -5257,13 +5285,12 @@ fn cloud_set_not_found_exits_4_like_git() {
 
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![
-        patch("99", not_found("99")),
-        patch_14(not_found("99")),
-    ]);
+    let stub = Stub::start(vec![patch(not_found("99")), patch(not_found("99"))]);
+    // The relation names a missing task: the id is the server's, not the one
+    // this command was given.
     for argv in [
+        &["set", "1", "--relate", "99"][..],
         &["set", "99", "--title", "x"][..],
-        &["set", "14", "--relate", "99"][..],
     ] {
         let out = fx.cloud(&plain, &stub).args(argv).output().unwrap();
         assert_eq!(out.status.code(), Some(4), "{argv:?}: {}", stderr(&out));
@@ -5279,8 +5306,8 @@ fn cloud_set_retry_keeps_the_key_and_a_503_prints_nothing() {
     std::fs::create_dir_all(&plain).unwrap();
     let changes = r#"{"title":["Old","New"]}"#;
     let stub = Stub::start(vec![
-        patch_14(Reply::Close),
-        patch_14(patched(changes, false, "")),
+        patch(Reply::Close),
+        patch(patched(changes, false, "")),
     ]);
 
     let out = fx
@@ -5297,10 +5324,10 @@ fn cloud_set_retry_keeps_the_key_and_a_503_prints_nothing() {
     assert_key_format(&first);
     assert_eq!(sent_key(&seen[1]), first);
 
-    let stub = Stub::start(vec![patch_14(Reply::Json {
+    let stub = Stub::start(vec![patch(Reply::Json {
         status: 503,
         headers: vec![],
-        body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+        body: problem_body("request.internal", "{}"),
     })]);
     let out = fx
         .cloud(&plain, &stub)
@@ -5309,10 +5336,7 @@ fn cloud_set_retry_keeps_the_key_and_a_503_prints_nothing() {
         .unwrap();
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
     assert_eq!(stdout(&out), "");
-    assert_eq!(
-        stderr(&out),
-        format!("error: {} failed (503): boom\n", stub.url())
-    );
+    assert_eq!(stderr(&out), failed_line(&stub.url(), 503));
 }
 
 #[test]
@@ -5357,28 +5381,24 @@ fn cloud_set_pure_refusals_match_git_and_send_nothing() {
     }
 }
 
-/// One `POST /api/v1/projects/LGT/tasks/<id>/<verb>` with `reply`.
-fn verb_post(id: &str, verb: &str, reply: Reply) -> Exchange {
-    Exchange::new(
-        "POST",
-        &format!("/api/v1/projects/LGT/tasks/{id}/{verb}"),
-        reply,
-    )
+/// One `POST /api/tasks/<verb>` with `reply`.
+fn verb_post(verb: &str, reply: Reply) -> Exchange {
+    Exchange::new("POST", &format!("/api/tasks/{verb}"), reply)
 }
 
-/// One `POST /api/v1/projects/LGT/tasks/bulk` with `reply`.
+/// One `POST /api/tasks/bulk` with `reply`.
 fn bulk_post(reply: Reply) -> Exchange {
-    Exchange::new("POST", "/api/v1/projects/LGT/tasks/bulk", reply)
+    Exchange::new("POST", "/api/tasks/bulk", reply)
 }
 
-/// A `200 {tasks, changes, notes, failed}` bulk answer, keys in the server's
+/// A `200 {items, changes, notes, failed}` bulk answer, keys in the server's
 /// order; `failed` is `null` unless given.
 fn bulk_answer(tasks: &[String], changes: &[String], notes: &str, failed: Option<&str>) -> Reply {
     Reply::Json {
         status: 200,
         headers: vec![],
         body: format!(
-            r#"{{"tasks":[{}],"changes":[{}],"notes":[{}],"failed":{}}}"#,
+            r#"{{"items":[{}],"changes":[{}],"notes":[{}],"failed":{}}}"#,
             tasks.join(","),
             changes.join(","),
             notes,
@@ -5405,12 +5425,10 @@ fn cloud_verbs_single_id_sends_one_request() {
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![
         verb_post(
-            "14",
             "start",
             patched(r#"{"status":["todo","doing"]}"#, false, ""),
         ),
         verb_post(
-            "14",
             "done",
             patched(
                 r#"{"category":["open","done"],"closed_at":[null,"2026-12-21T10:00:00Z"],
@@ -5442,14 +5460,17 @@ fn cloud_verbs_single_id_sends_one_request() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path_and_query, "/api/tasks/start");
     assert_eq!(
-        seen[0].path_and_query,
-        "/api/v1/projects/LGT/tasks/14/start"
+        String::from_utf8_lossy(&seen[0].body),
+        r#"{"task":"14","project":"LGT"}"#
     );
-    assert_eq!(String::from_utf8_lossy(&seen[0].body), "{}");
     assert_eq!(seen[1].method, "POST");
-    assert_eq!(seen[1].path_and_query, "/api/v1/projects/LGT/tasks/14/done");
-    assert_eq!(String::from_utf8_lossy(&seen[1].body), r#"{"comment":"x"}"#);
+    assert_eq!(seen[1].path_and_query, "/api/tasks/done");
+    assert_eq!(
+        String::from_utf8_lossy(&seen[1].body),
+        r#"{"task":"14","project":"LGT","comment":"x"}"#
+    );
 }
 
 #[test]
@@ -5458,8 +5479,8 @@ fn cloud_verbs_move_and_prio_are_patches() {
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![
-        patch_14(patched(r#"{"status":["todo","doing"]}"#, true, "")),
-        patch_14(patched(r#"{"priority":[2,3]}"#, false, "")),
+        patch(patched(r#"{"status":["todo","doing"]}"#, true, "")),
+        patch(patched(r#"{"priority":[2,3]}"#, false, "")),
     ]);
 
     let moved = fx
@@ -5482,13 +5503,16 @@ fn cloud_verbs_move_and_prio_are_patches() {
 
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
-    assert_eq!(seen[0].method, "PATCH");
+    assert_eq!(seen[0].method, "POST");
     assert_eq!(
         String::from_utf8_lossy(&seen[0].body),
-        r#"{"status":"doing","comment":"x"}"#
+        r#"{"task":"14","project":"LGT","status":"doing","comment":"x"}"#
     );
-    assert_eq!(seen[1].method, "PATCH");
-    assert_eq!(String::from_utf8_lossy(&seen[1].body), r#"{"priority":3}"#);
+    assert_eq!(seen[1].method, "POST");
+    assert_eq!(
+        String::from_utf8_lossy(&seen[1].body),
+        r#"{"task":"14","project":"LGT","priority":3}"#
+    );
 }
 
 #[test]
@@ -5497,28 +5521,14 @@ fn cloud_verbs_print_the_server_refusals() {
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![
+        verb_post("cancel", problem(422, "tasks.no_cancel_status", "{}")),
         verb_post(
-            "14",
-            "cancel",
-            Reply::Json {
-                status: 422,
-                headers: vec![],
-                body: r#"{"error":{"code":"no_cancel_status",
-                    "message":"the project has no cancel status","details":{}}}"#
-                    .into(),
-            },
-        ),
-        verb_post(
-            "14",
             "reopen",
-            Reply::Json {
-                status: 422,
-                headers: vec![],
-                body: r#"{"error":{"code":"not_closed",
-                    "message":"task status todo is not closed",
-                    "details":{"status":"todo","closed":["done","cancelled"]}}}"#
-                    .into(),
-            },
+            problem(
+                422,
+                "tasks.not_closed",
+                r#"{"status":"todo","closed":["done","cancelled"]}"#,
+            ),
         ),
     ]);
 
@@ -5576,10 +5586,10 @@ fn cloud_verbs_bulk_parity() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].method, "POST");
-    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks/bulk");
+    assert_eq!(seen[0].path_and_query, "/api/tasks/bulk");
     assert_eq!(
         String::from_utf8_lossy(&seen[0].body),
-        r#"{"tasks":["1","2"],"op":"done","comment":"x","atomic":false}"#
+        r#"{"project":"LGT","tasks":["1","2"],"op":"done","comment":"x","atomic":false}"#
     );
 
     let moved_changes = r#"{"category":["open","started"],"status":["todo","doing"]}"#;
@@ -5604,7 +5614,7 @@ fn cloud_verbs_bulk_parity() {
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(
         String::from_utf8_lossy(&seen[0].body),
-        r#"{"tasks":["1","2"],"op":"set","set":{"status":"doing"},"atomic":false}"#
+        r#"{"project":"LGT","tasks":["1","2"],"op":"set","set":{"status":"doing"},"atomic":false}"#
     );
 
     let stub = Stub::start(vec![bulk_post(bulk_answer(
@@ -5627,7 +5637,7 @@ fn cloud_verbs_bulk_parity() {
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(
         String::from_utf8_lossy(&seen[0].body),
-        r#"{"tasks":["1","2"],"op":"set","set":{"priority":3},"atomic":false}"#
+        r#"{"project":"LGT","tasks":["1","2"],"op":"set","set":{"priority":3},"atomic":false}"#
     );
 }
 
@@ -5654,8 +5664,8 @@ fn cloud_verbs_bulk_partial_failure_matches_git() {
 
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let failed = r#"{"task":"99","error":{"code":"task_not_found",
-        "message":"task 99 not found","details":{"ref":"99","task":"99"}}}"#;
+    let failed = r#"{"task":"99","error":{"code":"tasks.task_not_found",
+        "params":{"ref":"99"},"errors":[],"detail":"why","request_id":"r-1"}}"#;
     let stub = Stub::start(vec![bulk_post(bulk_answer(
         &[set_row("1")],
         &[
@@ -5681,8 +5691,8 @@ fn cloud_verbs_bulk_failure_without_a_token_exits_1() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let failed = r#"{"task":"2","error":{"code":"unauthenticated",
-        "message":"authentication required","details":{}}}"#;
+    let failed = r#"{"task":"2","error":{"code":"request.unauthenticated",
+        "params":{},"errors":[],"detail":"why","request_id":"r-1"}}"#;
     let stub = Stub::start(vec![bulk_post(bulk_answer(
         &[set_row("1")],
         &[r#"{"status":["todo","done"]}"#.to_string()],
@@ -5750,8 +5760,7 @@ fn cloud_verbs_bulk_failures_print_nothing() {
     let stub = Stub::start(vec![bulk_post(Reply::Json {
         status: 503,
         headers: vec![],
-        body: r#"{"error":{"code":"unavailable","message":"service unavailable","details":{}}}"#
-            .into(),
+        body: problem_body("request.unavailable", "{}"),
     })]);
     let unreachable = fx
         .cloud(&plain, &stub)
@@ -5765,18 +5774,9 @@ fn cloud_verbs_bulk_failures_print_nothing() {
         stderr(&unreachable)
     );
     assert_eq!(stdout(&unreachable), "");
-    assert_eq!(
-        stderr(&unreachable),
-        format!("error: {} failed (503): service unavailable\n", stub.url())
-    );
+    assert_eq!(stderr(&unreachable), failed_line(&stub.url(), 503));
 
-    let stub = Stub::start(vec![bulk_post(Reply::Json {
-        status: 422,
-        headers: vec![],
-        body: r#"{"error":{"code":"validation_failed","message":"validation failed",
-            "details":{"fields":[{"field":"tasks","reason":"required"}]}}}"#
-            .into(),
-    })]);
+    let stub = Stub::start(vec![bulk_post(invalid("tasks", "required"))]);
     let refused = fx
         .cloud(&plain, &stub)
         .args(["done", "1", "2"])
@@ -5784,7 +5784,33 @@ fn cloud_verbs_bulk_failures_print_nothing() {
         .unwrap();
     assert_eq!(refused.status.code(), Some(1), "{}", stderr(&refused));
     assert_eq!(stdout(&refused), "");
-    assert_eq!(stderr(&refused), "error: validation failed\n");
+    assert_eq!(stderr(&refused), "error: tasks: required\n");
+}
+
+/// A bulk answer under the old list key is not one with nothing applied.
+#[test]
+fn cloud_verbs_bulk_answer_with_the_old_key_is_unexpected() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let stub = Stub::start(vec![bulk_post(ok_json(
+        r#"{"tasks":[],"changes":[],"notes":[],"failed":null}"#.into(),
+    ))]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["done", "1", "2"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: unexpected answer from {}; the server may be newer than this yman\n",
+            stub.url()
+        )
+    );
 }
 
 #[test]
@@ -5823,8 +5849,8 @@ fn cloud_verbs_bulk_failure_after_every_id_applied_is_refused() {
     // A failure means at least one id was not processed, so `failed` with
     // every id applied cannot happen. The row is the server's real `InTask`
     // shape for a `done` that could not find its task.
-    let failed = r#"{"task":"2","error":{"code":"task_not_found",
-        "message":"task 2 not found","details":{"ref":"2","task":"2"}}}"#;
+    let failed = r#"{"task":"2","error":{"code":"tasks.task_not_found",
+        "params":{"ref":"2"},"errors":[],"detail":"why","request_id":"r-1"}}"#;
     let stub = Stub::start(vec![bulk_post(bulk_answer(
         &[set_row("1"), set_row("2")],
         &[DONE_CHANGES.to_string(), DONE_CHANGES.to_string()],
@@ -5891,30 +5917,30 @@ fn cloud_verbs_pure_refusals_match_git_and_send_nothing() {
     assert!(stub.seen().is_empty(), "{:?}", stub.seen());
 }
 
-/// One `POST /api/v1/projects/LGT/tasks/<id>/comments` with `reply`.
-fn comment_post(id: &str, reply: Reply) -> Exchange {
+/// One `POST /api/tasks/comments/create` with `reply`.
+fn comment_post(reply: Reply) -> Exchange {
+    Exchange::new("POST", "/api/tasks/comments/create", reply)
+}
+
+/// One `POST /api/tasks/delete` with `reply`.
+fn task_delete(reply: Reply) -> Exchange {
+    Exchange::new("POST", "/api/tasks/delete", reply)
+}
+
+/// One `GET /api/tasks/get` of task `id` with `reply`.
+fn task_get(id: &str, reply: Reply) -> Exchange {
     Exchange::new(
-        "POST",
-        &format!("/api/v1/projects/LGT/tasks/{id}/comments"),
+        "GET",
+        &format!("/api/tasks/get?task={id}&project=LGT"),
         reply,
     )
 }
 
-/// One `DELETE /api/v1/projects/LGT/tasks/<id>` with `reply`.
-fn task_delete(id: &str, reply: Reply) -> Exchange {
-    Exchange::new("DELETE", &format!("/api/v1/projects/LGT/tasks/{id}"), reply)
-}
-
-/// One `GET /api/v1/projects/LGT/tasks/<id>` with `reply`.
-fn task_get(id: &str, reply: Reply) -> Exchange {
-    Exchange::new("GET", &format!("/api/v1/projects/LGT/tasks/{id}"), reply)
-}
-
-/// A `201` comment answer: every field of `server/src/model/task.rs`'s
+/// A `200` comment answer: every field of `server/src/model/task.rs`'s
 /// `Comment`.
 fn comment_created(body: &str) -> Reply {
     Reply::Json {
-        status: 201,
+        status: 200,
         headers: vec![],
         body: format!(
             r#"{{"id":"0190f0a0-0000-7000-8000-0000000000cc","task_id":"0190f0a0-0000-7000-8000-000000000014","author_id":null,"author_raw":"alice","body_md":"{body}","created_at":"2026-12-21T10:00:00Z","edited_at":null}}"#
@@ -5922,7 +5948,7 @@ fn comment_created(body: &str) -> Reply {
     }
 }
 
-/// A `200 {notes}` answer for one `DELETE`; `notes` is the array's contents.
+/// A `200 {notes}` answer for one delete; `notes` is the array's contents.
 fn removed(notes: &str) -> Reply {
     Reply::Json {
         status: 200,
@@ -5931,32 +5957,39 @@ fn removed(notes: &str) -> Reply {
     }
 }
 
-/// One `POST /api/v1/projects/LGT/tags/rename` with `reply`.
+/// One `POST /api/projects/tags/rename` with `reply`.
 fn tags_rename_post(reply: Reply) -> Exchange {
-    Exchange::new("POST", "/api/v1/projects/LGT/tags/rename", reply)
+    Exchange::new("POST", "/api/projects/tags/rename", reply)
 }
 
-/// One `POST /api/v1/projects/LGT/tags/remove` with `reply`.
+/// One `POST /api/projects/tags/remove` with `reply`.
 fn tags_remove_post(reply: Reply) -> Exchange {
-    Exchange::new("POST", "/api/v1/projects/LGT/tags/remove", reply)
+    Exchange::new("POST", "/api/projects/tags/remove", reply)
 }
 
-/// One `GET /api/v1/projects/LGT/tags` with `reply`.
+/// One `GET /api/projects/tags/list` with `reply`.
 fn tags_get(reply: Reply) -> Exchange {
-    Exchange::new("GET", "/api/v1/projects/LGT/tags", reply)
+    Exchange::new("GET", "/api/projects/tags/list?project=LGT", reply)
 }
 
-/// One `PUT /api/v1/projects/LGT/state` with `reply`.
+/// One `POST /api/projects/state/update` with `reply`.
 fn state_put(reply: Reply) -> Exchange {
-    Exchange::new("PUT", "/api/v1/projects/LGT/state", reply)
+    Exchange::new("POST", "/api/projects/state/update", reply)
 }
 
-/// A `200 {tasks}` answer for a tag edit.
-fn tags_edited(n: usize) -> Reply {
+/// The answer of a tag edit that changed the tasks `items`, of which
+/// `already` carried the new tag of a rename; a removal does not read that
+/// list.
+fn tags_edited(items: &[&str], already: &[&str]) -> Reply {
     Reply::Json {
         status: 200,
         headers: vec![],
-        body: format!(r#"{{"tasks":{n}}}"#),
+        body: serde_json::json!({
+            "tasks": items.len(),
+            "items": items,
+            "already_tagged": already,
+        })
+        .to_string(),
     }
 }
 
@@ -5996,14 +6029,14 @@ fn edit_detail(id: &str, title: &str, body_json: &str, rev: i64) -> Reply {
     detail_reply(with_extra(body, &format!(r#","rev":{rev}"#)))
 }
 
-/// The server's `409 body_conflict` answer: the body changed after the
+/// The server's `409 tasks.body_conflict` answer: the body changed after the
 /// `base_rev` an edit read, and nothing was applied.
 fn body_conflict() -> Reply {
-    Reply::Json {
-        status: 409,
-        headers: vec![],
-        body: r#"{"error":{"code":"body_conflict","message":"the body changed after base_rev","details":{"rev":8,"body_md":"theirs","changed_by":null,"changed_at":"2026-12-21T10:05:00Z"}}}"#.to_string(),
-    }
+    problem(
+        409,
+        "tasks.body_conflict",
+        r#"{"rev":8,"body_md":"theirs","changed_by":null,"changed_at":"2026-12-21T10:05:00Z"}"#,
+    )
 }
 
 /// The names of the editor temp files in `dir`, sorted.
@@ -6019,7 +6052,7 @@ fn temp_files(dir: &std::path::Path) -> Vec<String> {
 
 /// Check a failed cloud editor command that must keep the user's text: stdout
 /// is empty, the one editor temp file in `dir` holds `text` byte for byte, and
-/// stderr is the note naming that file followed by one error line, which is
+/// stderr is the note naming that file followed by one error, whose lines are
 /// returned.
 fn assert_kept_edit_text(dir: &std::path::Path, out: &std::process::Output, text: &str) -> String {
     assert_eq!(stdout(out), "");
@@ -6029,12 +6062,12 @@ fn assert_kept_edit_text(dir: &std::path::Path, out: &std::process::Output, text
     assert_eq!(std::fs::read(&path).unwrap(), text.as_bytes());
     let err = stderr(out);
     let lines: Vec<&str> = err.lines().collect();
-    assert_eq!(lines.len(), 2, "{err:?}");
+    assert!(lines.len() >= 2, "{err:?}");
     assert_eq!(
         lines[0],
         format!("note: your text is kept in {}", path.display())
     );
-    lines[1].to_string()
+    lines[1..].join("\n")
 }
 
 /// One `GET /api/tasks/log` of task `id` with `reply`.
@@ -6675,31 +6708,27 @@ fn cloud_key_check_log_order_and_dates() {
     }
 }
 
-/// One `POST /api/v1/projects/LGT/tasks/<id>/attachments<query>` with `reply`.
-fn attach_post(id: &str, query: &str, reply: Reply) -> Exchange {
+/// One `POST /api/tasks/attachments/upload` to task `id`; `more` is what
+/// follows the task and the project in the query.
+fn attach_post(id: &str, more: &str, reply: Reply) -> Exchange {
     Exchange::new(
         "POST",
-        &format!("/api/v1/projects/LGT/tasks/{id}/attachments{query}"),
+        &format!("/api/tasks/attachments/upload?task={id}&project=LGT{more}"),
         reply,
     )
 }
 
-/// One `DELETE /api/v1/projects/LGT/tasks/<id>/attachments/<encoded>` with
-/// `reply`.
-fn attachment_delete(id: &str, encoded: &str, reply: Reply) -> Exchange {
-    Exchange::new(
-        "DELETE",
-        &format!("/api/v1/projects/LGT/tasks/{id}/attachments/{encoded}"),
-        reply,
-    )
+/// One `POST /api/tasks/attachments/delete` with `reply`.
+fn attachment_delete(reply: Reply) -> Exchange {
+    Exchange::new("POST", "/api/tasks/attachments/delete", reply)
 }
 
-/// One `GET /api/v1/projects/LGT/tasks/<id>/attachments/<encoded>` with
-/// `reply`.
+/// One `GET /api/tasks/attachments/download` of the attachment whose name is
+/// `encoded` in the query.
 fn attachment_get(id: &str, encoded: &str, reply: Reply) -> Exchange {
     Exchange::new(
         "GET",
-        &format!("/api/v1/projects/LGT/tasks/{id}/attachments/{encoded}"),
+        &format!("/api/tasks/attachments/download?task={id}&project=LGT&name={encoded}"),
         reply,
     )
 }
@@ -6716,7 +6745,7 @@ fn file_reply(body: Vec<u8>) -> Reply {
     }
 }
 
-/// A `201 {attachments, notes}` answer: one full attachment object per name,
+/// A `200 {items, notes}` answer: one full attachment object per name,
 /// in that order; `notes` is the array's contents.
 fn uploaded(names: &[&str], notes: &str) -> Reply {
     let attachments: Vec<String> = names
@@ -6729,29 +6758,29 @@ fn uploaded(names: &[&str], notes: &str) -> Reply {
         })
         .collect();
     Reply::Json {
-        status: 201,
+        status: 200,
         headers: vec![],
         body: format!(
-            r#"{{"attachments":[{}],"notes":[{notes}]}}"#,
+            r#"{{"items":[{}],"notes":[{notes}]}}"#,
             attachments.join(",")
         ),
     }
 }
 
-/// A `204` answer with no body.
+/// The `200 {}` answer of a write with nothing to report.
 fn no_content() -> Reply {
-    Reply::Bytes {
-        status: 204,
+    Reply::Json {
+        status: 200,
         headers: vec![],
-        body: Vec::new(),
+        body: "{}".to_string(),
     }
 }
 
-/// `GET /api/v1/meta` naming the server's upload limit.
+/// `GET /api/server/meta` naming the server's upload limit.
 fn meta_limit(max: u64) -> Exchange {
     Exchange::new(
         "GET",
-        "/api/v1/meta",
+        "/api/server/meta",
         Reply::Json {
             status: 200,
             headers: vec![],
@@ -6859,7 +6888,7 @@ fn cloud_comment_parity() {
         .args(["comment", "1", "-m", " first "])
         .output()
         .unwrap();
-    let stub = Stub::start(vec![comment_post("1", comment_created("first"))]);
+    let stub = Stub::start(vec![comment_post(comment_created("first"))]);
     let cloud = fx
         .cloud(&plain, &stub)
         .args(["comment", "1", "-m", " first "])
@@ -6875,11 +6904,11 @@ fn cloud_comment_parity() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path_and_query, "/api/tasks/comments/create");
     assert_eq!(
-        seen[0].path_and_query,
-        "/api/v1/projects/LGT/tasks/1/comments"
+        seen[0].body,
+        br#"{"task":"1","project":"LGT","body_md":"first"}"#.to_vec()
     );
-    assert_eq!(seen[0].body, br#"{"body_md":"first"}"#.to_vec());
     assert_key_format(&sent_key(&seen[0]));
 }
 
@@ -6888,7 +6917,7 @@ fn cloud_comment_reads_stdin() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![comment_post("14", comment_created("from stdin"))]);
+    let stub = Stub::start(vec![comment_post(comment_created("from stdin"))]);
 
     let out = fx
         .cloud(&plain, &stub)
@@ -6902,7 +6931,10 @@ fn cloud_comment_reads_stdin() {
     assert_eq!(stderr(&out), "");
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
-    assert_eq!(seen[0].body, br#"{"body_md":"from stdin"}"#.to_vec());
+    assert_eq!(
+        seen[0].body,
+        br#"{"task":"14","project":"LGT","body_md":"from stdin"}"#.to_vec()
+    );
 }
 
 #[test]
@@ -6972,7 +7004,7 @@ fn cloud_comment_edit_posts_the_text() {
     let editor = fx.editor_writing("comment-edit", "  my comment\n");
     let stub = Stub::start(vec![
         task_get("14", edit_detail("14", "Fix login", "old", 7)),
-        comment_post("14", comment_created("my comment")),
+        comment_post(comment_created("my comment")),
     ]);
 
     let out = fx
@@ -6989,9 +7021,12 @@ fn cloud_comment_edit_posts_the_text() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
-    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks/14");
+    assert_eq!(seen[0].path_and_query, "/api/tasks/get?task=14&project=LGT");
     assert_eq!(seen[1].method, "POST");
-    assert_eq!(seen[1].body, br#"{"body_md":"my comment"}"#.to_vec());
+    assert_eq!(
+        seen[1].body,
+        br#"{"task":"14","project":"LGT","body_md":"my comment"}"#.to_vec()
+    );
     assert!(temp_files(&tmpdir).is_empty());
 }
 
@@ -7140,16 +7175,8 @@ fn cloud_comment_server_refusals() {
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![
-        comment_post("99", not_found("99")),
-        comment_post(
-            "14",
-            Reply::Json {
-                status: 422,
-                headers: vec![],
-                body: r#"{"error":{"code":"validation_failed","message":"comment is longer than 256 KB","details":{"fields":[{"field":"body_md","reason":"too_long"}]}}}"#
-                    .into(),
-            },
-        ),
+        comment_post(not_found("99")),
+        comment_post(invalid("body_md", "too_long")),
     ]);
 
     let git = fx
@@ -7184,8 +7211,8 @@ fn cloud_comment_retry_and_exit_5() {
     std::fs::create_dir_all(&plain).unwrap();
 
     let stub = Stub::start(vec![
-        comment_post("14", Reply::Close),
-        comment_post("14", comment_created("x")),
+        comment_post(Reply::Close),
+        comment_post(comment_created("x")),
     ]);
     let out = fx
         .cloud(&plain, &stub)
@@ -7201,10 +7228,7 @@ fn cloud_comment_retry_and_exit_5() {
     assert_key_format(&first);
     assert_eq!(sent_key(&seen[1]), first);
 
-    let stub = Stub::start(vec![
-        comment_post("14", Reply::Close),
-        comment_post("14", Reply::Close),
-    ]);
+    let stub = Stub::start(vec![comment_post(Reply::Close), comment_post(Reply::Close)]);
     let out = fx
         .cloud(&plain, &stub)
         .args(["comment", "14", "-m", "x"])
@@ -7218,16 +7242,11 @@ fn cloud_comment_retry_and_exit_5() {
         stderr(&out)
     );
 
-    let stub = Stub::start(vec![comment_post(
-        "14",
-        Reply::Json {
-            status: 503,
-            headers: vec![],
-            body:
-                r#"{"error":{"code":"unavailable","message":"service unavailable","details":{}}}"#
-                    .into(),
-        },
-    )]);
+    let stub = Stub::start(vec![comment_post(Reply::Json {
+        status: 503,
+        headers: vec![],
+        body: problem_body("request.unavailable", "{}"),
+    })]);
     let out = fx
         .cloud(&plain, &stub)
         .args(["comment", "14", "-m", "x"])
@@ -7235,10 +7254,7 @@ fn cloud_comment_retry_and_exit_5() {
         .unwrap();
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
     assert_eq!(stdout(&out), "");
-    assert_eq!(
-        stderr(&out),
-        format!("error: {} failed (503): service unavailable\n", stub.url())
-    );
+    assert_eq!(stderr(&out), failed_line(&stub.url(), 503));
 }
 
 #[test]
@@ -7254,12 +7270,9 @@ fn cloud_rm_force_parity() {
     std::fs::create_dir_all(&plain).unwrap();
 
     let git = fx.yman(&fx.a).args(["rm", "1", "-f"]).output().unwrap();
-    let stub = Stub::start(vec![task_delete(
-        "1",
-        removed(&format!(
-            r#"{{"level":"note","code":"references_dropped","message":"dropped 1 reference(s) to 1","tasks":["{UUID_A}"]}}"#
-        )),
-    )]);
+    let stub = Stub::start(vec![task_delete(removed(&format!(
+        r#"{{"level":"note","code":"references_dropped","message":"dropped 1 reference(s) to 1","tasks":["{UUID_A}"]}}"#
+    )))]);
     let cloud = fx
         .cloud(&plain, &stub)
         .args(["rm", "1", "-f"])
@@ -7274,9 +7287,9 @@ fn cloud_rm_force_parity() {
 
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
-    assert_eq!(seen[0].method, "DELETE");
-    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks/1");
-    assert_eq!(seen[0].body, b"{}".to_vec());
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path_and_query, "/api/tasks/delete");
+    assert_eq!(seen[0].body, br#"{"task":"1","project":"LGT"}"#.to_vec());
     assert_key_format(&sent_key(&seen[0]));
 }
 
@@ -7291,12 +7304,9 @@ fn cloud_rm_prints_notes_before_removed() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![task_delete(
-        "14",
-        removed(&format!(
-            r#"{{"level":"note","code":"references_dropped","message":"dropped 1 reference(s) to 14","tasks":["{UUID_A}"]}}"#
-        )),
-    )]);
+    let stub = Stub::start(vec![task_delete(removed(&format!(
+        r#"{{"level":"note","code":"references_dropped","message":"dropped 1 reference(s) to 14","tasks":["{UUID_A}"]}}"#
+    )))]);
 
     let mut cmd = Command::new("sh");
     cmd.current_dir(&plain)
@@ -7335,7 +7345,7 @@ fn cloud_rm_missing_task_exits_4_like_git() {
 
     let stub = Stub::start(vec![
         task_get("99", not_found("99")),
-        task_delete("99", not_found("99")),
+        task_delete(not_found("99")),
     ]);
     let read = fx
         .cloud(&plain, &stub)
@@ -7359,7 +7369,7 @@ fn cloud_rm_missing_task_exits_4_like_git() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
-    assert_eq!(seen[1].method, "DELETE");
+    assert_eq!(seen[1].method, "POST");
 }
 
 #[test]
@@ -7444,10 +7454,7 @@ fn cloud_rm_retry_keeps_the_key() {
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
 
-    let stub = Stub::start(vec![
-        task_delete("14", Reply::Close),
-        task_delete("14", removed("")),
-    ]);
+    let stub = Stub::start(vec![task_delete(Reply::Close), task_delete(removed(""))]);
     let out = fx
         .cloud(&plain, &stub)
         .args(["rm", "14", "-f"])
@@ -7462,16 +7469,11 @@ fn cloud_rm_retry_keeps_the_key() {
     assert_key_format(&first);
     assert_eq!(sent_key(&seen[1]), first);
 
-    let stub = Stub::start(vec![task_delete(
-        "14",
-        Reply::Json {
-            status: 503,
-            headers: vec![],
-            body:
-                r#"{"error":{"code":"unavailable","message":"service unavailable","details":{}}}"#
-                    .into(),
-        },
-    )]);
+    let stub = Stub::start(vec![task_delete(Reply::Json {
+        status: 503,
+        headers: vec![],
+        body: problem_body("request.unavailable", "{}"),
+    })]);
     let out = fx
         .cloud(&plain, &stub)
         .args(["rm", "14", "-f"])
@@ -7479,10 +7481,7 @@ fn cloud_rm_retry_keeps_the_key() {
         .unwrap();
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
     assert_eq!(stdout(&out), "");
-    assert_eq!(
-        stderr(&out),
-        format!("error: {} failed (503): service unavailable\n", stub.url())
-    );
+    assert_eq!(stderr(&out), failed_line(&stub.url(), 503));
 }
 
 #[test]
@@ -7516,14 +7515,14 @@ fn cloud_rm_empty_id_sends_nothing() {
 }
 
 #[test]
-fn cloud_tags_rename_prints_the_count() {
+fn cloud_tags_rename_prints_a_line_per_task() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![
-        tags_rename_post(tags_edited(3)),
-        tags_rename_post(tags_edited(1)),
-        tags_rename_post(tags_edited(0)),
+        tags_rename_post(tags_edited(&["2", "10", "1"], &["10"])),
+        tags_rename_post(tags_edited(&["4"], &[])),
+        tags_rename_post(tags_edited(&[], &[])),
     ]);
 
     let many = fx
@@ -7532,7 +7531,11 @@ fn cloud_tags_rename_prints_the_count() {
         .output()
         .unwrap();
     assert_eq!(many.status.code(), Some(0), "{}", stderr(&many));
-    assert_eq!(stdout(&many), "renamed tag ui to frontend on 3 tasks\n");
+    // The server's order; task 10 carried `frontend` before the rename.
+    assert_eq!(
+        stdout(&many),
+        "2: tags +frontend -ui\n10: tags -ui\n1: tags +frontend -ui\n"
+    );
     assert_eq!(stderr(&many), "");
 
     let one = fx
@@ -7541,7 +7544,7 @@ fn cloud_tags_rename_prints_the_count() {
         .output()
         .unwrap();
     assert_eq!(one.status.code(), Some(0), "{}", stderr(&one));
-    assert_eq!(stdout(&one), "renamed tag ui to frontend on 1 task\n");
+    assert_eq!(stdout(&one), "4: tags +frontend -ui\n");
     assert_eq!(stderr(&one), "");
 
     let none = fx
@@ -7557,10 +7560,47 @@ fn cloud_tags_rename_prints_the_count() {
     assert_eq!(seen.len(), 3, "{seen:?}");
     for request in &seen {
         assert_eq!(request.method, "POST");
-        assert_eq!(request.path_and_query, "/api/v1/projects/LGT/tags/rename");
-        assert_eq!(request.body, br#"{"from":"ui","to":"frontend"}"#.to_vec());
+        assert_eq!(request.path_and_query, "/api/projects/tags/rename");
+        assert_eq!(
+            request.body,
+            br#"{"project":"LGT","from":"ui","to":"frontend"}"#.to_vec()
+        );
     }
     assert_key_format(&sent_key(&seen[0]));
+}
+
+#[test]
+fn cloud_tags_edit_answer_without_a_field_is_unexpected() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let rename: &[&str] = &["tags", "rename", "ui", "frontend"];
+    let remove: &[&str] = &["tags", "rm", "ui", "-f"];
+    for (argv, body) in [
+        (rename, r#"{"items":["1"],"already_tagged":[]}"#),
+        (rename, r#"{"tasks":1,"already_tagged":[]}"#),
+        (rename, r#"{"tasks":1,"items":["1"]}"#),
+        (remove, r#"{"items":["1"]}"#),
+        (remove, r#"{"tasks":1}"#),
+    ] {
+        let post = if argv == rename {
+            tags_rename_post
+        } else {
+            tags_remove_post
+        };
+        let stub = Stub::start(vec![post(ok_json(body.into()))]);
+        let out = fx.cloud(&plain, &stub).args(argv).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{body}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "", "{body}");
+        assert_eq!(
+            stderr(&out),
+            format!(
+                "error: unexpected answer from {}; the server may be newer than this yman\n",
+                stub.url()
+            ),
+            "{body}"
+        );
+    }
 }
 
 #[test]
@@ -7603,11 +7643,11 @@ fn cloud_tags_pure_refusals_send_nothing() {
 }
 
 #[test]
-fn cloud_tags_rm_force_prints_the_count() {
+fn cloud_tags_rm_force_prints_a_line_per_task() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    let stub = Stub::start(vec![tags_remove_post(tags_edited(2))]);
+    let stub = Stub::start(vec![tags_remove_post(tags_edited(&["3", "1"], &[]))]);
 
     let out = fx
         .cloud(&plain, &stub)
@@ -7616,13 +7656,13 @@ fn cloud_tags_rm_force_prints_the_count() {
         .unwrap();
 
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    assert_eq!(stdout(&out), "removed tag ui from 2 tasks\n");
+    assert_eq!(stdout(&out), "3: tags -ui\n1: tags -ui\n");
     assert_eq!(stderr(&out), "");
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].method, "POST");
-    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tags/remove");
-    assert_eq!(seen[0].body, br#"{"tag":"ui"}"#.to_vec());
+    assert_eq!(seen[0].path_and_query, "/api/projects/tags/remove");
+    assert_eq!(seen[0].body, br#"{"project":"LGT","tag":"ui"}"#.to_vec());
     assert_key_format(&sent_key(&seen[0]));
 }
 
@@ -7639,7 +7679,7 @@ fn cloud_tags_rm_without_force_off_a_terminal_refuses_after_the_read() {
     let stub = Stub::start(vec![tags_get(Reply::Json {
         status: 200,
         headers: vec![],
-        body: r#"[{"tag":"ui","tasks":1}]"#.into(),
+        body: r#"{"items":[{"tag":"ui","tasks":1}]}"#.into(),
     })]);
 
     let cloud = fx
@@ -7662,7 +7702,10 @@ fn cloud_tags_rm_without_force_off_a_terminal_refuses_after_the_read() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
-    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tags");
+    assert_eq!(
+        seen[0].path_and_query,
+        "/api/projects/tags/list?project=LGT"
+    );
 }
 
 #[test]
@@ -7678,7 +7721,7 @@ fn cloud_tags_rm_absent_tag_is_no_changes() {
     let stub = Stub::start(vec![tags_get(Reply::Json {
         status: 200,
         headers: vec![],
-        body: r#"[{"tag":"api","tasks":2}]"#.into(),
+        body: r#"{"items":[{"tag":"api","tasks":2}]}"#.into(),
     })]);
 
     let cloud = fx
@@ -7741,10 +7784,16 @@ fn cloud_state_set_parity() {
 
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
-    assert_eq!(seen[0].method, "PUT");
-    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/state");
-    assert_eq!(seen[0].body, br#"{"state_md":"x"}"#.to_vec());
-    assert_eq!(seen[1].body, br#"{"state_md":"from stdin"}"#.to_vec());
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path_and_query, "/api/projects/state/update");
+    assert_eq!(
+        seen[0].body,
+        br#"{"project":"LGT","state_md":"x"}"#.to_vec()
+    );
+    assert_eq!(
+        seen[1].body,
+        br#"{"project":"LGT","state_md":"from stdin"}"#.to_vec()
+    );
     assert_key_format(&sent_key(&seen[0]));
 }
 
@@ -7773,11 +7822,7 @@ fn cloud_state_set_refusals() {
     assert_eq!(stderr(&cloud), "error: empty state\n");
     assert!(stub.seen().is_empty(), "{:?}", stub.seen());
 
-    let stub = Stub::start(vec![state_put(Reply::Json {
-        status: 422,
-        headers: vec![],
-        body: r#"{"error":{"code":"validation_failed","message":"validation failed","details":{"fields":[{"field":"state_md","reason":"too_long"}]}}}"#.into(),
-    })]);
+    let stub = Stub::start(vec![state_put(invalid("state_md", "too_long"))]);
     let long = fx
         .cloud(&plain, &stub)
         .args(["state", "set", "-m", "x"])
@@ -7785,7 +7830,7 @@ fn cloud_state_set_refusals() {
         .unwrap();
     assert_eq!(long.status.code(), Some(1), "{}", stderr(&long));
     assert_eq!(stdout(&long), "");
-    assert_eq!(stderr(&long), "error: validation failed\n");
+    assert_eq!(stderr(&long), "error: state_md: too_long\n");
 }
 
 #[test]
@@ -7796,7 +7841,7 @@ fn cloud_tags_and_state_retry_and_exit_5() {
 
     let stub = Stub::start(vec![
         tags_rename_post(Reply::Close),
-        tags_rename_post(tags_edited(1)),
+        tags_rename_post(tags_edited(&["1"], &[])),
     ]);
     let out = fx
         .cloud(&plain, &stub)
@@ -7804,7 +7849,7 @@ fn cloud_tags_and_state_retry_and_exit_5() {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
-    assert_eq!(stdout(&out), "renamed tag a to b on 1 task\n");
+    assert_eq!(stdout(&out), "1: tags +b -a\n");
     assert_eq!(stderr(&out), "");
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
@@ -7815,8 +7860,7 @@ fn cloud_tags_and_state_retry_and_exit_5() {
     let stub = Stub::start(vec![state_put(Reply::Json {
         status: 503,
         headers: vec![],
-        body: r#"{"error":{"code":"unavailable","message":"service unavailable","details":{}}}"#
-            .into(),
+        body: problem_body("request.unavailable", "{}"),
     })]);
     let out = fx
         .cloud(&plain, &stub)
@@ -7825,10 +7869,7 @@ fn cloud_tags_and_state_retry_and_exit_5() {
         .unwrap();
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
     assert_eq!(stdout(&out), "");
-    assert_eq!(
-        stderr(&out),
-        format!("error: {} failed (503): service unavailable\n", stub.url())
-    );
+    assert_eq!(stderr(&out), failed_line(&stub.url(), 503));
 }
 
 #[test]
@@ -7860,12 +7901,12 @@ fn cloud_key_check_every_write_keeps_one_key_per_call() {
         (
             &["set", "14", "--title", "x"],
             vec![],
-            patch_14(patched(r#"{"title":["Old","x"]}"#, false, "")),
+            patch(patched(r#"{"title":["Old","x"]}"#, false, "")),
         ),
         (
             &["edit", "14"],
             vec![task_get("14", edit_detail("14", "Old", "old", 3))],
-            patch_14(patched(
+            patch(patched(
                 r#"{"title":["Old","x"],"body_md":[null,null]}"#,
                 false,
                 "",
@@ -7874,7 +7915,7 @@ fn cloud_key_check_every_write_keeps_one_key_per_call() {
         (
             &["done", "14"],
             vec![],
-            verb_post("14", "done", patched(DONE_CHANGES, false, "")),
+            verb_post("done", patched(DONE_CHANGES, false, "")),
         ),
         (
             &["done", "14", "15"],
@@ -7889,23 +7930,23 @@ fn cloud_key_check_every_write_keeps_one_key_per_call() {
         (
             &["comment", "14", "-m", "x"],
             vec![],
-            comment_post("14", comment_created("x")),
+            comment_post(comment_created("x")),
         ),
         (
             &["comment", "14", "-e"],
             vec![task_get("14", edit_detail("14", "Old", "old", 3))],
-            comment_post("14", comment_created("x")),
+            comment_post(comment_created("x")),
         ),
-        (&["rm", "14", "-f"], vec![], task_delete("14", removed(""))),
+        (&["rm", "14", "-f"], vec![], task_delete(removed(""))),
         (
             &["tags", "rename", "a", "b"],
             vec![],
-            tags_rename_post(tags_edited(1)),
+            tags_rename_post(tags_edited(&["1"], &[])),
         ),
         (
             &["tags", "rm", "a", "-f"],
             vec![],
-            tags_remove_post(tags_edited(2)),
+            tags_remove_post(tags_edited(&["1", "2"], &[])),
         ),
         (
             &["state", "set", "-m", "x"],
@@ -7920,7 +7961,7 @@ fn cloud_key_check_every_write_keeps_one_key_per_call() {
         (
             &["detach", "14", "a.png"],
             vec![task_get("14", detail_with(&["a.png"]))],
-            attachment_delete("14", "a.png", no_content()),
+            attachment_delete(no_content()),
         ),
     ];
 
@@ -8011,6 +8052,11 @@ fn cloud_attach_parity() {
         .output()
         .unwrap();
 
+    // The request line first: without `-f` it carries no `replace`.
+    assert_eq!(
+        stub.seen()[1].path_and_query,
+        "/api/tasks/attachments/upload?task=1&project=LGT"
+    );
     assert_eq!(cloud.status.code(), Some(0), "{}", stderr(&cloud));
     assert_eq!(stdout(&cloud), stdout(&git));
     assert_eq!(
@@ -8023,10 +8069,6 @@ fn cloud_attach_parity() {
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
     assert_eq!(seen[1].method, "POST");
-    assert_eq!(
-        seen[1].path_and_query,
-        "/api/v1/projects/LGT/tasks/1/attachments"
-    );
 }
 
 #[test]
@@ -8085,7 +8127,7 @@ fn cloud_attach_force_and_name() {
 
     let stub = Stub::start(vec![
         task_get("1", detail_with(&["x.png"])),
-        attach_post("1", "?replace=true", uploaded(&["x.png"], "")),
+        attach_post("1", "&replace=true", uploaded(&["x.png"], "")),
     ]);
     let out = fx
         .cloud(&plain, &stub)
@@ -8101,7 +8143,7 @@ fn cloud_attach_force_and_name() {
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(
         seen[1].path_and_query,
-        "/api/v1/projects/LGT/tasks/1/attachments?replace=true"
+        "/api/tasks/attachments/upload?task=1&project=LGT&replace=true"
     );
     let body = String::from_utf8_lossy(&seen[1].body);
     assert!(body.contains(r#"filename="x.png""#), "{body}");
@@ -8225,7 +8267,7 @@ fn cloud_attach_over_the_limit_is_refused_before_upload() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
-    assert_eq!(seen[1].path_and_query, "/api/v1/meta");
+    assert_eq!(seen[1].path_and_query, "/api/server/meta");
 
     // Each file fits, but the whole body is over the limit plus its slack.
     std::fs::write(plain.join("one.bin"), vec![b'x'; 600 * 1024]).unwrap();
@@ -8267,7 +8309,7 @@ fn cloud_attach_over_the_limit_is_refused_before_upload() {
     );
     let seen = stub.seen();
     assert_eq!(seen.len(), 3, "{seen:?}");
-    assert_eq!(seen[1].path_and_query, "/api/v1/meta");
+    assert_eq!(seen[1].path_and_query, "/api/server/meta");
     assert_eq!(seen[2].method, "POST");
 
     // A small file never asks for the limit.
@@ -8285,7 +8327,7 @@ fn cloud_attach_over_the_limit_is_refused_before_upload() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert!(
-        seen.iter().all(|s| s.path_and_query != "/api/v1/meta"),
+        seen.iter().all(|s| s.path_and_query != "/api/server/meta"),
         "{seen:?}"
     );
 }
@@ -8303,12 +8345,7 @@ fn cloud_attach_server_413() {
         attach_post(
             "1",
             "",
-            Reply::Json {
-                status: 413,
-                headers: vec![],
-                body: r#"{"error":{"code":"payload_too_large","message":"payload too large, at most 1048576 bytes","details":{}}}"#
-                    .into(),
-            },
+            problem(413, "request.payload_too_large", r#"{"max_bytes":1048576}"#),
         ),
     ]);
     let out = fx
@@ -8400,7 +8437,7 @@ fn cloud_detach_parity() {
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![
         task_get("1", detail_with(&["a.png"])),
-        attachment_delete("1", "a.png", no_content()),
+        attachment_delete(no_content()),
     ]);
     let cloud = fx
         .cloud(&plain, &stub)
@@ -8414,16 +8451,17 @@ fn cloud_detach_parity() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
-    assert_eq!(seen[1].method, "DELETE");
+    assert_eq!(seen[1].method, "POST");
+    assert_eq!(seen[1].path_and_query, "/api/tasks/attachments/delete");
     assert_eq!(
-        seen[1].path_and_query,
-        "/api/v1/projects/LGT/tasks/1/attachments/a.png"
+        String::from_utf8_lossy(&seen[1].body),
+        r#"{"task":"1","project":"LGT","name":"a.png"}"#
     );
 
-    // A space in the stored name is percent-encoded in the path.
+    // A space in the stored name is sent as it is.
     let stub = Stub::start(vec![
         task_get("1", detail_with(&["my shot.png"])),
-        attachment_delete("1", "my%20shot.png", no_content()),
+        attachment_delete(no_content()),
     ]);
     let out = fx
         .cloud(&plain, &stub)
@@ -8433,6 +8471,10 @@ fn cloud_detach_parity() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(stdout(&out), "detached my shot.png\n");
     assert_eq!(stderr(&out), "");
+    assert_eq!(
+        String::from_utf8_lossy(&stub.seen()[1].body),
+        r#"{"task":"1","project":"LGT","name":"my shot.png"}"#
+    );
 }
 
 #[test]
@@ -8517,7 +8559,7 @@ fn cloud_cat_parity() {
     seen.iter().for_each(assert_client_version);
     assert_eq!(
         seen[1].path_and_query,
-        "/api/v1/projects/LGT/tasks/1/attachments/a.png"
+        "/api/tasks/attachments/download?task=1&project=LGT&name=a.png"
     );
     assert!(
         !seen[1]
@@ -8549,8 +8591,36 @@ fn cloud_cat_encodes_the_stored_name() {
     assert_eq!(stderr(&out), "");
     assert_eq!(
         stub.seen()[1].path_and_query,
-        "/api/v1/projects/LGT/tasks/1/attachments/my%20shot.png"
+        "/api/tasks/attachments/download?task=1&project=LGT&name=my%20shot.png"
     );
+}
+
+/// Every character a query gives a meaning to is encoded: the name arrives
+/// whole.
+#[test]
+fn cloud_cat_sends_a_name_with_reserved_characters_whole() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let name = "a b+c&d%e=ж.png";
+    let encoded = "a%20b%2Bc%26d%25e%3D%D0%B6.png";
+    let stub = Stub::start(vec![
+        task_get("1", detail_with(&[name])),
+        attachment_get("1", encoded, file_reply(b"x".to_vec())),
+    ]);
+
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["cat", "1", name])
+        .output()
+        .unwrap();
+
+    assert_eq!(
+        stub.seen()[1].path_and_query,
+        format!("/api/tasks/attachments/download?task=1&project=LGT&name={encoded}")
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(out.stdout, b"x".to_vec());
 }
 
 #[test]
@@ -8619,11 +8689,11 @@ fn cloud_cat_server_errors_leave_stdout_empty() {
 
     // The file vanished between the detail read and the download: the
     // server's own message, exit 1.
-    let vanished = Reply::Json {
-        status: 404,
-        headers: vec![],
-        body: r#"{"error":{"code":"not_found","message":"no attachment a.png","details":{"kind":"attachment","id":"a.png"}}}"#.into(),
-    };
+    let vanished = problem(
+        404,
+        "tasks.attachment_not_found",
+        r#"{"kind":"attachment","id":"a.png"}"#,
+    );
     let stub = Stub::start(vec![
         task_get("1", detail_with(&["a.png"])),
         attachment_get("1", "a.png", vanished),
@@ -8635,13 +8705,13 @@ fn cloud_cat_server_errors_leave_stdout_empty() {
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
     assert_eq!(stdout(&out), "");
-    assert_eq!(stderr(&out), "error: no attachment a.png\n");
+    assert_eq!(stderr(&out), "error: attachment a.png not found\n");
     assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
 
     let internal = Reply::Json {
         status: 500,
         headers: vec![],
-        body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+        body: problem_body("request.internal", "{}"),
     };
     let stub = Stub::start(vec![
         task_get("1", detail_with(&["a.png"])),
@@ -8801,15 +8871,12 @@ fn cloud_edit_sends_title_body_and_base_rev() {
     );
     let stub = Stub::start(vec![
         task_get("1", edit_detail("1", "Fix login", "old", 7)),
-        patch(
-            "1",
-            patched_with(
-                &row,
-                r#"{"title":["Fix login","Fix logout"],"body_md":[null,null]}"#,
-                false,
-                "",
-            ),
-        ),
+        patch(patched_with(
+            &row,
+            r#"{"title":["Fix login","Fix logout"],"body_md":[null,null]}"#,
+            false,
+            "",
+        )),
     ]);
 
     let out = fx
@@ -8826,11 +8893,13 @@ fn cloud_edit_sends_title_body_and_base_rev() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
-    assert_eq!(seen[0].path_and_query, "/api/v1/projects/LGT/tasks/1");
-    assert_eq!(seen[1].method, "PATCH");
+    assert_eq!(seen[0].path_and_query, "/api/tasks/get?task=1&project=LGT");
+    assert_eq!(seen[1].method, "POST");
+    assert_eq!(seen[1].path_and_query, "/api/tasks/update");
     assert_eq!(
         seen[1].body,
-        br#"{"title":"Fix logout","body_md":"new body","base_rev":7}"#.to_vec()
+        br#"{"task":"1","project":"LGT","title":"Fix logout","body_md":"new body","base_rev":7}"#
+            .to_vec()
     );
     assert!(temp_files(&tmpdir).is_empty());
 }
@@ -8845,23 +8914,20 @@ fn cloud_edit_body_only_sends_no_title() {
     let editor = fx.editor_writing("ed-body", "# Fix login\n\nnew body\n");
     let stub = Stub::start(vec![
         task_get("1", edit_detail("1", "Fix login", "old", 7)),
-        patch(
-            "1",
-            patched_with(
-                &server_row(
-                    "1",
-                    "LGT",
-                    "Fix login",
-                    "todo",
-                    5,
-                    "feature",
-                    "5.1.fix-login",
-                ),
-                r#"{"body_md":[null,null]}"#,
-                false,
-                "",
+        patch(patched_with(
+            &server_row(
+                "1",
+                "LGT",
+                "Fix login",
+                "todo",
+                5,
+                "feature",
+                "5.1.fix-login",
             ),
-        ),
+            r#"{"body_md":[null,null]}"#,
+            false,
+            "",
+        )),
     ]);
 
     let out = fx
@@ -8877,7 +8943,7 @@ fn cloud_edit_body_only_sends_no_title() {
     assert_eq!(stderr(&out), "");
     assert_eq!(
         stub.seen()[1].body,
-        br#"{"body_md":"new body","base_rev":7}"#.to_vec()
+        br#"{"task":"1","project":"LGT","body_md":"new body","base_rev":7}"#.to_vec()
     );
     assert!(temp_files(&tmpdir).is_empty());
 }
@@ -8892,23 +8958,20 @@ fn cloud_edit_title_only_sends_no_base_rev() {
     let editor = fx.editor_writing("ed-title", "# Fix logout\n\nold\n");
     let stub = Stub::start(vec![
         task_get("1", edit_detail("1", "Fix login", "old", 7)),
-        patch(
-            "1",
-            patched_with(
-                &server_row(
-                    "1",
-                    "LGT",
-                    "Fix logout",
-                    "todo",
-                    5,
-                    "feature",
-                    "5.1.fix-logout",
-                ),
-                r#"{"title":["Fix login","Fix logout"]}"#,
-                false,
-                "",
+        patch(patched_with(
+            &server_row(
+                "1",
+                "LGT",
+                "Fix logout",
+                "todo",
+                5,
+                "feature",
+                "5.1.fix-logout",
             ),
-        ),
+            r#"{"title":["Fix login","Fix logout"]}"#,
+            false,
+            "",
+        )),
     ]);
 
     let out = fx
@@ -8922,7 +8985,10 @@ fn cloud_edit_title_only_sends_no_base_rev() {
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert_eq!(stdout(&out), "edited 1  5.1.fix-logout\n");
     assert_eq!(stderr(&out), "");
-    assert_eq!(stub.seen()[1].body, br#"{"title":"Fix logout"}"#.to_vec());
+    assert_eq!(
+        stub.seen()[1].body,
+        br#"{"task":"1","project":"LGT","title":"Fix logout"}"#.to_vec()
+    );
     assert!(temp_files(&tmpdir).is_empty());
 }
 
@@ -9039,7 +9105,7 @@ fn cloud_edit_body_conflict_keeps_the_text() {
     let editor = fx.editor_writing("ed-conflict", "# Fix login\n\nmy edit\n");
     let stub = Stub::start(vec![
         task_get("1", edit_detail("1", "Fix login", "old", 7)),
-        patch("1", body_conflict()),
+        patch(body_conflict()),
     ]);
 
     let out = fx
@@ -9065,7 +9131,7 @@ fn cloud_edit_body_conflict_keeps_the_text() {
     assert_eq!(fx.read(&path), "# Fix login\n\nmy edit\n");
     assert_eq!(
         stub.seen()[1].body,
-        br#"{"body_md":"my edit","base_rev":7}"#.to_vec()
+        br#"{"task":"1","project":"LGT","body_md":"my edit","base_rev":7}"#.to_vec()
     );
 }
 
@@ -9147,15 +9213,12 @@ fn cloud_edit_prints_notes_and_a_moved_id() {
     );
     let stub = Stub::start(vec![
         task_get("9", detail_reply(detail)),
-        patch(
-            "9",
-            patched_with(
-                &row,
-                r#"{"title":["Fix login","Fix logout"],"body_md":[null,null]}"#,
-                false,
-                r#"{"level":"note","message":"folder moved"}"#,
-            ),
-        ),
+        patch(patched_with(
+            &row,
+            r#"{"title":["Fix login","Fix logout"],"body_md":[null,null]}"#,
+            false,
+            r#"{"level":"note","message":"folder moved"}"#,
+        )),
     ]);
 
     let out = fx
@@ -9171,7 +9234,13 @@ fn cloud_edit_prints_notes_and_a_moved_id() {
     assert_eq!(stderr(&out), "note: 9 moved to OPS-4\nnote: folder moved\n");
     assert_eq!(
         stub.seen()[0].path_and_query,
-        "/api/v1/projects/LGT/tasks/9"
+        "/api/tasks/get?task=9&project=LGT"
+    );
+    // The write names the id as typed and the configured project, whatever
+    // the pre-read answered.
+    assert_eq!(
+        String::from_utf8_lossy(&stub.seen()[1].body),
+        r#"{"task":"9","project":"LGT","title":"Fix logout","body_md":"new body","base_rev":7}"#
     );
     assert!(temp_files(&tmpdir).is_empty());
 }
@@ -9193,7 +9262,7 @@ fn cloud_key_check_edit_conflict_keeps_the_text() {
     std::fs::create_dir_all(&tmpdir).unwrap();
     let stub = Stub::start(vec![
         task_get("14", edit_detail("14", "Fix login", "old", 7)),
-        patch("14", body_conflict()),
+        patch(body_conflict()),
     ]);
     let out = fx
         .cloud(&plain, &stub)
@@ -9211,7 +9280,7 @@ fn cloud_key_check_edit_conflict_keeps_the_text() {
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(
         seen[1].body,
-        br#"{"body_md":"my careful edit","base_rev":7}"#.to_vec()
+        br#"{"task":"14","project":"LGT","body_md":"my careful edit","base_rev":7}"#.to_vec()
     );
 
     // (b) both attempts die before any answer: exit 5, one key for both.
@@ -9219,8 +9288,8 @@ fn cloud_key_check_edit_conflict_keeps_the_text() {
     std::fs::create_dir_all(&tmpdir).unwrap();
     let stub = Stub::start(vec![
         task_get("14", edit_detail("14", "Fix login", "old", 7)),
-        patch("14", Reply::Close),
-        patch("14", Reply::Close),
+        patch(Reply::Close),
+        patch(Reply::Close),
     ]);
     let out = fx
         .cloud(&plain, &stub)
@@ -9244,7 +9313,7 @@ fn cloud_key_check_edit_conflict_keeps_the_text() {
     std::fs::create_dir_all(&tmpdir).unwrap();
     let stub = Stub::start(vec![
         task_get("14", edit_detail("14", "Fix login", "old", 7)),
-        patch("14", not_found("14")),
+        patch(not_found("14")),
     ]);
     let out = fx
         .cloud(&plain, &stub)
@@ -9264,14 +9333,11 @@ fn cloud_key_check_edit_conflict_keeps_the_text() {
     std::fs::create_dir_all(&tmpdir).unwrap();
     let stub = Stub::start(vec![
         task_get("14", edit_detail("14", "Fix login", "old", 7)),
-        patch(
-            "14",
-            Reply::Json {
-                status: 500,
-                headers: vec![],
-                body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.to_string(),
-            },
-        ),
+        patch(Reply::Json {
+            status: 500,
+            headers: vec![],
+            body: problem_body("request.internal", "{}"),
+        }),
     ]);
     let out = fx
         .cloud(&plain, &stub)
@@ -9283,7 +9349,7 @@ fn cloud_key_check_edit_conflict_keeps_the_text() {
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
     assert_eq!(
         assert_kept_edit_text(&tmpdir, &out, text),
-        format!("error: {} failed (500): boom", stub.url())
+        format!("error: {} failed (500)\n  request_id: r-1", stub.url())
     );
     assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
 }
@@ -9310,7 +9376,7 @@ fn cloud_key_check_editor_writes_keep_the_text() {
     let internal = || Reply::Json {
         status: 500,
         headers: vec![],
-        body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.to_string(),
+        body: problem_body("request.internal", "{}"),
     };
 
     // (a) both attempts of `add -e` die before any answer: exit 5, one key
@@ -9336,7 +9402,7 @@ fn cloud_key_check_editor_writes_keep_the_text() {
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(
         seen[0].body,
-        br#"{"title":"Fix login","body_md":"my careful text"}"#.to_vec()
+        br#"{"project":"LGT","title":"Fix login","body_md":"my careful text"}"#.to_vec()
     );
     assert_eq!(sent_key(&seen[0]), sent_key(&seen[1]));
 
@@ -9370,7 +9436,7 @@ fn cloud_key_check_editor_writes_keep_the_text() {
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
     assert_eq!(
         assert_kept_edit_text(&tmpdir, &out, add_text),
-        format!("error: {} failed (500): boom", stub.url())
+        format!("error: {} failed (500)\n  request_id: r-1", stub.url())
     );
     assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 
@@ -9379,8 +9445,8 @@ fn cloud_key_check_editor_writes_keep_the_text() {
     let tmpdir = dir("comment-key-d");
     let stub = Stub::start(vec![
         task_get("14", edit_detail("14", "Fix login", "old", 7)),
-        comment_post("14", Reply::Close),
-        comment_post("14", Reply::Close),
+        comment_post(Reply::Close),
+        comment_post(Reply::Close),
     ]);
     let out = fx
         .cloud(&plain, &stub)
@@ -9401,7 +9467,7 @@ fn cloud_key_check_editor_writes_keep_the_text() {
     assert_eq!(seen.len(), 3, "{seen:?}");
     assert_eq!(
         seen[1].body,
-        br#"{"body_md":"my careful comment"}"#.to_vec()
+        br#"{"task":"14","project":"LGT","body_md":"my careful comment"}"#.to_vec()
     );
     assert_eq!(sent_key(&seen[1]), sent_key(&seen[2]));
 
@@ -9409,7 +9475,7 @@ fn cloud_key_check_editor_writes_keep_the_text() {
     let tmpdir = dir("comment-key-e");
     let stub = Stub::start(vec![
         task_get("14", edit_detail("14", "Fix login", "old", 7)),
-        comment_post("14", not_found("14")),
+        comment_post(not_found("14")),
     ]);
     let out = fx
         .cloud(&plain, &stub)
@@ -9429,7 +9495,7 @@ fn cloud_key_check_editor_writes_keep_the_text() {
     let tmpdir = dir("comment-key-f");
     let stub = Stub::start(vec![
         task_get("14", edit_detail("14", "Fix login", "old", 7)),
-        comment_post("14", internal()),
+        comment_post(internal()),
     ]);
     let out = fx
         .cloud(&plain, &stub)
@@ -9441,7 +9507,7 @@ fn cloud_key_check_editor_writes_keep_the_text() {
     assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
     assert_eq!(
         assert_kept_edit_text(&tmpdir, &out, comment_text),
-        format!("error: {} failed (500): boom", stub.url())
+        format!("error: {} failed (500)\n  request_id: r-1", stub.url())
     );
     assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
 }
@@ -9607,7 +9673,7 @@ fn cloud_inbox_read_ids_and_all() {
     let stub = Stub::start(vec![
         Exchange::new(
             "POST",
-            "/api/v1/inbox/read",
+            "/api/inbox/mark-read",
             Reply::Json {
                 status: 200,
                 headers: vec![],
@@ -9616,7 +9682,7 @@ fn cloud_inbox_read_ids_and_all() {
         ),
         Exchange::new(
             "POST",
-            "/api/v1/inbox/read",
+            "/api/inbox/mark-read",
             Reply::Json {
                 status: 200,
                 headers: vec![],
@@ -9646,11 +9712,11 @@ fn cloud_inbox_read_ids_and_all() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(seen[0].method, "POST");
-    assert_eq!(seen[0].path_and_query, "/api/v1/inbox/read");
+    assert_eq!(seen[0].path_and_query, "/api/inbox/mark-read");
     assert_eq!(seen[0].body, br#"{"ids":["n1","n2"]}"#);
     assert_key_format(&sent_key(&seen[0]));
     assert_eq!(seen[1].method, "POST");
-    assert_eq!(seen[1].path_and_query, "/api/v1/inbox/read");
+    assert_eq!(seen[1].path_and_query, "/api/inbox/mark-read");
     assert_eq!(seen[1].body, br#"{"all":true}"#);
     assert_key_format(&sent_key(&seen[1]));
 }

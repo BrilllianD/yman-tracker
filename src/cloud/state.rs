@@ -3,8 +3,8 @@
 //! One `GET /api/projects/state/get` answers `state_md`; this module prints it
 //! as git mode prints `.yman/state.md`, adding the newline git mode's file
 //! always carries, and says the same note when there is no state yet.
-//! `state set` is one `PUT` with the trimmed text and prints `state updated`;
-//! the server adds nothing back, so no newline is sent.
+//! `state set` is one `/api/projects/state/update` with the trimmed text and
+//! prints `state updated`; the server adds nothing back, so no newline is sent.
 
 use crate::cli::{StateAction, StateArgs, StateSetArgs};
 use crate::cloud::Target;
@@ -13,7 +13,6 @@ use crate::cloud::wire;
 use crate::commands;
 use anyhow::{Result, bail};
 use serde::de::IgnoredAny;
-use ureq::http::Method;
 
 pub fn run(target: &Target, a: StateArgs) -> Result<()> {
     match a.action {
@@ -51,10 +50,12 @@ fn set(target: &Target, a: StateSetArgs) -> Result<()> {
     }
     let client = Client::new(target)?;
     let _: IgnoredAny = client.send(
-        Method::PUT,
-        &client.project("/state"),
-        &wire::NewState {
-            state_md: text.to_string(),
+        "/projects/state/update",
+        &wire::InProject {
+            project: &target.project,
+            body: wire::NewState {
+                state_md: text.to_string(),
+            },
         },
     )?;
     println!("state updated");

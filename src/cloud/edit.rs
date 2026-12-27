@@ -1,14 +1,15 @@
 //! `yman edit` in cloud mode (cloud §6.2, api §8.3): read the task, open the
-//! editor on a rendered `t.md`, then one `PATCH` carrying only what changed.
+//! editor on a rendered `t.md`, then one `/api/tasks/update` carrying only
+//! what changed.
 //!
 //! From the moment the temp file exists, every failure keeps it and names it
 //! on stderr before the original error, so exit codes and pinned messages
 //! survive. The body is guarded by `base_rev`; a server that answers
-//! `409 body_conflict` applies nothing, and the user's text stays on disk.
+//! `409 tasks.body_conflict` applies nothing, and the user's text stays on disk.
 
 use crate::cli::IdArgs;
 use crate::cloud::Target;
-use crate::cloud::client::{self, BodyConflict, Client};
+use crate::cloud::client::{BodyConflict, Client};
 use crate::cloud::wire;
 use crate::commands::comment::TempFile;
 use crate::commands::editor;
@@ -16,7 +17,6 @@ use crate::errors::NotFound;
 use crate::task;
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
-use ureq::http::Method;
 
 /// The detail fields `edit` reads (api §16.2). `wire::Detail` carries no
 /// `rev`, and requiring one there would break `show`, `rm` and `attach`.
@@ -29,7 +29,7 @@ struct Editable {
     rev: i64,
 }
 
-/// The body of the one `PATCH` (api §8.3): each field only when it changed,
+/// The patch of the one update (api §8.3): each field only when it changed,
 /// `base_rev` exactly when `body_md` is sent.
 #[derive(Serialize, Default)]
 struct EditPatch {
@@ -51,8 +51,7 @@ pub(super) fn run(target: &Target, a: IdArgs) -> Result<()> {
     // Resolve first: a refused editor must cost no request and create no file.
     editor::resolve_editor(&instead)?;
     let client = Client::new(target)?;
-    let path = client.project(&format!("/tasks/{}", client::encode(&a.id)));
-    let read: Editable = client.get_task(&a.id, &path, &[])?;
+    let read: Editable = client.read_task("/tasks/get", &a.id, &[])?;
     if let Some(note) = wire::moved_note(&a.id, &target.project, &read.project_key, &read.local_id)
     {
         eprintln!("{note}");
@@ -94,7 +93,12 @@ pub(super) fn run(target: &Target, a: IdArgs) -> Result<()> {
         base_rev: body_changed.then_some(read.rev),
     };
 
-    let answer: wire::Patched = match client.send(Method::PATCH, &path, &patch) {
+    let body = wire::OnTask {
+        task: &a.id,
+        project: &target.project,
+        body: &patch,
+    };
+    let answer: wire::Patched = match client.send("/tasks/update", &body) {
         Ok(answer) => answer,
         Err(e) => {
             let e = if e.downcast_ref::<BodyConflict>().is_some() {

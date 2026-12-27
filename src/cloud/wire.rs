@@ -16,7 +16,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
 
-/// `GET /api/server/meta`; `attach` reads it from `GET /api/v1/meta`.
+/// `GET /api/server/meta`.
 #[derive(Deserialize)]
 pub(super) struct Meta {
     pub(super) server_version: String,
@@ -25,7 +25,7 @@ pub(super) struct Meta {
     pub(super) max_upload_bytes: Option<u64>,
 }
 
-/// `GET /api/auth/me`; the writes read it from `GET /api/v1/auth/me`.
+/// `GET /api/auth/me`.
 /// `pub(super)` for `login`, which needs only the handle.
 #[derive(Deserialize)]
 pub(super) struct Me {
@@ -63,7 +63,27 @@ pub(super) fn print_notes(notes: &[Note]) {
     }
 }
 
-/// The body of `POST /projects/<KEY>/tasks` (api §8.1, §8.2). Each field is
+/// The body of a write about one task: the id as typed, the configured
+/// project, then the fields of `body`.
+#[derive(Serialize)]
+pub(super) struct OnTask<'a, B> {
+    pub(super) task: &'a str,
+    pub(super) project: &'a str,
+    #[serde(flatten)]
+    pub(super) body: B,
+}
+
+/// The body of a write about the configured project: its key, then the fields
+/// of `body`.
+#[derive(Serialize)]
+pub(super) struct InProject<'a, B> {
+    pub(super) project: &'a str,
+    #[serde(flatten)]
+    pub(super) body: B,
+}
+
+/// The fields of `/api/tasks/create` (api §8.1) and of
+/// `/api/tasks/create-from-sections` (api §8.2). Each field is
 /// sent only when set, so the server applies its own defaults; `title` is
 /// absent in `--sections` mode and `sections` absent otherwise.
 #[derive(Serialize)]
@@ -122,7 +142,7 @@ impl Created {
     }
 }
 
-/// The body of `PATCH /projects/<KEY>/tasks/<id>` (api §8.3). Each field is
+/// The fields of `/api/tasks/update` (api §8.3). Each field is
 /// sent only when set; `assignee: Some(None)` is the explicit `null` that
 /// clears it. Lists apply as a set: the server adds before it removes.
 #[derive(Serialize, Default)]
@@ -157,7 +177,7 @@ pub(super) struct TaskPatch {
     pub(super) comment: Option<String>,
 }
 
-/// `201 {task, notes}` of one `add`.
+/// `{task, notes}` of one `add`.
 #[derive(Deserialize)]
 pub(super) struct Added {
     pub(super) task: Created,
@@ -165,16 +185,16 @@ pub(super) struct Added {
     pub(super) notes: Vec<Note>,
 }
 
-/// `201 {tasks, notes}` of an `add --sections`.
+/// `{items, notes}` of an `add --sections`.
 #[derive(Deserialize)]
 pub(super) struct AddedAll {
-    pub(super) tasks: Vec<Created>,
+    pub(super) items: Vec<Created>,
     #[serde(default)]
     pub(super) notes: Vec<Note>,
 }
 
-/// The answer of one `PATCH` (api §8.3): the task as it now is, the changed
-/// fields as `[old, new]` pairs, whether a comment was added, and the notes.
+/// The answer of one update or verb (api §8.3): the task as it now is, the
+/// changed fields as `[old, new]` pairs, whether a comment was added, and the notes.
 /// `changes` and `commented` are required: a missing one is an
 /// `unexpected answer`, never `no changes`.
 #[derive(Deserialize)]
@@ -186,24 +206,21 @@ pub(super) struct Patched {
     pub(super) notes: Vec<Note>,
 }
 
-/// The body of `POST /projects/<KEY>/tasks/<id>/<verb>` (api §8.3): `{}` or
-/// `{"comment":"x"}`.
+/// The fields of `/api/tasks/<verb>` (api §8.3): none, or `comment`.
 #[derive(Serialize)]
 pub(super) struct VerbBody {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) comment: Option<String>,
 }
 
-/// The body of `POST /projects/<KEY>/tasks/<id>/comments` (api §8.6): exactly
-/// `{"body_md":"<text>"}`. No id is sent; the `Idempotency-Key` covers the
-/// retry.
+/// The field of `/api/tasks/comments/create` (api §8.6): `body_md`. No comment
+/// id is sent; the `Idempotency-Key` covers the retry.
 #[derive(Serialize)]
 pub(super) struct NewComment {
     pub(super) body_md: String,
 }
 
-/// The answer of `DELETE /projects/<KEY>/tasks/<id>` (api §8.7): the notes,
-/// nothing else.
+/// The answer of `/api/tasks/delete` (api §8.7): the notes, nothing else.
 #[derive(Deserialize)]
 pub(super) struct Removed {
     #[serde(default)]
@@ -275,42 +292,57 @@ pub(super) struct EventRow {
 /// request order, then the notes.
 #[derive(Deserialize)]
 pub(super) struct Uploaded {
-    pub(super) attachments: Vec<Attachment>,
+    pub(super) items: Vec<Attachment>,
     #[serde(default)]
     pub(super) notes: Vec<Note>,
 }
 
-/// The body of `POST /projects/<KEY>/tags/rename` (api §8): exactly
-/// `{"from":"<old>","to":"<new>"}`.
+/// The field of `/api/tasks/attachments/delete` beside the task: the stored
+/// name.
+#[derive(Serialize)]
+pub(super) struct AttachmentName<'a> {
+    pub(super) name: &'a str,
+}
+
+/// The fields of `/api/projects/tags/rename` (api §8): `from` and `to`.
 #[derive(Serialize)]
 pub(super) struct TagRename {
     pub(super) from: String,
     pub(super) to: String,
 }
 
-/// The body of `POST /projects/<KEY>/tags/remove` (api §8): exactly
-/// `{"tag":"<tag>"}`.
+/// The field of `/api/projects/tags/remove` (api §8): `tag`.
 #[derive(Serialize)]
 pub(super) struct TagRemove {
     pub(super) tag: String,
 }
 
-/// The answer of a tag edit (api §8): the number of tasks the server changed;
-/// `0` means it wrote nothing.
+/// The answer of a tag removal (api §8): the number of tasks the server
+/// changed, `0` when it wrote nothing, and their local ids; a task without one
+/// is counted and not listed.
 #[derive(Deserialize)]
 pub(super) struct TagsEdited {
     pub(super) tasks: usize,
+    pub(super) items: Vec<String>,
 }
 
-/// The body of `PUT /projects/<KEY>/state` (api §8): exactly
-/// `{"state_md":"<text>"}`, the trimmed text with no newline added. The answer
-/// is read as `IgnoredAny`.
+/// The answer of a tag rename: as [`TagsEdited`], with the ids of `items`
+/// whose task carried the new tag before the rename.
+#[derive(Deserialize)]
+pub(super) struct TagsRenamed {
+    pub(super) tasks: usize,
+    pub(super) items: Vec<String>,
+    pub(super) already_tagged: Vec<String>,
+}
+
+/// The field of `/api/projects/state/update` (api §8): `state_md`, the trimmed
+/// text with no newline added. The answer is read as `IgnoredAny`.
 #[derive(Serialize)]
 pub(super) struct NewState {
     pub(super) state_md: String,
 }
 
-/// The body of `POST /projects/<KEY>/tasks/bulk` (api §8.4). Fields in the
+/// The fields of `/api/tasks/bulk` (api §8.4). Fields in the
 /// server's order; `atomic` is always written, because the server's default
 /// is `true`.
 #[derive(Serialize)]
@@ -324,7 +356,7 @@ pub(super) struct Bulk {
     pub(super) atomic: bool,
 }
 
-/// The `set` of a bulk `move` or `prio`: the plain `PATCH` fields a bulk can
+/// The `set` of a bulk `move` or `prio`: the update fields a bulk can
 /// carry (api §8.4).
 #[derive(Serialize)]
 pub(super) struct BulkSet {
@@ -339,7 +371,7 @@ pub(super) struct BulkSet {
 /// stopped the run.
 #[derive(Deserialize)]
 pub(super) struct BulkDone {
-    pub(super) tasks: Vec<Created>,
+    pub(super) items: Vec<Created>,
     pub(super) changes: Vec<serde_json::Map<String, serde_json::Value>>,
     #[serde(default)]
     pub(super) notes: Vec<Note>,
@@ -347,8 +379,8 @@ pub(super) struct BulkDone {
     pub(super) failed: Option<Failed>,
 }
 
-/// The error a bulk write stopped on. The server's sibling `task` field is
-/// not read: the error's message already names the reference.
+/// The error a bulk write stopped on, a whole error object. The server's
+/// sibling `task` field is not read: the error's parameters name the reference.
 #[derive(Deserialize)]
 pub(super) struct Failed {
     pub(super) error: serde_json::Value,
@@ -526,8 +558,7 @@ pub(super) struct Step {
     pub(super) waits_on: Vec<String>,
 }
 
-/// `GET /api/tasks/get` and `get-many`; `cat` and the writes read it from
-/// `GET /api/v1/projects/<KEY>/tasks/<id>` (api §16.2): one task as the server
+/// `GET /api/tasks/get` and `get-many` (api §16.2): one task as the server
 /// stores it. `rev`, `relations`, `watching` and the other list-row fields
 /// `show` does not print are ignored, as api §16 allows.
 #[derive(Deserialize)]
@@ -585,8 +616,7 @@ pub(super) struct Attachment {
     pub(super) added_by_raw: Option<String>,
 }
 
-/// `GET /api/projects/tags/list`, and `GET /api/v1/projects/<KEY>/tags` for
-/// `tags rename` and `tags rm`: one folded tag and the tasks carrying it, in
+/// `GET /api/projects/tags/list`: one folded tag and the tasks carrying it, in
 /// the order the server sends (already folded and sorted).
 #[derive(Deserialize)]
 pub(super) struct TagCount {
@@ -615,9 +645,8 @@ pub(super) struct Details {
     pub(super) missing: Vec<String>,
 }
 
-/// One actor of `GET /api/actors/list?disabled=true`, which `set` reads from
-/// `GET /api/v1/actors?disabled=true` (api §11): only the uuid and the handle
-/// are kept, to name the uuids a task carries.
+/// One actor of `GET /api/actors/list?disabled=true` (api §11): only the uuid
+/// and the handle are kept, to name the uuids a task carries.
 #[derive(Deserialize)]
 pub(super) struct ActorRef {
     pub(super) id: String,
@@ -774,7 +803,7 @@ mod tests {
     #[test]
     fn an_upload_answer_keeps_the_attachment_order() {
         let answer: Uploaded = serde_json::from_str(
-            r#"{"attachments":[
+            r#"{"items":[
                 {"id":"a1","task_id":"t","name":"one.bin","size":3,
                  "mime":"application/octet-stream","sha256":"00",
                  "added_at":"2026-11-24T09:00:00Z","added_by":null,
@@ -786,13 +815,10 @@ mod tests {
                 "notes":[{"level":"warning","message":"m"}]}"#,
         )
         .unwrap();
-        let names: Vec<&str> = answer.attachments.iter().map(|a| a.name.as_str()).collect();
+        let names: Vec<&str> = answer.items.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["one.bin", "two.txt"]);
-        assert_eq!(
-            format_ts(&answer.attachments[0].added_at),
-            "2026-11-24T09:00:00Z"
-        );
-        assert_eq!(answer.attachments[0].added_by_raw.as_deref(), Some("alice"));
+        assert_eq!(format_ts(&answer.items[0].added_at), "2026-11-24T09:00:00Z");
+        assert_eq!(answer.items[0].added_by_raw.as_deref(), Some("alice"));
         assert_eq!(answer.notes.len(), 1);
         assert_eq!(answer.notes[0].message, "m");
     }
@@ -1012,9 +1038,49 @@ mod tests {
     }
 
     #[test]
-    fn a_tags_edited_answer_is_the_count() {
-        let answer: TagsEdited = serde_json::from_str(r#"{"tasks":3}"#).unwrap();
-        assert_eq!(answer.tasks, 3);
+    fn a_tag_edit_answer_needs_every_field() {
+        let removed: TagsEdited = serde_json::from_str(r#"{"tasks":3,"items":["1"]}"#).unwrap();
+        assert_eq!((removed.tasks, removed.items.len()), (3, 1));
+        for missing in [r#"{"tasks":0}"#, r#"{"items":[]}"#] {
+            assert!(
+                serde_json::from_str::<TagsEdited>(missing).is_err(),
+                "{missing}"
+            );
+        }
+        for missing in [
+            r#"{"items":[],"already_tagged":[]}"#,
+            r#"{"tasks":0,"already_tagged":[]}"#,
+            r#"{"tasks":0,"items":[]}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<TagsRenamed>(missing).is_err(),
+                "{missing}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_write_body_puts_the_task_and_project_first() {
+        let on_task = OnTask {
+            task: "14",
+            project: "LGT",
+            body: &TaskPatch {
+                assignee: Some(None),
+                ..TaskPatch::default()
+            },
+        };
+        assert_eq!(
+            serde_json::to_string(&on_task).unwrap(),
+            r#"{"task":"14","project":"LGT","assignee":null}"#
+        );
+        let empty = InProject {
+            project: "LGT",
+            body: serde_json::Map::new(),
+        };
+        assert_eq!(
+            serde_json::to_string(&empty).unwrap(),
+            r#"{"project":"LGT"}"#
+        );
     }
 
     #[test]
@@ -1150,25 +1216,25 @@ mod tests {
     #[test]
     fn a_bulk_answer_parses_with_and_without_a_failure() {
         let ok: BulkDone = serde_json::from_str(
-            r#"{"tasks":[{"local_id":"1"}],"changes":[{"status":["todo","done"]}],
+            r#"{"items":[{"local_id":"1"}],"changes":[{"status":["todo","done"]}],
                 "notes":[],"failed":null}"#,
         )
         .unwrap();
-        assert_eq!(ok.tasks.len(), 1);
+        assert_eq!(ok.items.len(), 1);
         assert_eq!(ok.changes[0]["status"][1], "done");
         assert!(ok.notes.is_empty());
         assert!(ok.failed.is_none());
 
         let stopped: BulkDone = serde_json::from_str(
-            r#"{"tasks":[{"local_id":"1"}],"changes":[{}],
+            r#"{"items":[{"local_id":"1"}],"changes":[{}],
                 "notes":[{"level":"note","message":"m"}],
-                "failed":{"task":"99","error":{"code":"task_not_found",
-                    "message":"task 99 not found","details":{"ref":"99","task":"99"}}}}"#,
+                "failed":{"task":"99","error":{"code":"tasks.task_not_found",
+                    "params":{"ref":"99"},"errors":[],"detail":"d","request_id":"r"}}}"#,
         )
         .unwrap();
         assert_eq!(
             stopped.failed.as_ref().unwrap().error["code"],
-            "task_not_found"
+            "tasks.task_not_found"
         );
         assert_eq!(stopped.notes[0].message, "m");
     }
@@ -1176,7 +1242,7 @@ mod tests {
     #[test]
     fn a_bulk_answer_needs_its_changes() {
         assert!(
-            serde_json::from_str::<BulkDone>(r#"{"tasks":[],"notes":[],"failed":null}"#).is_err()
+            serde_json::from_str::<BulkDone>(r#"{"items":[],"notes":[],"failed":null}"#).is_err()
         );
     }
 }

@@ -227,12 +227,10 @@ commit.
 | the merge `claim` made gave the id to another task | `nothing claimed: task <old> is now <new>; run: yman claim <new>` |
 | `claim` could not drop its unpublished commit | `the claim was not published and could not be dropped; run: yman sync: <why>` |
 | the cloud server cannot be reached: connection refused, reset or failed, host not found, or a timeout (after the one retry) | `cannot reach <url>: <why>` — exit 5; `<why>` is the transport reason, and names the proxy as `(proxy <host>:<port>)` when one is in use |
-| the cloud server answers `5xx` (never retried) | `<url> failed (<status>): <message>`, or `<url> failed (<status>)` when the body is not the error envelope (a proxy's HTML page is not printed) — exit 5 |
-| the cloud server answers `413` with a body that is not the error envelope | `<url> refused the request as too large (413)` — exit 1; with the envelope the server's own `payload too large, at most <n> bytes` is printed instead |
+| the cloud server answers `413` with a body that is not an error object | `<url> refused the request as too large (413)` — exit 1; with the error object the `request.payload_too_large` row under [Cloud refusals](#cloud-refusals) applies |
 | cloud `attach` with a body over 1 MiB and a file over the server's limit | `cannot attach <path>: <len> bytes is over the server's limit of <max> bytes` — exit 1, before any upload; the first such file in argument order is named |
 | cloud `attach` with a body more than 64 KiB over the server's limit | `cannot attach these files together: they exceed the server's limit of <max> bytes; attach them one at a time` — exit 1, before any upload |
 | a TLS certificate or handshake failure | `cannot reach <url>: <why>` — exit 1 |
-| the cloud server answers `401` | `not authenticated at <url>; set YMAN_TOKEN or run: yman login` — exit 1 |
 | no token in `YMAN_TOKEN` or the credentials file | `no token for <url>; set YMAN_TOKEN or run: yman login` — exit 1, sent before any request |
 | the credentials file has a bit of `0o077` set | `<path> is readable by others; run: chmod 600 <path>` — exit 1; Unix only, any of the bits `0o077`, checked before the file is read |
 | `yman login` in git mode | `yman login needs cloud mode; git mode uses no token` — exit 1, `--logout` included |
@@ -244,26 +242,17 @@ commit.
 | the credentials file cannot be read (metadata or read failure other than not-found) | `cannot read <path>: <io error>` — exit 1 |
 | the credentials file is not valid TOML | `invalid <path>: <first line of the TOML error>: <message>` — exit 1; the same folded line as `.yman.toml` |
 | a credentials entry for the url is not a table, or its `token` is not a string | `invalid <path>: token for <url> must be a string` — exit 1 |
-| `403` with reason `token_projects` | `this token has no access to project <KEY>` — exit 1 |
-| `403` with reason `level`, carrying `level` and `required` | `you have <level> access to project <KEY>; this needs <required>` — exit 1 |
-| `404 project_not_found` (also a project the token cannot see) | `no project <KEY> at <url>; check .yman.toml` — exit 1 |
-| `409 project_archived` | `project <KEY> is archived` — exit 1 |
-| `409 git_project` | `project <KEY> is mirrored from git; use git mode in its repository` — exit 1 |
-| `426 client_too_old` with `minimum` | `yman <version> is too old for <url> (needs <minimum> or newer)` — exit 1 |
-| `429 rate_limited` with `retry_after_secs` over 10, or on the second answer | `too many requests to <url>; retry in <n> s` — exit 1 |
-| a `2xx` body the client cannot parse, a `3xx` answer (never followed), or any other non-`2xx` answer that is not the error envelope | `unexpected answer from <url>; the server may be newer than this yman` — exit 1 |
-| any other server error code, or a row above missing its detail key | the server's `message` — exit 1 |
-| `404 task_not_found` | `task <sent id> not found` — exit 4, decided by the error code, never by the status |
+| a `2xx` body the client cannot parse, a `3xx` answer (never followed), or any other non-`2xx` answer that is not an error object and has no row under [Cloud refusals](#cloud-refusals) | `unexpected answer from <url>; the server may be newer than this yman` — exit 1 |
 
-### Cloud refusals: `status`, `init`, `login` and the read commands
+### Cloud refusals
 
-`status`, `init`, `login`, `ls`, `show`, `plan`, `log`, `tags` (the listing), `state` (printing) and
-`inbox` (listing) use the server's `/api/<context>` addresses, where a refusal is a code with
-parameters and `yman` words the message. The other cloud commands, `cat`, `inbox read`,
-`tags rename`, `tags rm`, `state set` and every other write among them, still use `/api/v1` and print
-the rows above. Common to both are the rows for a server that cannot be reached, a TLS failure, a `413`
-without an error object and an answer `yman` cannot parse or a `3xx`. Every text from the server is
-folded into one line. Exit 1 unless the row says otherwise.
+Every cloud command uses the server's `/api/<context>` addresses, where a refusal is a code with
+parameters and `yman` words the message. The rows for a server that cannot be reached, a TLS failure,
+a `413` without an error object and an answer `yman` cannot parse or a `3xx` are in the table above.
+Every text from the server is folded into one line. A `tags rename`, `tags rm`, `done`, `cancel`,
+`mv` or `prio` that the server refuses prints these rows too; a bulk that stops prints the lines of
+the tasks already changed, then the row for the one that failed, with its exit code. Exit 1 unless
+the row says otherwise.
 
 | Answer | Message |
 |---|---|

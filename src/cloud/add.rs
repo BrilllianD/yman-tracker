@@ -1,6 +1,6 @@
-//! `yman add` in cloud mode (cloud §6.2): one `POST /projects/<KEY>/tasks`,
-//! then one `added <id>  <dir>` line per created task on stdout and each note
-//! on stderr.
+//! `yman add` in cloud mode (cloud §6.2): one `/api/tasks/create`, or
+//! `/api/tasks/create-from-sections`, then one `added <id>  <dir>` line per
+//! created task on stdout and each note on stderr.
 //!
 //! Every pure refusal of git mode that needs no config runs first, before a
 //! client is built and before any request. Status roles, unknown related ids
@@ -18,7 +18,6 @@ use crate::sections;
 use crate::tags;
 use crate::task::{self, TaskType};
 use anyhow::{Result, anyhow};
-use ureq::http::Method;
 
 pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
     let title = a.title.as_deref().map(task::clean_title).transpose()?;
@@ -74,7 +73,6 @@ pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
         editor::resolve_editor("-m / --body-file")?;
     }
     let client = Client::new(target)?;
-    let path = client.project("/tasks");
     let mut tmp = None;
     if a.edit {
         let title = new
@@ -87,13 +85,23 @@ pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
         tmp = Some(file);
     }
     if sections_mode {
-        let answer: wire::AddedAll = client.send(Method::POST, &path, &new)?;
-        for created in &answer.tasks {
+        let answer: wire::AddedAll = client.send(
+            "/tasks/create-from-sections",
+            &wire::InProject {
+                project: &target.project,
+                body: &new,
+            },
+        )?;
+        for created in &answer.items {
             print_added(target, created);
         }
         wire::print_notes(&answer.notes);
     } else {
-        let answer: wire::Added = match client.send(Method::POST, &path, &new) {
+        let body = wire::InProject {
+            project: &target.project,
+            body: &new,
+        };
+        let answer: wire::Added = match client.send("/tasks/create", &body) {
             Ok(answer) => answer,
             Err(e) => {
                 return Err(match tmp {

@@ -1,5 +1,5 @@
-//! `yman set` in cloud mode (cloud §6.2, api §8.3): one `PATCH` per call, the
-//! change lines of git mode built from the answer's `changes`, and the
+//! `yman set` in cloud mode (cloud §6.2, api §8.3): one `/api/tasks/update` per
+//! call, the change lines of git mode built from the answer's `changes`, and the
 //! server's notes.
 //!
 //! Every pure refusal of git mode that needs no project config runs before a
@@ -9,7 +9,7 @@
 
 use crate::cli::SetArgs;
 use crate::cloud::Target;
-use crate::cloud::client::{self, Client};
+use crate::cloud::client::Client;
 use crate::cloud::wire;
 use crate::commands;
 use crate::errors::NotFound;
@@ -18,7 +18,6 @@ use crate::task::{self, TaskType};
 use anyhow::{Result, bail};
 use serde_json::Value;
 use std::collections::HashMap;
-use ureq::http::Method;
 
 pub(super) fn run(target: &Target, a: SetArgs) -> Result<()> {
     // An empty id names no folder either; git's `find` reports it through the
@@ -76,16 +75,23 @@ pub(super) fn run(target: &Target, a: SetArgs) -> Result<()> {
     // the actor list read. It comes before the write: a read that failed after
     // an applied write would report an error for a change already made.
     let actors = if assignee_given {
-        let list: Vec<wire::ActorRef> =
-            client.get("/actors", &[("disabled", "true".to_string())])?;
-        list.into_iter()
+        let list: wire::Items<wire::ActorRef> =
+            client.read("/actors/list", &[("disabled", "true".to_string())])?;
+        list.items
+            .into_iter()
             .map(|actor| (actor.id, actor.handle))
             .collect()
     } else {
         HashMap::new()
     };
-    let path = client.project(&format!("/tasks/{}", client::encode(&a.id)));
-    let answer: wire::Patched = client.send(Method::PATCH, &path, &patch)?;
+    let answer: wire::Patched = client.send(
+        "/tasks/update",
+        &wire::OnTask {
+            task: &a.id,
+            project: &target.project,
+            body: patch,
+        },
+    )?;
     print_patched(target, &a.id, &answer, &actors);
     Ok(())
 }

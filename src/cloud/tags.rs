@@ -3,9 +3,8 @@
 //! One `GET /api/projects/tags/list` answers the tags the server has already
 //! folded and sorted; this module maps it to the git-mode count pairs
 //! in that order and calls the git printer. `rename` and `rm` are one `POST`
-//! each; the server answers only how many tasks it changed, so the command
-//! prints one summary line instead of git mode's per-task lines until the
-//! server reports the changed tasks (server yman #103).
+//! each; the answer names the changed tasks, and each gets git mode's line, in
+//! the server's order.
 
 use crate::cli::{TagRenameArgs, TagRmArgs, TagsAction, TagsArgs};
 use crate::cloud::Target;
@@ -15,7 +14,6 @@ use crate::commands;
 use crate::commands::tags;
 use crate::tags as values;
 use anyhow::Result;
-use ureq::http::Method;
 
 pub fn run(target: &Target, a: TagsArgs) -> Result<()> {
     match a.action {
@@ -48,18 +46,27 @@ fn rename(target: &Target, a: TagRenameArgs) -> Result<()> {
         return Ok(());
     }
     let client = Client::new(target)?;
-    let answer: wire::TagsEdited = client.send(
-        Method::POST,
-        &client.project("/tags/rename"),
-        &wire::TagRename {
-            from: old.clone(),
-            to: new.clone(),
+    let answer: wire::TagsRenamed = client.send(
+        "/projects/tags/rename",
+        &wire::InProject {
+            project: &target.project,
+            body: wire::TagRename {
+                from: old.clone(),
+                to: new.clone(),
+            },
         },
     )?;
     if answer.tasks == 0 {
         println!("no changes");
     } else {
-        println!("renamed tag {old} to {new} on {}", tasks(answer.tasks));
+        for id in &answer.items {
+            // A task that had `new` already only loses `old`.
+            if answer.already_tagged.contains(id) {
+                println!("{id}: tags -{old}");
+            } else {
+                println!("{id}: tags +{new} -{old}");
+            }
+        }
     }
     Ok(())
 }
@@ -70,8 +77,12 @@ fn remove(target: &Target, a: TagRmArgs) -> Result<()> {
     if !a.force {
         // Asked only once the count is known, as git mode does: confirming a
         // removal without knowing it touches forty tasks is not consent.
-        let counts: Vec<wire::TagCount> = client.get(&client.project("/tags"), &[])?;
+        let counts: wire::Items<wire::TagCount> = client.read(
+            "/projects/tags/list",
+            &[("project", target.project.clone())],
+        )?;
         let n = counts
+            .items
             .iter()
             .find(|count| count.tag == tag)
             .map_or(0, |count| count.tasks);
@@ -82,14 +93,18 @@ fn remove(target: &Target, a: TagRmArgs) -> Result<()> {
         commands::confirm_remove(&format!("remove tag \"{tag}\" from {}?", tasks(n)))?;
     }
     let answer: wire::TagsEdited = client.send(
-        Method::POST,
-        &client.project("/tags/remove"),
-        &wire::TagRemove { tag: tag.clone() },
+        "/projects/tags/remove",
+        &wire::InProject {
+            project: &target.project,
+            body: wire::TagRemove { tag: tag.clone() },
+        },
     )?;
     if answer.tasks == 0 {
         println!("no changes");
     } else {
-        println!("removed tag {tag} from {}", tasks(answer.tasks));
+        for id in &answer.items {
+            println!("{id}: tags -{tag}");
+        }
     }
     Ok(())
 }
@@ -108,7 +123,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_summary_counts_one_task_out() {
+    fn the_prompt_counts_one_task_out() {
         assert_eq!(tasks(1), "1 task");
         assert_eq!(tasks(2), "2 tasks");
         assert_eq!(tasks(0), "0 tasks");

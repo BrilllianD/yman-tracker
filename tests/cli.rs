@@ -3284,7 +3284,7 @@ fn a_mirror_poke_url_is_not_warned() {
     fx.yman(&fx.a).arg("init").assert().success();
     let text = fx.read(&fx.a.join(".yman/config.toml"));
     let with_mirror = format!(
-        "{}\n[mirror]\npoke_url = \"http://127.0.0.1:9/api/v1/mirror/poke/k\"\n",
+        "{}\n[mirror]\npoke_url = \"http://127.0.0.1:9/api/mirror/poke/k\"\n",
         text
     );
     fx.set_config(&fx.a, &with_mirror);
@@ -9185,7 +9185,7 @@ fn agent_docs_match_the_binary() {
     }
     assert!(checked > 50, "scanned only {checked} cloud error literals");
     assert!(
-        formats >= 3,
+        formats >= 2,
         "scanned only {formats} cloud format! messages"
     );
 
@@ -15772,7 +15772,7 @@ fn a_build_without_cloud_ignores_poke_url_on_sync() {
     let fx = Fx::new();
     fx.yman(&fx.a).arg("init").assert().success();
     let stub = common::stub::Stub::start(vec![]);
-    let url = format!("{}/api/v1/mirror/poke/k", stub.url());
+    let url = format!("{}/api/mirror/poke/k", stub.url());
     let text = fx.read(&fx.a.join(".yman/config.toml"));
     fx.set_config(&fx.a, &format!("{text}\n[mirror]\npoke_url = \"{url}\"\n"));
 

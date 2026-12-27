@@ -1108,7 +1108,7 @@ mod tests {
     #[test]
     fn a_mirror_poke_url_is_a_known_key() {
         let text = format!(
-            "{}\n[mirror]\npoke_url = \"http://127.0.0.1:9/api/v1/mirror/poke/k\"\n",
+            "{}\n[mirror]\npoke_url = \"http://127.0.0.1:9/api/mirror/poke/k\"\n",
             base()
         );
         assert!(Config::parse(&text).unwrap().unknown.is_empty());
@@ -1116,7 +1116,7 @@ mod tests {
 
     #[test]
     fn a_mirror_poke_url_is_read() {
-        let url = " HTTP://127.0.0.1:9/api/v1/Mirror/poke/Key ";
+        let url = " HTTP://127.0.0.1:9/api/Mirror/poke/Key ";
         let text = format!("{}\n[mirror]\npoke_url = \"{url}\"\n", base());
         let cfg = Config::parse(&text).unwrap();
         assert_eq!(cfg.mirror_poke_url.as_deref(), Some(url));
@@ -1141,7 +1141,7 @@ mod tests {
     #[test]
     fn another_key_under_mirror_is_still_unknown() {
         let text = format!(
-            "{}\n[mirror]\npoke_url = \"http://127.0.0.1:9/api/v1/mirror/poke/k\"\npoke = 1\n",
+            "{}\n[mirror]\npoke_url = \"http://127.0.0.1:9/api/mirror/poke/k\"\npoke = 1\n",
             base()
         );
         assert_eq!(Config::parse(&text).unwrap().unknown, ["mirror.poke"]);

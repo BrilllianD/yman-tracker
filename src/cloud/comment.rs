@@ -1,5 +1,5 @@
-//! `yman comment` in cloud mode (cloud §6.2, api §8.6): one `POST` to the
-//! task's comments, then `commented on <id>`.
+//! `yman comment` in cloud mode (cloud §6.2, api §8.6): one
+//! `/api/tasks/comments/create`, then `commented on <id>`.
 //!
 //! The `-e` path reads the task first, so an unknown id exits 4 before the
 //! editor opens, then writes the editor's text from a temp file into the
@@ -8,7 +8,7 @@
 
 use crate::cli::CommentArgs;
 use crate::cloud::Target;
-use crate::cloud::client::{self, Client};
+use crate::cloud::client::Client;
 use crate::cloud::edit;
 use crate::cloud::wire;
 use crate::commands::comment::TempFile;
@@ -17,7 +17,6 @@ use crate::errors::NotFound;
 use anyhow::{Result, anyhow, bail};
 use serde::de::IgnoredAny;
 use std::io::{ErrorKind, IsTerminal, Read};
-use ureq::http::Method;
 
 pub(super) fn run(target: &Target, a: CommentArgs) -> Result<()> {
     if a.id.is_empty() {
@@ -28,14 +27,10 @@ pub(super) fn run(target: &Target, a: CommentArgs) -> Result<()> {
         // file.
         editor::resolve_editor("-m")?;
         let client = Client::new(target)?;
-        let detail = client.project(&format!("/tasks/{}", client::encode(&a.id)));
-        let _: IgnoredAny = client.get_task(&a.id, &detail, &[])?;
+        let _: IgnoredAny = client.read_task("/tasks/get", &a.id, &[])?;
         let (tmp, raw) = from_editor(&a.id)?;
         let body_md = text(Some(raw))?;
-        let path = client.project(&format!("/tasks/{}/comments", client::encode(&a.id)));
-        if let Err(e) =
-            client.send::<_, IgnoredAny>(Method::POST, &path, &wire::NewComment { body_md })
-        {
+        if let Err(e) = post(&client, target, &a.id, body_md) {
             return Err(edit::kept(tmp, e));
         }
         println!("commented on {}", a.id);
@@ -44,9 +39,21 @@ pub(super) fn run(target: &Target, a: CommentArgs) -> Result<()> {
     }
     let body_md = text(a.message)?;
     let client = Client::new(target)?;
-    let path = client.project(&format!("/tasks/{}/comments", client::encode(&a.id)));
-    let _: IgnoredAny = client.send(Method::POST, &path, &wire::NewComment { body_md })?;
+    post(&client, target, &a.id, body_md)?;
     println!("commented on {}", a.id);
+    Ok(())
+}
+
+/// The one write of a comment; its answer is not read.
+fn post(client: &Client, target: &Target, id: &str, body_md: String) -> Result<()> {
+    let _: IgnoredAny = client.send(
+        "/tasks/comments/create",
+        &wire::OnTask {
+            task: id,
+            project: &target.project,
+            body: wire::NewComment { body_md },
+        },
+    )?;
     Ok(())
 }
 

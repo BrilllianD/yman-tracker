@@ -1,5 +1,5 @@
 //! `yman inbox` in cloud mode (api §18): one `GET /api/inbox/list` for the
-//! listing, one `POST /api/v1/inbox/read` for `read`.
+//! listing, one `POST /api/inbox/mark-read` for `read`.
 //!
 //! The listing is one page, newest first: the query asks for the unread ones
 //! unless `--all`, and for `limit=N` when `-n` is given. Text mode prints one
@@ -17,7 +17,6 @@ use anyhow::{Result, anyhow};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use ureq::http::Method;
 
 /// `GET /api/inbox/list`: one page, the unread count of every project the token can
 /// see, and the id to continue below (`next`, printed only in `--json`).
@@ -43,7 +42,7 @@ struct Item {
     event: serde_json::Map<String, Value>,
 }
 
-/// `POST /inbox/read`: exactly one of the two, as api §18 requires.
+/// `POST /api/inbox/mark-read`: exactly one of the two, as api §18 requires.
 #[derive(Serialize)]
 struct ReadBody {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -86,7 +85,7 @@ pub(super) fn run(target: &Target, a: InboxArgs) -> Result<()> {
                 all: if r.all { Some(true) } else { None },
             };
             let client = Client::new(target)?;
-            let answer: ReadAnswer = client.send(Method::POST, "/inbox/read", &body)?;
+            let answer: ReadAnswer = client.send("/inbox/mark-read", &body)?;
             println!("read {}, unread {}", answer.read, answer.unread);
             Ok(())
         }

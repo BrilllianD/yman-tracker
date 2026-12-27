@@ -10,13 +10,19 @@ use crate::task::one_line;
 use anyhow::anyhow;
 use serde_json::Value;
 
+/// The request a refusal answers. `path` is without `/api`; `id` is set only
+/// when "task not found" is about the id of the command.
+pub(super) struct Sent<'a> {
+    pub(super) path: &'a str,
+    pub(super) id: Option<&'a str>,
+}
+
 /// The mapping from a non-`2xx` answer of `/api` to an error. `url` is the
-/// configured base URL, `project` the target key, `sent_id` the id the command
-/// sent.
+/// configured base URL, `project` the target key.
 pub(super) fn error_for(
     url: &str,
     project: &str,
-    sent_id: Option<&str>,
+    sent: &Sent<'_>,
     status: u16,
     body: &str,
 ) -> anyhow::Error {
@@ -28,12 +34,12 @@ pub(super) fn error_for(
     if status >= 500 {
         return failed(url, status, request_id.as_deref());
     }
-    sentence(url, project, sent_id, status, code, &body)
+    sentence(url, project, sent, status, code, &body)
         .unwrap_or_else(|| refused(url, code, &body["detail"], request_id.as_deref()))
 }
 
-/// An answer that is not the error object of `/api`: from a server that only
-/// has `/api/v1`, from a proxy, or from something else.
+/// An answer that is not the error object of `/api`: from a server with only
+/// the old addresses, from a proxy, or from something else.
 fn without_code(url: &str, status: u16, body: &Value) -> anyhow::Error {
     // The old error object under a new address: this server has no `/api`.
     let old_server = body["error"]["code"].is_string();
@@ -79,7 +85,7 @@ fn refused(url: &str, code: &str, detail: &Value, request_id: Option<&str>) -> a
 fn sentence(
     url: &str,
     project: &str,
-    sent_id: Option<&str>,
+    sent: &Sent<'_>,
     status: u16,
     code: &str,
     body: &Value,
@@ -107,7 +113,7 @@ fn sentence(
             number("retry_after_secs")?
         ),
         "request.validation_failed" => {
-            let lines = field_reasons(&body["errors"])?;
+            let lines = field_reasons(sent.path, &body["errors"])?;
             anyhow!("{lines}")
         }
         "request.idempotency_mismatch" => {
@@ -123,7 +129,7 @@ fn sentence(
         }
         "auth.mail_not_configured" => anyhow!("mail is not configured"),
         "tasks.task_not_found" => {
-            let id = match sent_id {
+            let id = match sent.id {
                 Some(id) => id.to_string(),
                 None => param("ref")?,
             };
@@ -184,15 +190,17 @@ fn text(value: &Value) -> Option<String> {
 }
 
 /// One `field: reason` line per entry of `errors`. `None` when there is no
-/// entry or one of them lacks a part.
-fn field_reasons(errors: &Value) -> Option<String> {
+/// entry or one of them lacks a part. A comment that is too long has its own
+/// sentence: its field is `comment`, or `body_md` when `path` adds a comment.
+fn field_reasons(path: &str, errors: &Value) -> Option<String> {
     let lines: Option<Vec<String>> = errors
         .as_array()?
         .iter()
         .map(|entry| {
             let field = text(&entry["field"])?;
             let reason = text(&entry["code"])?;
-            let comment = field.rsplit('.').next() == Some("comment");
+            let comment = field.rsplit('.').next() == Some("comment")
+                || (field == "body_md" && path == "/tasks/comments/create");
             Some(if comment && reason == "too_long" {
                 "comment is longer than 256 KB".to_string()
             } else {
@@ -222,6 +230,10 @@ mod tests {
         format!(
             r#"{{"code":"request.validation_failed","params":{{}},"errors":{errors},"detail":"why","request_id":"r-1"}}"#
         )
+    }
+
+    fn sent(id: Option<&str>) -> Sent<'_> {
+        Sent { path: "/x", id }
     }
 
     fn general(code: &str) -> String {
@@ -595,8 +607,30 @@ mod tests {
             ));
         }
 
+        // `body_md` is a comment's text only where a comment is added.
+        for (path, field, text) in [
+            (
+                "/tasks/comments/create",
+                "body_md",
+                "comment is longer than 256 KB",
+            ),
+            ("/tasks/update", "body_md", "body_md: too_long"),
+            ("/tasks/create", "body_md", "body_md: too_long"),
+            ("/tasks/update", "comment", "comment is longer than 256 KB"),
+            (
+                "/tasks/bulk",
+                "set.comment",
+                "comment is longer than 256 KB",
+            ),
+        ] {
+            let body = fields(&format!(r#"[{{"field":"{field}","code":"too_long"}}]"#));
+            let sent = Sent { path, id: None };
+            let err = error_for(URL, "LGT", &sent, 422, &body);
+            assert_eq!(err.to_string(), text, "{path} {field}");
+        }
+
         for (status, body, sent_id, want_message, want_exit) in rows {
-            let err = error_for(URL, "LGT", sent_id, status, &body);
+            let err = error_for(URL, "LGT", &sent(sent_id), status, &body);
             assert_eq!(err.to_string(), want_message, "{status} {body}");
             assert_eq!(exit_code_for(&err), want_exit, "{status} {body}");
         }
@@ -606,7 +640,7 @@ mod tests {
     #[test]
     fn a_body_conflict_keeps_its_type() {
         let body = object("tasks.body_conflict", r#"{"rev":8,"body_md":"theirs"}"#);
-        let err = error_for(URL, "LGT", Some("14"), 409, &body);
+        let err = error_for(URL, "LGT", &sent(Some("14")), 409, &body);
         assert!(err.downcast_ref::<BodyConflict>().is_some(), "{err}");
         assert_eq!(err.to_string(), "the body changed after base_rev");
         assert_eq!(exit_code_for(&err), exit::ERROR);
