@@ -24,7 +24,7 @@ under [Releasing](README.md#releasing) in the README.
   command that asks the server uses them: `status`, `init`, `login`, `ls` (`list`), `show`, `plan`,
   `log`, `tags`, `tags rename`, `tags rm`, `state`, `state set`, `inbox`, `inbox read`, `add`,
   `set`, `edit`, `comment`, `rm`, `attach`, `detach`, `cat`, `start`, `done` (`close`), `move`,
-  `cancel`, `reopen` and `prio`. Such a server refuses `yman` before 0.14.0 as too old. `inbox` and
+  `cancel`, `reopen` and `prio`. `yman` before 0.14.0 does not work with such a server. `inbox` and
   `inbox read` need a server that has the inbox. Error messages changed: `5xx` prints
   `<url> failed (<status>)` and the `request_id` without the server's message, an unknown refusal
   prints `<url> refused the request (<code>)`, `ls` with a status the project does not have prints
