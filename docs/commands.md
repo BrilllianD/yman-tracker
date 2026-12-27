@@ -615,8 +615,9 @@ one line (`set -m` prints a `set` line and a `comment` line), and an event with
 no git counterpart (`blocked_by`, the step counts, `parent_id`, `category`,
 `closed_at`) prints nothing. The subject follows the commit grammar above, with
 the cloud-only rows: a deletion is `remove "<title>"`, an attachment is
-`attach <name>` or `detach <name>`, a relations-only change contributes the
-bare `related` token, any other kind of a task event is `task(<id>): <kind>`
+`attach <name>` or `detach <name>`, a change of relations is
+`related=+2,-3` as in git mode (`<KEY>-<id>` for a task of another project; nothing in the log of a
+task that another one starts to wait on), any other kind of a task event is `task(<id>): <kind>`
 (the row's local id, `-` when the event names none and the id it was read under
 for the task log), and any other kind without a task is `yman: <kind>`. The
 actor list is read only for the uuids a printed line names. An id the server

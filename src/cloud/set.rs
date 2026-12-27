@@ -128,12 +128,11 @@ pub(super) fn change_tokens(
 
 /// One walk over `changes` yielding each change's `set` subject token and
 /// printed line, in git's fixed order: the scalar fields, the bare `title`,
-/// the assignee, the three list fields (a `relations`-only change is the bare
-/// `related` token), the body and the comment. An empty token or an empty
-/// line marks what the other view does not print: `comment` appears only in
-/// the line, `related` only in the token. Every other key of `changes` —
-/// `category`, `closed_at`, `blocked_by` — has no git counterpart and is
-/// ignored.
+/// the assignee, the three list fields, the body and the comment. An empty
+/// token marks what `set` subjects do not print: `comment` appears only in
+/// the line. Every other key of `changes` — `category`, `closed_at`,
+/// `blocked_by`, `relations` — has no git counterpart here and is ignored;
+/// `log` turns `relations` into `related` first.
 fn walk(
     changes: &serde_json::Map<String, Value>,
     commented: bool,
@@ -194,11 +193,6 @@ fn walk(
                 ));
             }
         }
-    }
-    // The server records typed relations as `{kind, to}` with uuid targets;
-    // there is no local id to print, so the subject gets the bare token.
-    if !changes.contains_key("related") && changes.contains_key("relations") {
-        out.push(("related".to_string(), String::new()));
     }
     if changes.contains_key("body_md") {
         out.push(("body".to_string(), "body updated".to_string()));
@@ -364,15 +358,6 @@ mod tests {
             ])
         );
         assert!(change_tokens(&map("{}"), &HashMap::new()).is_empty());
-    }
-
-    /// A typed relation has uuid targets and no local id; the subject keeps
-    /// the bare `related` token and `change_lines` prints nothing for it.
-    #[test]
-    fn a_relations_only_change_is_the_bare_related_token() {
-        let changes = map(r#"{"relations":{"added":[{"kind":"relates","to":"u"}]}}"#);
-        assert_eq!(change_tokens(&changes, &HashMap::new()), want(&["related"]));
-        assert!(change_lines(&changes, false, &HashMap::new()).is_empty());
     }
 
     #[test]

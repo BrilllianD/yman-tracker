@@ -6303,7 +6303,7 @@ fn cloud_log_deleted_task_exits_0() {
     assert_eq!(
         stdout(&out),
         "2026-12-21T10:01:00Z  -  task(3): remove \"Gone\"\n\
-         2026-12-21T10:00:30Z  -  task(3): set related\n\
+         2026-12-21T10:00:30Z  -  task(3): set related=+7\n\
          2026-12-21T10:00:00Z  -  task(3): add \"Gone\"\n"
     );
     assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
@@ -6435,7 +6435,7 @@ fn cloud_log_project_pages_with_before() {
         "2026-12-21T10:03:00Z  -  yman: state\n\
          2026-12-21T10:01:00Z  -  task(1): comment\n\
          2026-12-21T10:00:00Z  -  task(-): history.purged\n\
-         2026-12-21T09:59:00Z  -  task(1): set related\n"
+         2026-12-21T09:59:00Z  -  task(1): set related=+7\n"
     );
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");

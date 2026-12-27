@@ -18,6 +18,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Changed
 
+- Cloud mode `log` names the related tasks of a change, `set related=+2`, as git mode does, and
+  prints no line in the log of a task that another task starts to wait on.
 - **Breaking:** cloud mode needs a tracker server with the `/api/<context>` addresses. Every cloud
   command that asks the server uses them: `status`, `init`, `login`, `ls` (`list`), `show`, `plan`,
   `log`, `tags`, `tags rename`, `tags rm`, `state`, `state set`, `inbox`, `inbox read`, `add`,

@@ -79,7 +79,11 @@ fn task_log(target: &Target, id: &str, n: usize) -> Result<()> {
     let client = Client::new(target)?;
     let mut limit = u32::try_from(n).unwrap_or(u32::MAX);
     let entries = loop {
-        let page: LogPage = client.read_task("/tasks/log", id, &[("limit", limit.to_string())])?;
+        let mut page: LogPage =
+            client.read_task("/tasks/log", id, &[("limit", limit.to_string())])?;
+        for entry in &mut page.items {
+            relate(&mut entry.changes, &target.project);
+        }
         let full = page.items.len() == limit as usize;
         let printed = walk_log(&page.items, id, None, n, &HashMap::new()).0.len();
         if printed >= n || !full || limit == u32::MAX {
@@ -122,7 +126,10 @@ fn feed(target: &Target, n: usize) -> Result<()> {
         if let Some(next) = before {
             query.push(("before", next.to_string()));
         }
-        let page: EventPage = client.read("/sync/events", &query)?;
+        let mut page: EventPage = client.read("/sync/events", &query)?;
+        for event in &mut page.items {
+            relate(&mut event.changes, &target.project);
+        }
         let next = page.next;
         events.extend(page.items);
         if event_items(&events, n, &HashMap::new()).len() >= n || next.is_none() {
@@ -137,6 +144,39 @@ fn feed(target: &Target, n: usize) -> Result<()> {
         println!("{}", render(&item, &actors));
     }
     Ok(())
+}
+
+/// Replaces the typed `relations` of an event with the untyped
+/// `related: [removed, added]` pair, so the subject names the tasks as git
+/// mode does. Only the task's own relations count (api §8.7): a task another
+/// one waits on gets no line. A target that only changed its kind is on both
+/// sides and prints nothing.
+fn relate(changes: &mut Value, project: &str) {
+    let Some(map) = changes.as_object_mut() else {
+        return;
+    };
+    let Some(relations) = map.remove("relations") else {
+        return;
+    };
+    let ids = |side: &str| {
+        let mut ids: Vec<String> = Vec::new();
+        for entry in relations[side].as_array().into_iter().flatten() {
+            if entry["own"] != true {
+                continue;
+            }
+            if let (Some(key), Some(local)) =
+                (entry["project_key"].as_str(), entry["local_id"].as_str())
+            {
+                let id = wire::display_id(project, key, local);
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        ids
+    };
+    let pair = serde_json::json!([ids("removed"), ids("added")]);
+    map.insert("related".to_string(), pair);
 }
 
 /// The `/api/actors/list?disabled=true` read, only when a printed line names a uuid:
@@ -482,6 +522,41 @@ mod tests {
                 subject(kind, &changes(body), "5", title, has_task, &none).as_deref(),
                 want,
                 "{kind}"
+            );
+        }
+    }
+
+    #[test]
+    fn relations_print_as_git_mode_prints_related() {
+        let one = |key: &str, id: &str, own: bool| {
+            format!(
+                r#"{{"kind":"k","to":"u","project_key":"{key}","local_id":"{id}","own":{own}}}"#
+            )
+        };
+        let (two, ops, echo) = (
+            one("LGT", "2", true),
+            one("OPS", "3", true),
+            one("LGT", "6", false),
+        );
+        let cases = [
+            (format!(r#"{{"added":[{two}]}}"#), Some("related=+2")),
+            (
+                format!(r#"{{"added":[{ops}],"removed":[{two}]}}"#),
+                Some("related=+OPS-3,-2"),
+            ),
+            // The other end of a `--waits-on`.
+            (format!(r#"{{"added":[{echo}]}}"#), None),
+            (format!(r#"{{"added":[{echo},{two}]}}"#), Some("related=+2")),
+            // A new kind for the same target.
+            (format!(r#"{{"added":[{two}],"removed":[{two}]}}"#), None),
+        ];
+        for (relations, want) in cases {
+            let mut body = changes(&format!(r#"{{"relations":{relations}}}"#));
+            relate(&mut body, "LGT");
+            assert_eq!(
+                subject("task.updated", &body, "5", None, true, &HashMap::new()),
+                want.map(|token| format!("task(5): set {token}")),
+                "{relations}"
             );
         }
     }
