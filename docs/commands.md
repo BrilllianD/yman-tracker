@@ -167,7 +167,7 @@ checks the token with the server, then stores it under the server's table with m
 `yman login` stores the cloud token for the target server (cloud mode only). It reads the token
 from stdin to EOF when stdin is not a terminal; on a terminal it asks with a no-echo `token: `
 prompt. The token is trimmed, and an empty one is `empty token`, exit 1, before any request. The
-token is checked with `GET /auth/me` before anything is written; a rejected token keeps the usual
+token is checked with `GET /api/auth/me` before anything is written; a rejected token keeps the usual
 `401` line and writes nothing.
 
 The credentials file is then rewritten atomically with the token in the server's table, keeping
@@ -185,11 +185,12 @@ without the `cloud` feature refuses it with the built-without-cloud-support line
 ### `inbox`
 
 `yman inbox` lists your cloud notifications (cloud mode only). The listing is
-one page of `GET /inbox`, newest first, at most 50 by default: the query carries
+one page of `GET /api/inbox/list`, newest first, at most 50 by default: the query carries
 `unread=true` unless `--all`, and `limit=<N>` when `-n` is given (`N` is 1 to
 200). There is no paging through `next`; `--all` includes the notifications
 already read. The notifications of every project the token can see are listed,
-not only the configured one.
+not only the configured one. A server that has no inbox yet answers the listing
+and `inbox read` with `route <path> not found`.
 
 One line per notification, in the server's order, two spaces between fields:
 
@@ -211,7 +212,7 @@ received.
 
 `yman inbox read <id>...` marks the listed notifications read and
 `yman inbox read --all` marks every unread one the list would return. Either is
-one `POST /inbox/read`, with `{"ids":[...]}` or `{"all":true}`, and prints
+one `POST /api/inbox/mark-read`, with `{"ids":[...]}` or `{"all":true}`, and prints
 `read <n>, unread <m>` where `<n>` changed and `<m>` remains. Ids the server
 skips — not yours, already read, or outside the token's projects — are not an
 error. The two forms are exclusive and at least one is required (`inbox read`
@@ -348,12 +349,12 @@ does: invalid UTF-8 is counted with U+FFFD and a warning on stderr, an
 unreadable file counts as 0 with a warning, and only a missing `d.md` is
 silently 0.
 
-In cloud mode `ls` sends one `GET /projects/<KEY>/tasks` with the flags as query parameters
-(`status`, `tag`, `type`, `assignee`, `priority`, `related`, `q`, `all`, `limit`, `long`), and the
-server filters, sorts and limits (cloud §9.3). `-t` is still checked here first, so an invalid tag
-is the git-mode error before any request; an unknown `-s` status is the server's error text, since
-only the server knows the project's statuses. There are no broken-folder rows. Text and `--json`
-print through the git printers, with the same columns, keys and order.
+In cloud mode `ls` sends one `POST /api/tasks/list`, a read, with `project` and the flags in a JSON
+body (`statuses`, `tags`, `types`, `assignee`, `priority`, `related`, `q`, `all`, `limit`, `long`),
+and the server filters, sorts and limits (cloud §9.3). `-t` is still checked here first, so an
+invalid tag is the git-mode error before any request; an unknown `-s` status is the server's error
+text, since only the server knows the project's statuses. There are no broken-folder rows. Text and
+`--json` print through the git printers, with the same columns, keys and order.
 
 ### `show`
 
@@ -415,18 +416,17 @@ section is an empty array and an absent assignee is `null`, so a script never
 has to branch on a missing key. `dir` is relative to `.yman`, as in `ls --json`
 and as the text form's `folder:` line (`2.1.fix-login`).
 
-In cloud mode `show` asks the server: one `GET /projects/<KEY>/tasks/<id>` for
-one id, or `GET /projects/<KEY>/tasks?ids=<id>,...` for several, at most 100 ids
-per request and one further request for each remaining batch in order (cloud
-§6.1, api §8.5). `-n N` travels as `comments_last=N`, for the single-id and the
-`ids` form alike. At the first id the answer lists as missing the tasks before
-it are printed, then `task <id> not found`, exit 4; a later batch is not
-requested. A repeated id, or two spellings of one task, print once. The actor
+In cloud mode `show` asks the server: one `GET /api/tasks/get?task=<id>&project=<KEY>` for one id,
+or `GET /api/tasks/get-many`, with one `task` parameter per id and `project`, for several, at most
+100 ids per request and one further request for each remaining batch in order (cloud §6.1, api
+§8.5). `-n N` travels as `comments_last=N`, for the single-id and the `ids` form alike. At the first
+id the answer lists as missing the tasks before it are printed, then `task <id> not found`, exit 4;
+a later batch is not requested. A repeated id, or two spellings of one task, print once. The actor
 names — `assignee`, a comment's author and an attachment's `by` — come from one
-`GET /actors?disabled=true` when a detail carries a uuid: the handle is
-printed, else the raw name the server kept, else `-`. As cloud §5 lists, there
-is no ` (missing)` mark, no `decisions:` line (`decisions` in `--json` is
-always `0`), and `missing` of each JSON attachment is always `false`.
+`GET /api/actors/list?disabled=true` when a detail carries a uuid: the handle is printed, else the
+raw name the server kept, else `-`. As cloud §5 lists, there is no ` (missing)` mark, no
+`decisions:` line (`decisions` in `--json` is always `0`), and `missing` of each JSON attachment is
+always `false`.
 
 ### `plan`
 
@@ -458,9 +458,9 @@ non-zero status to its number (`{}` when there are no steps) and `steps` is
 `waits_on` is `[]` for a step that is not `blocked`, and `-l` adds `body`.
 An unknown id is exit 4, as everywhere.
 
-In cloud mode `plan` sends one `GET /projects/<KEY>/tasks/<id>/plan`, with `all`, `limit` and
-`long` when set; the server applies the rule above. `total` is the sum of the counts, so hiding a
-closed step does not shrink it. A step of another project prints as `<KEY>-<id>`. When the id
+In cloud mode `plan` sends one `GET /api/tasks/plan` with `task` and `project`, plus `all`, `limit`
+and `long` when set; the server applies the rule above. `total` is the sum of the counts, so hiding
+a closed step does not shrink it. A step of another project prints as `<KEY>-<id>`. When the id
 given on the command line now lives in another project, the task prints under its new project and
 stderr carries `note: <id> moved to <KEY>-<local id>` before any output; an unknown id is
 `task <id> not found`, exit 4.
@@ -494,8 +494,9 @@ text form prints `remote: none (no "origin"; tasks are local only)` instead of
 so a status named `other` or `broken` cannot collide with the two totals beside
 it.
 
-In cloud mode `status` answers from the server instead: three requests (`GET
-/meta`, `GET /auth/me`, `GET /projects/<KEY>?counts=true`), then four lines —
+In cloud mode `status` answers from the server instead: three requests
+(`GET /api/server/meta`, `GET /api/auth/me`, `GET /api/projects/get?project=<KEY>&counts=true`),
+then four lines —
 
 ```
 backend: cloud  <url>  (server <server version>)
@@ -523,7 +524,7 @@ the exit code is 0 and stderr carries
 There is no `--json`.
 
 In cloud mode `state` reads `state_md` from the server
-(`GET /api/v1/projects/<KEY>/state`) and prints it the same way: the text plus one newline
+(`GET /api/projects/state/get?project=<KEY>`) and prints it the same way: the text plus one newline
 when it does not end in one. Whitespace-only text counts as no state and prints the note
 above. `state set` writes through the server, under [§4](#4-writing).
 
@@ -549,7 +550,7 @@ stderr; `ls` is the command that lists them properly.
 [§4](#4-writing).
 
 In cloud mode `tags` and `tags --json` read the server's folded, sorted counts
-(`GET /api/v1/projects/<KEY>/tags`) and print the same table or array, in the server's order.
+(`GET /api/projects/tags/list?project=<KEY>`) and print the same table or array, in the server's order.
 `tags rename` and `tags rm` write through the server, under [§4](#4-writing).
 
 ### `path`
@@ -600,11 +601,10 @@ the commit subject (`yman: renumber 2->3, …`):
   id is behind the renumber, and none of the kept task's history is. An
   excluded revision makes git walk the whole range before `-n` applies.
 
-In cloud mode `log` answers from the server: with an id, `GET
-/projects/<KEY>/tasks/<id>/log?limit=<n>`, which alone answers for a task
-removed with `rm` and carries the commits from before a conversion; without
-one, `GET /events?project=<KEY>&limit=<min(n, 200)>`, because there is no
-project log route. The feed pages with `before=<next>`; `-n 0` sends nothing.
+In cloud mode `log` answers from the server: with an id, `GET /api/tasks/log` with `task`, `project`
+and `limit=<n>`, which alone answers for a task removed with `rm` and carries the commits from
+before a conversion; without one, `GET /api/sync/events?project=<KEY>&limit=<min(n, 200)>`, because
+there is no project log route. The feed pages with `before=<next>`; `-n 0` sends nothing.
 Each line is `<time>  <actor>  <subject>` (two spaces), the time in UTC at
 second precision and the actor `-` when the server names none; an entry that
 carries a git commit prints `<short hash> <subject>` as git mode does. `-n`
@@ -688,8 +688,8 @@ local-only case are specified in [setup.md §2](setup.md#2-yman-init) and
 [setup.md §3](setup.md#3-what-init-changes).
 
 In cloud mode `init` creates nothing, on the server or in git or on disk. It makes the same three
-requests as `status` — `GET /api/v1/meta`, `GET /api/v1/auth/me` and
-`GET /api/v1/projects/<KEY>?counts=true`, in that order — and only after all three succeed prints
+requests as `status` — `GET /api/server/meta`, `GET /api/auth/me` and
+`GET /api/projects/get?project=<KEY>&counts=true`, in that order — and only after all three succeed prints
 this summary on stdout:
 
 ```text
@@ -824,10 +824,11 @@ stops the run with the tasks before it committed. Under the `seq` scheme ids
 follow file order, so a plan listed with equal priorities reads in that order;
 under the other schemes, order steps with `prio` afterwards.
 
-In cloud mode `add` sends one `POST /projects/<KEY>/tasks` and prints one
-`added <id>  <dir>` line per created task from the answer, so the id is final
-at once; a `--sections` file creates all of its tasks in that one request or
-none of them. The checks that need no project config — title, tags, links,
+In cloud mode `add` sends one `POST /api/tasks/create` with `project` and the task's fields, or
+`POST /api/tasks/create-from-sections` with `project` and `sections` among them, and prints one
+`added <id>  <dir>` line per created task from the answer, so the id is final at
+once; a `--sections` file creates all of its tasks in that one request or none of
+them. The checks that need no project config — title, tags, links,
 assignee, related ids and the whole `--sections` file — run before the
 request, with the messages above; the status, whether `--waits-on` has a
 blocked role, and the ids `--relate`/`--waits-on` name the server answers.
@@ -869,17 +870,17 @@ snapshots it. When nothing changed, it prints
 `git mv`.
 
 In cloud mode `edit` reads the task with
-`GET /projects/<KEY>/tasks/<id>`, writes `render_md(title, body)` into a temp
+`GET /api/tasks/get`, writes `render_md(title, body)` into a temp
 file named `yman-edit-<label>-<pid>-<nanos>-<n>.md` — created exclusively, mode
 0600 on unix, exactly as under `comment -e`, and opened in the editor by the
 same rules. `<label>` is the id with every character other than an ASCII
 letter, digit or `-` replaced by `_`, cut to 40 characters. It then parses the
-title and body and sends at most one `PATCH` to
-the id as typed with only what changed: `title` when the cleaned title differs
+title and body and sends at most one `POST /api/tasks/update` with `task` (the
+id as typed), `project` and only what changed: `title` when the cleaned title differs
 from the read one, `body_md` (edge newlines trimmed) and `base_rev` (the read
 `rev`) when the trimmed body differs. `base_rev` guards only the body, so a
 title-only edit carries no revision. Nothing changed prints `no changes` and
-sends no `PATCH`. Otherwise the answer prints `edited <id>  <dir>` (the
+sends no update. Otherwise the answer prints `edited <id>  <dir>` (the
 server's display id, or `edited <id>` without a folder), or `no changes` when
 the server reports `changes: {}`, then the notes on stderr. The temp file is
 removed only on success. From the moment it exists, no failure removes it,
@@ -1006,17 +1007,17 @@ a repository that raised its version with closed tasks already on disk — and
 reports it as `folder <old> -> <new>`, with `folder` as the commit-subject
 token. There is no separate repair command.
 
-In cloud mode `set` sends one `PATCH /projects/<KEY>/tasks/<id>` and prints the
-change lines git mode would print, built from the answer's `changes`: one
-`[old, new]` pair per changed field, so `<id>: status todo -> doing` and
-`<id>: tags +a -b` read the same, and `no changes` when `changes` is `{}`. The
+In cloud mode `set` sends one `POST /api/tasks/update` with `task`, `project` and the changed
+fields, and prints the change lines git mode would print, built from the answer's `changes`: one
+`[old, new]` pair per changed field, so `<id>: status todo -> doing` and `<id>: tags +a -b` read the
+same, and `no changes` when `changes` is `{}`. The
 status is checked by the server, which knows the project's list. A task the
 server answered from another project prints as `<KEY>-<id>`, with
 `note: <id> moved to <KEY>-<id>` on stderr. The server's `folder_moved` note
 (`note: task folder is now <dir>`) and the notes after a close print on stderr
 after the lines, as in git mode. `--relate` and `--waits-on` naming an id that
 does not exist are exit 4, where git mode only warns. With `-a` or
-`--no-assignee` one `GET /actors?disabled=true` names the assignee a `changes`
+`--no-assignee` one `GET /api/actors/list?disabled=true` names the assignee a `changes`
 entry reports, before the patch. The checks that need no project config — the
 empty id, title, assignee, tags, links, related ids, `--body-file` and a blank
 `-m` — run before the request, and a failed request applies nothing.
@@ -1036,13 +1037,13 @@ tasks before it are already committed, and what their closes freed is reported
 (below) before the error. `set`, `edit`, `show`, `plan`, `path`, `cat`, `rm`,
 `attach`, `detach`, `decide` and `comment` take exactly one id, and `log` at most one.
 
-In cloud mode one id is one request: `start`, `done`, `cancel` and `reopen`
-send `POST /projects/<KEY>/tasks/<id>/<verb>`, while `move` and `prio` send a
-plain `PATCH /projects/<KEY>/tasks/<id>` with `status` or `priority`. Several
-ids are one `POST /projects/<KEY>/tasks/bulk` with `atomic: false`, carrying
-the verb as `op` or, for `move` and `prio`, its fields under `set`. The change
-lines of the applied ids print in request order, then the server's notes, then
-the error of the id that stopped the run, with git mode's exit codes. The
+In cloud mode one id is one request: `start`, `done`, `cancel` and `reopen` send
+`POST /api/tasks/<verb>`, while `move` and `prio` send a plain `POST /api/tasks/update` with
+`status` or `priority`; the body names `task` and `project`, and `comment` under `-m`. Several ids
+are one `POST /api/tasks/bulk` with `project`, `tasks`, `atomic: false` and `comment` under `-m`,
+carrying the verb as `op` or, for `move` and `prio`, `op: "set"` with its fields under `set`. The
+change lines of the applied ids print in request order, then the server's notes, then the error of
+the id that stopped the run, with git mode's exit codes. The
 cancel status, the reopen check and the status name are the server's, so their
 messages are the server's. An empty id or a blank `-m` is refused before any
 request, for every id at once.
@@ -1100,18 +1101,18 @@ that does not load cannot be rewritten either, so it is reported on stderr with
 the same `warning: skipped …` the listing prints rather than silently left out
 of the count.
 
-In cloud mode each edit is one `POST /api/v1/projects/<KEY>/tags/rename`
-(`{from, to}`) or `POST /api/v1/projects/<KEY>/tags/remove` (`{tag}`). The
-server answers only how many tasks it changed, so the command prints one
-summary line — `renamed tag <old> to <new> on <n> tasks`, or `removed tag
-<tag> from <n> tasks` (`1 task` for one) — instead of git mode's per-task
-lines, until the server reports the changed tasks. Zero is `no changes` and
-nothing was written. The pure checks — normalizing both tags, equal tags, an
-empty tag — run before any request, with git mode's errors. `tags rm` without
-`-f` reads `GET /api/v1/projects/<KEY>/tags` first, so the confirmation
-carries the known count; a tag nobody carries is `no changes` and sends no
-write. `-f` skips the read. The printed count is always the answer's, which
-another writer can make differ from the one the prompt showed.
+In cloud mode each edit is one `POST /api/projects/tags/rename`
+(`{project, from, to}`) or `POST /api/projects/tags/remove`
+(`{project, tag}`). The command prints git mode's lines, one per changed task in
+the server's order: `<id>: tags +<new> -<old>`, `<id>: tags -<old>` for a task
+that already carried `new`, and `<id>: tags -<tag>` for a removal. A changed
+task without a local id gets no line. When the server changed nothing, the
+command prints `no changes`. The pure checks — normalizing both tags, equal
+tags, an empty tag — run before any request, with git mode's errors. `tags rm`
+without `-f` reads `GET /api/projects/tags/list?project=<KEY>` first, so the
+confirmation carries the known count; a tag nobody carries is `no changes` and
+sends no write. `-f` skips the read. The printed lines are always the answer's,
+which another writer can make differ from the count the prompt showed.
 
 ### `state set`
 
@@ -1122,11 +1123,11 @@ file is replaced — and committed as `yman: state`. Blank text is
 `empty state`. The same text again stages nothing and is not an error. Prints
 `state updated`. Mutating: refused with exit 3 while a sync merge is unresolved.
 
-In cloud mode `state set` sends one `PUT /api/v1/projects/<KEY>/state` with
-the text as `{state_md}`; the trimmed text is sent without the newline that
+In cloud mode `state set` sends one `POST /api/projects/state/update` with
+`{project, state_md}`; the trimmed text is sent without the newline that
 `state` prints back, so the output matches git mode. Blank text is `empty
-state` before any request. The server refuses text over 1 MiB with
-`validation failed`, exit 1.
+state` before any request. The server refuses text over 1 MiB, which prints
+`state_md: too_long`, exit 1.
 
 ### `rm`
 
@@ -1153,13 +1154,13 @@ task or an epic frees nothing, as closing one does not. As with a close, if the
 tasks cannot be read back the same warning replaces the note and the exit code
 stays 0.
 
-In cloud mode `rm` sends one `DELETE /projects/<KEY>/tasks/<id>`; the answer's
+In cloud mode `rm` sends one `POST /api/tasks/delete` with `{task, project}`; the answer's
 notes print on stderr as `<level>: <message>`, before `removed <id>`, as in git
 mode. With `-f`
 that is the only request. Without it the task is read first, so a missing id is
 `task <id> not found` (exit 4) before the terminal check, and a task the server
 moved prints `note: <id> moved to <KEY>-<id>`; the confirmation then runs as
-above, and `y` sends the one `DELETE`. `removed <id>` prints the id as given,
+above, and `y` sends the one delete request. `removed <id>` prints the id as given,
 even for a task the server moved.
 
 ### `attach` / `detach`
@@ -1194,12 +1195,11 @@ like any other: naming a file to attach overrides the ignore rule. The
 `attached <name> -> <path>` lines are printed only after the commit succeeded; a
 failed commit puts back `m.yml` and the files and prints nothing on stdout.
 
-In cloud mode the same checks run before any request, then the task is read
-once (`GET /projects/<KEY>/tasks/<id>`) for the moved note, the folder and the
-names already taken; without `--force` an existing name is refused before any
-upload. The files go up in one multipart `POST /projects/<KEY>/tasks/<id>/attachments`
-(`--force` adds `?replace=true`), one `file` part per source, in argument
-order, named by its `filename`. Each `attached` line names the attachment the
+In cloud mode the same checks run before any request, then the task is read once
+(`GET /api/tasks/get`) for the moved note, the folder and the names already taken; without `--force`
+an existing name is refused before any upload. The files go up in one multipart
+`POST /api/tasks/attachments/upload` with `task` and `project` in the query (`--force` adds
+`replace=true`), one `file` part per source, in argument order, named by its `filename`. Each `attached` line names the attachment the
 server answered with and the task's folder; a task the server sends without
 one prints `attached <name>`. A body over 1 MiB is checked against the
 server's advertised `max_upload_bytes` first, so a file over the limit, or a
@@ -1208,7 +1208,8 @@ server may still answer `413` for a request a proxy cut short). There is no
 5 MiB warning: a git-mirrored project's server sends its own note instead,
 printed like any other. An upload may take up to 10 minutes. `detach` reads the
 task, resolves the name as above (exact spelling first, then case-folded) and
-sends one `DELETE /projects/<KEY>/tasks/<id>/attachments/<stored name>`, then
+sends one `POST /api/tasks/attachments/delete` with `{task, project, name}`,
+`name` being the stored one, then
 prints `detached <stored name>`.
 
 ### `comment`
@@ -1247,14 +1248,14 @@ resolves. The id prefix of the `author` scheme resolves the other way round,
 config first; see [storage.md §8](storage.md).
 
 In cloud mode `comment` sends one `POST
-/projects/<KEY>/tasks/<id>/comments` with the trimmed text in
-`{"body_md": ...}`, then prints `commented on <id>`. The text comes from `-m` or
+/api/tasks/comments/create` with `{task, project, body_md}`, the text trimmed,
+then prints `commented on <id>`. The text comes from `-m` or
 from non-terminal stdin as above; blank text is `empty comment` before any
 request, so `comment 99 -m " "` is exit 1 even when task 99 does not exist. A
 task the server cannot find is `task <id> not found`, exit 4. A comment over
 256 KB is refused by the server (`comment is longer than 256 KB`, exit 1); a
 request body over 4 MiB is refused earlier, before validation, as
-`413 payload_too_large` (`payload too large, at most 4194304 bytes`, exit 1).
+`413 request.payload_too_large` (`payload too large, at most 4194304 bytes`, exit 1).
 
 With `-e`, the task is read first, so an unknown id is `task <id> not found`,
 exit 4, before the editor opens; the editor is resolved before that read. It
@@ -1455,7 +1456,8 @@ cloud mode keeps no local merge.
 10. When `[mirror] poke_url` is set and step 8 pushed at least one commit (never
     with `--no-push`): one `POST` to it with no credential and no body, after
     the `synced` line, using the config as it stands after the sync. A failure
-    prints `warning: cannot poke <url>: <why>` and the exit code stays 0. A
+    prints `warning: cannot poke <url>: <why>` and the exit code stays 0; any answer
+    but `200` is a failure. A
     build without the `cloud` feature ignores the key.
 
 After a successful push, `REMOTE` is set to the commit that was pushed, so

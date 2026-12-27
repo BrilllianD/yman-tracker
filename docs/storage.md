@@ -665,7 +665,7 @@ default = 5           # 0..=9
 max_bytes = 200         # hard cap 240
 
 [mirror]
-poke_url = "https://ymc.example/api/v1/mirror/poke/<poke_key>"  # the mirror's poke URL; sync POSTs it after a push
+poke_url = "https://ymc.example/api/mirror/poke/<poke_key>"  # the mirror's poke URL; sync POSTs it after a push
 ```
 
 Validated on every load; each failure is reported as

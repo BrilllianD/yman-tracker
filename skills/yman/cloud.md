@@ -26,8 +26,7 @@ commit that file so every clone uses the same tracker. `yman inbox [--all]
 `path`, `git`, `claim`, `decide`, `decisions` and `hooks install` / `hooks
 remove` refuse with exit 1 (take a task with `yman show <id> -n 0`, then `yman
 set <id> --status doing -a <me> -m "on it"`); there are no task folders, no local history and no hooks to
-manage. `status`, `log` and the tag edits (`tags rename`, `tags rm`) print the
-server's facts rather than git's.
+manage. `status` and `log` print the server's facts rather than git's.
 
 A yman built with `--no-default-features` has no cloud support and refuses with
 `this repository keeps its tasks at <url> (project <KEY>), and this yman was

@@ -249,16 +249,15 @@ commit.
 Every cloud command uses the server's `/api/<context>` addresses, where a refusal is a code with
 parameters and `yman` words the message. The rows for a server that cannot be reached, a TLS failure,
 a `413` without an error object and an answer `yman` cannot parse or a `3xx` are in the table above.
-Every text from the server is folded into one line. A `tags rename`, `tags rm`, `done`, `cancel`,
-`mv` or `prio` that the server refuses prints these rows too; a bulk that stops prints the lines of
-the tasks already changed, then the row for the one that failed, with its exit code. Exit 1 unless
-the row says otherwise.
+Every text from the server is folded into one line. Reads and writes print the same rows; a bulk
+that stops prints the lines of the tasks already changed, then the row for the one that failed, with
+its exit code. Exit 1 unless the row says otherwise.
 
 | Answer | Message |
 |---|---|
 | any `5xx` | `<url> failed (<status>)<tail>` — exit 5; `<tail>` is a second line `  request_id: <rid>` when the answer carries one, else empty |
 | `request.unauthenticated`, or `401` without an error object | `not authenticated at <url>; set YMAN_TOKEN or run: yman login` |
-| the error object of `/api/v1` instead (a server without the new addresses) | `the server at <url> is too old for yman <v>; update the server`; with a `5xx` status `<url> failed (<status>)` — exit 5 |
+| an older error object, with its code under `error`, instead (a server without the `/api/<context>` addresses) | `the server at <url> is too old for yman <v>; update the server`; with a `5xx` status `<url> failed (<status>)` — exit 5 |
 | `request.forbidden`, reason `token_projects` | `this token has no access to project <KEY>` |
 | `request.forbidden`, reason `level` | `you have <level> access to project <KEY>; this needs <required>` |
 | `request.forbidden`, any other reason | `forbidden: <reason>` |
@@ -272,7 +271,7 @@ the row says otherwise.
 | `request.id_taken` and every other conflict with a field | `<field> conflicts with an existing value` |
 | `auth.invalid_credentials` | `wrong e-mail or password, or the link is not valid` |
 | `auth.mail_not_configured` | `mail is not configured` |
-| `tasks.task_not_found`, or an id in `missing` of `show` with several ids | `task <id> not found`, with the id `yman` sent — exit 4 |
+| `tasks.task_not_found`, or an id in `missing` of `show` with several ids | `task <id> not found` — exit 4; `<id>` is the id of the command for a read of one task, else the one the server names as missing, which for a write may be a `--relate` or `--waits-on` target |
 | `tasks.invalid_status` | `unknown status "<status>"; allowed: <a>, <b>` |
 | `tasks.sections_invalid` | `sections refused: <reason>` |
 | `tasks.relation_invalid` | `relation refused: <reason>` |
@@ -289,7 +288,6 @@ the row says otherwise.
 | `actors.last_admin` | `the change would leave no enabled admin` |
 | `repositories.read_only` | `repository is read-only` |
 | any other code, or a row above missing its parameter | `<url> refused the request (<code>)`, then a line `  <detail> (request_id: <rid>)` with what the answer carries |
-| an answer without an error object that no row above covers | `unexpected answer from <url>; the server may be newer than this yman` |
 
 ### Exit-code-3 messages
 

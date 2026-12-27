@@ -60,7 +60,7 @@ when `plan` lists none (closing it earlier warns with the open ids).
 
 `.yman.toml` (`backend = "cloud"`, `url`, `project`), or no file plus both `YMAN_URL` and `YMAN_PROJECT`, selects cloud; each variable overrides its key. The token is `YMAN_TOKEN`, else the one `yman login` stored; with neither: `no token for <url>; set YMAN_TOKEN or run: yman login`, exit 1.
 `login` reads a piped token (`printf %s "$TOKEN" | yman login`) and never prompts off a terminal; `login --logout` forgets it. Plain `init` checks the server and prints a summary, writing nothing; `init --cloud <URL> --project <KEY>` writes `.yman.toml`, to commit.
-`inbox [--all] [-n N] [--json]` lists notifications; `inbox read <id>... | --all` marks them read. Commands print what git mode prints, except `status`, `log` and the tag edits; `state` and `state set` go to the server.
+`inbox [--all] [-n N] [--json]` lists notifications; `inbox read <id>... | --all` marks them read. Commands print what git mode prints, except `status` and `log`; `state` and `state set` go to the server.
 There is no `.yman`, no merge and no exit 3; `sync` sends nothing and exits 0. `path`, `git`, `claim`, `decide`, `decisions` and `hooks install|remove` refuse, exit 1.
 
 ## Streams and exit codes
