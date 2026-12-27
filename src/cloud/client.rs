@@ -3,16 +3,19 @@
 //! [`Client`] builds the `ureq` agent once: timeouts, the user agent and
 //! `Accept` header, no redirect following (the bearer token must not travel to
 //! another host), and the proxy from the environment except for loopback.
-//! [`Client::get`] then either parses a `2xx` body with `serde_json` or hands
-//! status and body to [`error_for`], the single §7 mapping. [`poke`] is the
-//! one request outside `Client`: a credential-free `POST` to the mirror's
-//! poke URL.
+//! [`Client::read`] then either parses a `2xx` body with `serde_json` or hands
+//! status and body to [`refusal::error_for`]. The commands not yet moved to the
+//! `/api` addresses still go to `/api/v1` through [`Client::get`] and its
+//! neighbours, whose refusals [`error_for`] words. Every request names this
+//! build in `Client-Version`. [`poke`] is the one request outside `Client`: a
+//! credential-free `POST` to the mirror's poke URL.
 //!
 //! Transport failures are classified by [`classify`], which decides exit 5
 //! (retried once) from exit 1; a pure function, so the timeout and TLS cases
 //! are unit-tested without a real wait or a real certificate.
 
 use crate::cloud::Target;
+use crate::cloud::refusal;
 use crate::cloud::token;
 use crate::cloud::wire;
 use crate::errors::{NotFound, Unreachable};
@@ -24,9 +27,10 @@ use std::cell::Cell;
 use std::io::{ErrorKind, Read, Write};
 use std::thread;
 use std::time::Duration;
-use ureq::http::Method;
+use ureq::http::{HeaderMap, HeaderValue, Method};
+use ureq::middleware::MiddlewareNext;
 use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
-use ureq::{Agent, Proxy};
+use ureq::{Agent, Proxy, SendBody};
 
 /// Connect timeout, cloud §4.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -40,6 +44,10 @@ const TRANSFER_TIMEOUT: Duration = Duration::from_secs(600);
 const POKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// The longest `429` wait the client takes on itself, cloud §4.
 const MAX_RETRY_AFTER: u64 = 10;
+
+/// Words the refusal of one non-`2xx` answer: the configured URL and project,
+/// the id the command sent, the status and the body.
+type Mapper = fn(&str, &str, Option<&str>, u16, &str) -> anyhow::Error;
 
 /// What one request through [`Client::exchange`] sends: a read with its
 /// query, a write with its method, body, content type and `Idempotency-Key`,
@@ -83,6 +91,9 @@ pub struct Client {
     /// Whether the `YMAN_ACTOR` check has run: the warning is once per
     /// invocation, however many writes follow.
     actor_checked: Cell<bool>,
+    /// Whether the note about a newer `yman` has been printed: once per
+    /// invocation.
+    outdated_told: Cell<bool>,
 }
 
 impl Client {
@@ -102,12 +113,19 @@ impl Client {
             token,
             proxy: proxy_note,
             actor_checked: Cell::new(false),
+            outdated_told: Cell::new(false),
         })
+    }
+
+    /// `GET <url>/api<path>`; `path` is "/tasks/get" and the like.
+    pub fn read<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
+        let path = format!("/api{path}");
+        self.call(None, &path, Req::Read(query), refusal::error_for)
     }
 
     /// `GET <url>/api/v1<path>`, with `path` starting at the slash.
     pub fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, String)]) -> Result<T> {
-        self.call(None, path, Req::Read(query))
+        self.call_v1(None, path, Req::Read(query))
     }
 
     /// [`get`](Self::get) for a request about one id given on the command
@@ -119,7 +137,7 @@ impl Client {
         path: &str,
         query: &[(&str, String)],
     ) -> Result<T> {
-        self.call(Some(id), path, Req::Read(query))
+        self.call_v1(Some(id), path, Req::Read(query))
     }
 
     /// A write: one request with `body`, and one `Idempotency-Key` for the
@@ -136,7 +154,7 @@ impl Client {
         self.check_actor_once()?;
         let key = idempotency_key();
         let bytes = serde_json::to_vec(body)?;
-        self.call(
+        self.call_v1(
             None,
             path,
             Req::Write {
@@ -161,7 +179,7 @@ impl Client {
         self.check_actor_once()?;
         let key = idempotency_key();
         let method = Method::POST;
-        self.call(
+        self.call_v1(
             None,
             path,
             Req::Write {
@@ -181,7 +199,7 @@ impl Client {
     /// fails as exit 5.
     pub fn download(&self, id: &str, path: &str, out: &mut dyn Write) -> Result<()> {
         let url = format!("{}/api/v1{path}", self.url);
-        let response = self.exchange(Some(id), &url, &Req::Download)?;
+        let response = self.exchange(Some(id), &url, &Req::Download, error_for)?;
         let mut reader = response.into_body().into_with_config().reader();
         let mut buf = [0u8; 64 * 1024];
         loop {
@@ -232,16 +250,27 @@ impl Client {
         format!("/projects/{}{rest}", encode(&self.project))
     }
 
-    /// The request core. `sent_id` is the id a `task_not_found` message is
-    /// worded from; writes in later slices pass the id they sent.
-    fn call<T: DeserializeOwned>(
+    /// [`call`](Self::call) for a request under `/api/v1`.
+    fn call_v1<T: DeserializeOwned>(
         &self,
         sent_id: Option<&str>,
         path: &str,
         req: Req<'_>,
     ) -> Result<T> {
-        let url = format!("{}/api/v1{path}", self.url);
-        let response = self.exchange(sent_id, &url, &req)?;
+        self.call(sent_id, &format!("/api/v1{path}"), req, error_for)
+    }
+
+    /// The request core. `path` is the whole path under the configured URL;
+    /// `sent_id` is the id a "task not found" message is worded from.
+    fn call<T: DeserializeOwned>(
+        &self,
+        sent_id: Option<&str>,
+        path: &str,
+        req: Req<'_>,
+        mapper: Mapper,
+    ) -> Result<T> {
+        let url = format!("{}{path}", self.url);
+        let response = self.exchange(sent_id, &url, &req, mapper)?;
         let status = response.status().as_u16();
         let body = match response.into_body().read_to_string() {
             Ok(body) => body,
@@ -263,6 +292,7 @@ impl Client {
         sent_id: Option<&str>,
         url: &str,
         req: &Req<'_>,
+        mapper: Mapper,
     ) -> Result<ureq::http::Response<ureq::Body>> {
         let mut attempt = 1;
         loop {
@@ -278,6 +308,10 @@ impl Client {
                 },
             };
             let status = response.status().as_u16();
+            // A `426` already says that this `yman` is too old.
+            if status != 426 {
+                self.note_outdated(response.headers());
+            }
             if (200..300).contains(&status) {
                 return Ok(response);
             }
@@ -299,7 +333,25 @@ impl Client {
                 // A redirect is never followed, so its body is not an answer.
                 return Err(unexpected(&self.url));
             }
-            return Err(error_for(&self.url, &self.project, sent_id, status, &body));
+            return Err(mapper(&self.url, &self.project, sent_id, status, &body));
+        }
+    }
+
+    /// Tell the user once that the server knows a newer `yman` than this one.
+    fn note_outdated(&self, headers: &HeaderMap) {
+        if self.outdated_told.get() {
+            return;
+        }
+        let Some(current) = headers
+            .get("client-outdated")
+            .and_then(|value| value.to_str().ok())
+        else {
+            return;
+        };
+        let own = env!("CARGO_PKG_VERSION");
+        if newer(current, own) {
+            eprintln!("note: yman {current} is available; this is {own}");
+            self.outdated_told.set(true);
         }
     }
 
@@ -386,6 +438,47 @@ impl Client {
     }
 }
 
+/// Whether the version `theirs` is newer than `own`. The three numbers decide,
+/// then a release is newer than a pre-release of it; two pre-releases are
+/// equal. A text that is not a version is never newer.
+fn newer(theirs: &str, own: &str) -> bool {
+    match (version(theirs), version(own)) {
+        (Some(theirs), Some(own)) => theirs > own,
+        _ => false,
+    }
+}
+
+/// `major.minor.patch` with an optional `-pre` and `+build`, as its three
+/// numbers and whether it is a release. Only ASCII letters, digits, `.`, `+`
+/// and `-` pass, so a version is safe to print.
+fn version(text: &str) -> Option<([u64; 3], bool)> {
+    let allowed = |b: u8| b.is_ascii_alphanumeric() || b".+-".contains(&b);
+    if !text.bytes().all(allowed) {
+        return None;
+    }
+    let (text, build) = match text.split_once('+') {
+        Some((text, build)) => (text, Some(build)),
+        None => (text, None),
+    };
+    let (core, pre) = match text.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (text, None),
+    };
+    if build == Some("") || pre == Some("") {
+        return None;
+    }
+    let mut parts = core.split('.');
+    let mut numbers = [0u64; 3];
+    for number in &mut numbers {
+        let part = parts.next()?;
+        if !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *number = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some((numbers, pre.is_none()))
+}
+
 /// Whether `YMAN_ACTOR` names nobody on the server: the handle and every alias
 /// compare case-insensitively.
 fn actor_ignored(value: &str, handle: &str, aliases: &[String]) -> bool {
@@ -445,8 +538,9 @@ pub fn poke(url: &str) -> Result<()> {
     }
 }
 
-/// The `ureq` agent every request goes through: the timeouts, the user agent
-/// and `Accept` header, no redirect following, and the caller's proxy.
+/// The `ureq` agent every request goes through: the timeouts, the user agent,
+/// `Client-Version` and `Accept` headers, no redirect following, and the
+/// caller's proxy.
 fn agent(proxy: Option<Proxy>, timeout: Duration) -> Agent {
     Agent::config_builder()
         .http_status_as_error(false)
@@ -454,6 +548,15 @@ fn agent(proxy: Option<Proxy>, timeout: Duration) -> Agent {
         .timeout_global(Some(timeout))
         .user_agent(format!("yman/{}", env!("CARGO_PKG_VERSION")))
         .accept("application/json")
+        .middleware(
+            |mut request: ureq::http::Request<SendBody>, next: MiddlewareNext| {
+                request.headers_mut().insert(
+                    "client-version",
+                    HeaderValue::from_static(concat!("yman/", env!("CARGO_PKG_VERSION"))),
+                );
+                next.handle(request)
+            },
+        )
         .max_redirects(0)
         .max_redirects_will_error(false)
         .tls_config(
@@ -491,7 +594,7 @@ fn parse_url(url: &str) -> Result<ureq::http::Uri> {
 
 /// The answer when the body is not the shape expected: a `2xx` that does not
 /// parse, or a `3xx` (never followed, so its body is not an answer).
-fn unexpected(url: &str) -> anyhow::Error {
+pub(super) fn unexpected(url: &str) -> anyhow::Error {
     anyhow!("unexpected answer from {url}; the server may be newer than this yman")
 }
 
@@ -522,13 +625,13 @@ enum Failure {
     Fatal(String),
 }
 
-/// `error.details.retry_after_secs` of a `429` envelope.
+/// The wait a `429` body asks for: `params.retry_after_secs`, or
+/// `error.details.retry_after_secs` under `/api/v1`.
 fn retry_after_secs(body: &str) -> Option<u64> {
     let value: serde_json::Value = serde_json::from_str(body).ok()?;
     value
-        .get("error")?
-        .get("details")?
-        .get("retry_after_secs")?
+        .pointer("/params/retry_after_secs")
+        .or_else(|| value.pointer("/error/details/retry_after_secs"))?
         .as_u64()
 }
 
@@ -957,6 +1060,44 @@ mod tests {
             "01897f2a-3b4c-7000-8000-000000000000"
         );
         assert_ne!(idempotency_key(), idempotency_key());
+    }
+
+    #[test]
+    fn newer_compares_versions_by_number() {
+        let yes = [
+            ("99.0.0", "0.13.0"),
+            ("0.13.1", "0.13.0"),
+            ("1.0.0", "0.99.99"),
+            ("0.14.0", "0.9.0"),
+            ("0.13.0", "0.13.0-rc.1"),
+            ("0.14.0-rc.1", "0.13.0"),
+            ("0.14.0+build.5", "0.13.0"),
+        ];
+        for (theirs, own) in yes {
+            assert!(newer(theirs, own), "{theirs} against {own}");
+        }
+        let no = [
+            ("0.9.0", "0.13.0"),
+            ("0.13.0", "0.13.0"),
+            ("0.12.9", "0.13.0"),
+            ("0.13.0+build", "0.13.0"),
+            ("0.13.0-rc.1", "0.13.0"),
+            ("0.13.0-rc.2", "0.13.0-rc.1"),
+            ("0.14", "0.13.0"),
+            ("0.14.0.1", "0.13.0"),
+            ("0.14.x", "0.13.0"),
+            ("v0.14.0", "0.13.0"),
+            ("0..14", "0.13.0"),
+            ("0.14.0-", "0.13.0"),
+            ("0.14.0+", "0.13.0"),
+            ("+1.0.0", "0.13.0"),
+            ("99.0.0\u{1b}[2J", "0.13.0"),
+            ("99.0.0-a b", "0.13.0"),
+            ("", "0.13.0"),
+        ];
+        for (theirs, own) in no {
+            assert!(!newer(theirs, own), "{theirs:?} against {own}");
+        }
     }
 
     #[test]

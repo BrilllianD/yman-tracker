@@ -193,7 +193,7 @@ fn refused_url_refuses_connections() {
 fn meta_answer() -> Exchange {
     Exchange::new(
         "GET",
-        "/api/v1/meta",
+        "/api/server/meta",
         Reply::Json {
             status: 200,
             headers: vec![],
@@ -205,7 +205,7 @@ fn meta_answer() -> Exchange {
 fn me_answer() -> Exchange {
     Exchange::new(
         "GET",
-        "/api/v1/auth/me",
+        "/api/auth/me",
         Reply::Json {
             status: 200,
             headers: vec![],
@@ -221,7 +221,7 @@ fn me_answer() -> Exchange {
 fn project_answer() -> Exchange {
     Exchange::new(
         "GET",
-        "/api/v1/projects/LGT?counts=true",
+        "/api/projects/get?project=LGT&counts=true",
         Reply::Json {
             status: 200,
             headers: vec![],
@@ -241,7 +241,7 @@ fn project_answer() -> Exchange {
 fn init_project_answer() -> Exchange {
     Exchange::new(
         "GET",
-        "/api/v1/projects/LGT?counts=true",
+        "/api/projects/get?project=LGT&counts=true",
         Reply::Json {
             status: 200,
             headers: vec![],
@@ -279,17 +279,54 @@ fn init_cloud_cmd(fx: &common::Fx, dir: &Path, url: &str) -> assert_cmd::Command
     cmd
 }
 
-/// A `429` on `/meta` carrying `retry_after_secs` and the matching header.
+/// A `429` on `/server/meta` carrying `retry_after_secs` and the matching header.
 fn rate_limited(secs: u64) -> Exchange {
     Exchange::new(
         "GET",
-        "/api/v1/meta",
+        "/api/server/meta",
         Reply::Json {
             status: 429,
             headers: vec![("Retry-After".into(), secs.to_string())],
             body: format!(
-                r#"{{"error":{{"code":"rate_limited","message":"slow down","details":{{"retry_after_secs":{secs}}}}}}}"#
+                r#"{{"code":"request.rate_limited","params":{{"retry_after_secs":{secs}}},"request_id":"r-1"}}"#
             ),
+        },
+    )
+}
+
+/// Every request of this build names it in `Client-Version`.
+fn assert_client_version(request: &common::stub::Seen) {
+    let values: Vec<&str> = request
+        .headers
+        .iter()
+        .filter(|(name, _)| name == "client-version")
+        .map(|(_, value)| value.as_str())
+        .collect();
+    assert_eq!(
+        values,
+        [concat!("yman/", env!("CARGO_PKG_VERSION"))],
+        "{request:?}"
+    );
+}
+
+/// The same answer with `Client-Outdated: <current>` on it.
+fn outdated(mut exchange: Exchange, current: &str) -> Exchange {
+    let Reply::Json { headers, .. } = &mut exchange.reply else {
+        panic!("a JSON answer")
+    };
+    headers.push(("Client-Outdated".into(), current.into()));
+    exchange
+}
+
+/// A refusal of `GET <path>`.
+fn refusal(path: &str, status: u16, body: &str) -> Exchange {
+    Exchange::new(
+        "GET",
+        path,
+        Reply::Json {
+            status,
+            headers: vec![],
+            body: body.into(),
         },
     )
 }
@@ -339,9 +376,9 @@ fn cloud_status_prints_the_four_lines() {
     assert_eq!(
         paths,
         [
-            "/api/v1/meta",
-            "/api/v1/auth/me",
-            "/api/v1/projects/LGT?counts=true"
+            "/api/server/meta",
+            "/api/auth/me",
+            "/api/projects/get?project=LGT&counts=true"
         ],
         "{seen:?}"
     );
@@ -365,6 +402,141 @@ fn cloud_status_prints_the_four_lines() {
         );
         assert_eq!(header("accept"), Some("application/json"), "{request:?}");
     }
+    for request in &seen {
+        assert_client_version(request);
+    }
+}
+
+/// The note about a newer `yman` comes once, however many answers carry the
+/// header, and leaves stdout alone.
+#[test]
+fn cloud_outdated_client_is_told_once() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let note = format!(
+        "note: yman 99.0.0 is available; this is {}\n",
+        env!("CARGO_PKG_VERSION")
+    );
+
+    for json in [false, true] {
+        let stub = Stub::start(vec![
+            outdated(meta_answer(), "99.0.0"),
+            outdated(me_answer(), "99.0.0"),
+            outdated(project_answer(), "99.0.0"),
+        ]);
+        let mut cmd = fx.cloud(&plain, &stub);
+        cmd.arg("status");
+        let want = if json {
+            cmd.arg("--json");
+            format!("{}\n", status_json(&stub.url()))
+        } else {
+            status_text(&stub.url())
+        };
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert_eq!(stdout(&out), want);
+        assert_eq!(stderr(&out), note);
+    }
+
+    // On a `429` and then on the `200` that follows it.
+    let stub = Stub::start(vec![
+        outdated(rate_limited(0), "99.0.0"),
+        outdated(meta_answer(), "99.0.0"),
+        me_answer(),
+        project_answer(),
+    ]);
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), status_text(&stub.url()));
+    assert_eq!(stderr(&out), note);
+}
+
+/// A refusal carries the note too, ahead of its error; a `426` says it all
+/// itself.
+#[test]
+fn cloud_outdated_note_goes_with_a_refusal() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let v = env!("CARGO_PKG_VERSION");
+
+    let body = r#"{"code":"projects.project_not_found","params":{"key":"LGT"},"request_id":"r-1"}"#;
+    let stub = Stub::start(vec![outdated(
+        refusal("/api/server/meta", 404, body),
+        "99.0.0",
+    )]);
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "note: yman 99.0.0 is available; this is {v}\n\
+             error: no project LGT at {}; check .yman.toml\n",
+            stub.url()
+        )
+    );
+
+    let body =
+        r#"{"code":"request.client_outdated","params":{"minimum":"99.0.0"},"request_id":"r-1"}"#;
+    let stub = Stub::start(vec![outdated(
+        refusal("/api/server/meta", 426, body),
+        "99.0.0",
+    )]);
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "error: yman {v} is too old for {} (needs 99.0.0 or newer)\n",
+            stub.url()
+        )
+    );
+}
+
+/// A server with `/api/v1` only answers its own error object under `/api`: each
+/// of the three commands says so and writes nothing.
+#[test]
+fn cloud_old_server_is_named() {
+    let fx = common::Fx::new();
+    let body = r#"{"error":{"code":"not_found","message":"route /api/server/meta not found","details":{}}}"#;
+    let too_old = |url: &str| {
+        format!(
+            "error: the server at {url} is too old for yman {}; update the server\n",
+            env!("CARGO_PKG_VERSION")
+        )
+    };
+    let assert_refused = |out: std::process::Output, url: &str| {
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "");
+        assert_eq!(stderr(&out), too_old(url));
+    };
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let stub = Stub::start(vec![refusal("/api/server/meta", 404, body)]);
+    let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
+    assert_refused(out, &stub.url());
+
+    let stub = Stub::start(vec![refusal("/api/server/meta", 404, body)]);
+    let out = init_cloud_cmd(&fx, &fx.b, &stub.url()).output().unwrap();
+    assert_refused(out, &stub.url());
+    assert!(!fx.b.join(".yman.toml").exists(), ".yman.toml was written");
+
+    let stub = Stub::start(vec![refusal("/api/auth/me", 404, body)]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .arg("login")
+        .write_stdin("ymc_new\n")
+        .output()
+        .unwrap();
+    assert_refused(out, &stub.url());
+    assert!(
+        !std::path::Path::new(&credentials_path(&fx)).exists(),
+        "credentials were written"
+    );
 }
 
 #[test]
@@ -402,9 +574,9 @@ fn cloud_init_prints_the_summary() {
     assert_eq!(
         paths,
         [
-            "/api/v1/meta",
-            "/api/v1/auth/me",
-            "/api/v1/projects/LGT?counts=true"
+            "/api/server/meta",
+            "/api/auth/me",
+            "/api/projects/get?project=LGT&counts=true"
         ],
         "{seen:?}"
     );
@@ -443,9 +615,9 @@ fn cloud_init_ignores_git_flags() {
     assert_eq!(
         paths,
         [
-            "/api/v1/meta",
-            "/api/v1/auth/me",
-            "/api/v1/projects/LGT?counts=true"
+            "/api/server/meta",
+            "/api/auth/me",
+            "/api/projects/get?project=LGT&counts=true"
         ],
         "{seen:?}"
     );
@@ -540,9 +712,9 @@ fn cloud_key_check_init_fails_closed_and_writes_nothing() {
     assert_eq!(
         paths(&stub),
         [
-            "/api/v1/meta",
-            "/api/v1/auth/me",
-            "/api/v1/projects/LGT?counts=true"
+            "/api/server/meta",
+            "/api/auth/me",
+            "/api/projects/get?project=LGT&counts=true"
         ],
         "{:?}",
         stub.seen()
@@ -558,11 +730,12 @@ fn cloud_key_check_init_fails_closed_and_writes_nothing() {
         meta_answer(),
         Exchange::new(
             "GET",
-            "/api/v1/auth/me",
+            "/api/auth/me",
             Reply::Json {
                 status: 500,
                 headers: vec![],
-                body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+                body: r#"{"code":"request.internal","params":{},"detail":"d","request_id":"r-1"}"#
+                    .into(),
             },
         ),
     ]);
@@ -573,11 +746,11 @@ fn cloud_key_check_init_fails_closed_and_writes_nothing() {
     assert_eq!(stdout(&out), "");
     assert_eq!(
         stderr(&out),
-        format!("error: {} failed (500): boom\n", stub.url())
+        format!("error: {} failed (500)\n  request_id: r-1\n", stub.url())
     );
     assert_eq!(
         paths(&stub),
-        ["/api/v1/meta", "/api/v1/auth/me"],
+        ["/api/server/meta", "/api/auth/me"],
         "{:?}",
         stub.seen()
     );
@@ -589,11 +762,11 @@ fn cloud_key_check_init_fails_closed_and_writes_nothing() {
         me_answer(),
         Exchange::new(
             "GET",
-            "/api/v1/projects/LGT?counts=true",
+            "/api/projects/get?project=LGT&counts=true",
             Reply::Json {
                 status: 404,
                 headers: vec![],
-                body: r#"{"error":{"code":"project_not_found","message":"no project LGT","details":{}}}"#
+                body: r#"{"code":"projects.project_not_found","params":{"key":"LGT"},"detail":"d","request_id":"r-1"}"#
                     .into(),
             },
         ),
@@ -613,9 +786,9 @@ fn cloud_key_check_init_fails_closed_and_writes_nothing() {
     assert_eq!(
         paths(&stub),
         [
-            "/api/v1/meta",
-            "/api/v1/auth/me",
-            "/api/v1/projects/LGT?counts=true"
+            "/api/server/meta",
+            "/api/auth/me",
+            "/api/projects/get?project=LGT&counts=true"
         ],
         "{:?}",
         stub.seen()
@@ -628,12 +801,12 @@ fn cloud_key_check_init_fails_closed_and_writes_nothing() {
         me_answer(),
         Exchange::new(
             "GET",
-            "/api/v1/projects/LGT?counts=true",
+            "/api/projects/get?project=LGT&counts=true",
             Reply::Json {
                 status: 409,
                 headers: vec![],
                 body:
-                    r#"{"error":{"code":"git_project","message":"mirrored from git","details":{}}}"#
+                    r#"{"code":"projects.git_project","params":{"key":"LGT","git_url":"g"},"detail":"d","request_id":"r-1"}"#
                         .into(),
             },
         ),
@@ -650,9 +823,9 @@ fn cloud_key_check_init_fails_closed_and_writes_nothing() {
     assert_eq!(
         paths(&stub),
         [
-            "/api/v1/meta",
-            "/api/v1/auth/me",
-            "/api/v1/projects/LGT?counts=true"
+            "/api/server/meta",
+            "/api/auth/me",
+            "/api/projects/get?project=LGT&counts=true"
         ],
         "{:?}",
         stub.seen()
@@ -696,9 +869,9 @@ fn cloud_init_cloud_writes_the_file_and_switches_mode() {
     assert_eq!(
         paths,
         [
-            "/api/v1/meta",
-            "/api/v1/auth/me",
-            "/api/v1/projects/LGT?counts=true"
+            "/api/server/meta",
+            "/api/auth/me",
+            "/api/projects/get?project=LGT&counts=true"
         ],
         "{seen:?}"
     );
@@ -857,11 +1030,12 @@ fn cloud_key_check_init_cloud_writes_after_the_server() {
         meta_answer(),
         Exchange::new(
             "GET",
-            "/api/v1/auth/me",
+            "/api/auth/me",
             Reply::Json {
                 status: 500,
                 headers: vec![],
-                body: r#"{"error":{"code":"internal","message":"boom","details":{}}}"#.into(),
+                body: r#"{"code":"request.internal","params":{},"detail":"d","request_id":"r-1"}"#
+                    .into(),
             },
         ),
     ]);
@@ -870,7 +1044,7 @@ fn cloud_key_check_init_cloud_writes_after_the_server() {
     assert_eq!(stdout(&out), "");
     assert_eq!(
         stderr(&out),
-        format!("error: {} failed (500): boom\n", stub.url())
+        format!("error: {} failed (500)\n  request_id: r-1\n", stub.url())
     );
     let paths: Vec<String> = stub
         .seen()
@@ -879,7 +1053,7 @@ fn cloud_key_check_init_cloud_writes_after_the_server() {
         .collect();
     assert_eq!(
         paths,
-        ["/api/v1/meta", "/api/v1/auth/me"],
+        ["/api/server/meta", "/api/auth/me"],
         "{:?}",
         stub.seen()
     );
@@ -894,12 +1068,12 @@ fn cloud_key_check_init_cloud_writes_after_the_server() {
         me_answer(),
         Exchange::new(
             "GET",
-            "/api/v1/projects/LGT?counts=true",
+            "/api/projects/get?project=LGT&counts=true",
             Reply::Json {
                 status: 404,
                 headers: vec![],
                 body:
-                    r#"{"error":{"code":"project_not_found","message":"no project LGT","details":{}}}"#
+                    r#"{"code":"projects.project_not_found","params":{"key":"LGT"},"detail":"d","request_id":"r-1"}"#
                         .into(),
             },
         ),
@@ -922,9 +1096,9 @@ fn cloud_key_check_init_cloud_writes_after_the_server() {
     assert_eq!(
         paths,
         [
-            "/api/v1/meta",
-            "/api/v1/auth/me",
-            "/api/v1/projects/LGT?counts=true"
+            "/api/server/meta",
+            "/api/auth/me",
+            "/api/projects/get?project=LGT&counts=true"
         ],
         "{:?}",
         stub.seen()
@@ -1041,11 +1215,11 @@ fn cloud_status_rejected_token_is_not_authenticated() {
         meta_answer(),
         Exchange::new(
             "GET",
-            "/api/v1/auth/me",
+            "/api/auth/me",
             Reply::Json {
                 status: 401,
                 headers: vec![],
-                body: r#"{"error":{"code":"unauthenticated","message":"no token","details":{}}}"#
+                body: r#"{"code":"request.unauthenticated","params":{},"detail":"d","request_id":"r-1"}"#
                     .into(),
             },
         ),
@@ -1308,8 +1482,8 @@ fn cloud_reset_twice_exits_5() {
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![
-        Exchange::new("GET", "/api/v1/meta", Reply::Close),
-        Exchange::new("GET", "/api/v1/meta", Reply::Close),
+        Exchange::new("GET", "/api/server/meta", Reply::Close),
+        Exchange::new("GET", "/api/server/meta", Reply::Close),
     ]);
 
     let out = fx.cloud(&plain, &stub).arg("status").output().unwrap();
@@ -1351,7 +1525,7 @@ fn cloud_5xx_is_not_retried_and_exits_5() {
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![Exchange::new(
         "GET",
-        "/api/v1/meta",
+        "/api/server/meta",
         Reply::Json {
             status: 503,
             headers: vec![],
@@ -1375,15 +1549,16 @@ fn cloud_redirect_is_not_followed() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
-    // The envelope body would map to the server's message if the redirect went
-    // to `error_for`; the body of a redirect is not an answer.
+    // The error object would map to its own sentence if the redirect went
+    // to the mapper; the body of a redirect is not an answer.
     let stub = Stub::start(vec![Exchange::new(
         "GET",
-        "/api/v1/meta",
+        "/api/server/meta",
         Reply::Json {
             status: 302,
             headers: vec![("Location".into(), "/api/v1/moved".into())],
-            body: r#"{"error":{"code":"moved","message":"see elsewhere","details":{}}}"#.into(),
+            body: r#"{"code":"request.csrf_failed","params":{},"detail":"d","request_id":"r-1"}"#
+                .into(),
         },
     )]);
 
@@ -1407,7 +1582,7 @@ fn cloud_reset_once_is_retried() {
     let plain = fx.tmp.path().join("plain");
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![
-        Exchange::new("GET", "/api/v1/meta", Reply::Close),
+        Exchange::new("GET", "/api/server/meta", Reply::Close),
         meta_answer(),
         me_answer(),
         project_answer(),
@@ -1419,8 +1594,8 @@ fn cloud_reset_once_is_retried() {
     assert_eq!(stdout(&out), status_text(&stub.url()));
     let seen = stub.seen();
     assert_eq!(seen.len(), 4, "{seen:?}");
-    assert_eq!(seen[0].path_and_query, "/api/v1/meta");
-    assert_eq!(seen[1].path_and_query, "/api/v1/meta");
+    assert_eq!(seen[0].path_and_query, "/api/server/meta");
+    assert_eq!(seen[1].path_and_query, "/api/server/meta");
 }
 
 #[test]
@@ -1441,8 +1616,8 @@ fn cloud_short_429_waits_and_retries_once() {
     assert_eq!(stdout(&out), status_text(&stub.url()));
     let seen = stub.seen();
     assert_eq!(seen.len(), 4, "{seen:?}");
-    assert_eq!(seen[0].path_and_query, "/api/v1/meta");
-    assert_eq!(seen[1].path_and_query, "/api/v1/meta");
+    assert_eq!(seen[0].path_and_query, "/api/server/meta");
+    assert_eq!(seen[1].path_and_query, "/api/server/meta");
 }
 
 #[test]
@@ -1494,11 +1669,11 @@ fn cloud_unknown_project_exits_1_not_4() {
         me_answer(),
         Exchange::new(
             "GET",
-            "/api/v1/projects/LGT?counts=true",
+            "/api/projects/get?project=LGT&counts=true",
             Reply::Json {
                 status: 404,
                 headers: vec![],
-                body: r#"{"error":{"code":"project_not_found","message":"no project LGT","details":{}}}"#
+                body: r#"{"code":"projects.project_not_found","params":{"key":"LGT"},"detail":"d","request_id":"r-1"}"#
                     .into(),
             },
         ),
@@ -1569,7 +1744,7 @@ fn cloud_login_reads_stdin_and_writes_0600() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
-    assert_eq!(seen[0].path_and_query, "/api/v1/auth/me");
+    assert_eq!(seen[0].path_and_query, "/api/auth/me");
     assert_bearer(&stub, "ymc_new");
 
     let path = credentials_path(&fx);
@@ -1621,12 +1796,13 @@ fn cloud_login_rejected_token_writes_nothing() {
     std::fs::create_dir_all(&plain).unwrap();
     let stub = Stub::start(vec![Exchange::new(
         "GET",
-        "/api/v1/auth/me",
+        "/api/auth/me",
         Reply::Json {
             status: 401,
             headers: vec![],
-            body: r#"{"error":{"code":"unauthenticated","message":"no token","details":{}}}"#
-                .into(),
+            body:
+                r#"{"code":"request.unauthenticated","params":{},"detail":"d","request_id":"r-1"}"#
+                    .into(),
         },
     )]);
 
@@ -3478,6 +3654,7 @@ fn a_sync_that_pushed_pokes_the_mirror_once() {
     assert_eq!(seen[0].method, "POST");
     assert_eq!(seen[0].path_and_query, "/api/v1/mirror/poke/k");
     assert!(seen[0].body.is_empty(), "{seen:?}");
+    assert_client_version(&seen[0]);
     assert!(
         !seen[0]
             .headers
@@ -4107,6 +4284,7 @@ fn cloud_add_429_keeps_the_key() {
     let first = sent_key(&seen[0]);
     assert_key_format(&first);
     assert_eq!(sent_key(&seen[1]), first);
+    seen.iter().for_each(assert_client_version);
 }
 
 #[test]
@@ -8108,6 +8286,7 @@ fn cloud_cat_parity() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(seen[1].method, "GET");
+    seen.iter().for_each(assert_client_version);
     assert_eq!(
         seen[1].path_and_query,
         "/api/v1/projects/LGT/tasks/1/attachments/a.png"

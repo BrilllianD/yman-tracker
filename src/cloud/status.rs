@@ -1,10 +1,10 @@
 //! `yman status` in cloud mode (cloud §6.1).
 //!
-//! Three reads — `/meta` for the server version, `/auth/me` for the acting
-//! actor, `/projects/<KEY>?counts=true` for the project and its counts — then
-//! a pure text or JSON renderer. The JSON keeps every git-mode key with its
-//! neutral value, so a script testing `merge.in_progress` or `worktree.dirty`
-//! keeps working, and adds a `cloud` object.
+//! Three reads — `/server/meta` for the server version, `/auth/me` for the
+//! acting actor, `/projects/get` with `counts=true` for the project and its
+//! counts — then a pure text or JSON renderer. The JSON keeps every git-mode
+//! key with its neutral value, so a script testing `merge.in_progress` or
+//! `worktree.dirty` keeps working, and adds a `cloud` object.
 
 use crate::cli::StatusArgs;
 use crate::cloud::Target;
@@ -31,8 +31,8 @@ struct Report {
     other: i64,
 }
 
-/// The three reads of cloud §6.5 and their answer shapes: `/meta`,
-/// `/auth/me` and `/projects/<KEY>?counts=true`, in that order.
+/// The three reads of cloud §6.5 and their answer shapes: `/server/meta`,
+/// `/auth/me` and `/projects/get`, in that order.
 pub(super) struct Snapshot {
     pub(super) meta: Meta,
     pub(super) me: Me,
@@ -44,9 +44,13 @@ pub(super) struct Snapshot {
 /// and exit code.
 pub(super) fn snapshot(target: &Target) -> Result<Snapshot> {
     let client = Client::new(target)?;
-    let meta: Meta = client.get("/meta", &[])?;
-    let me: Me = client.get("/auth/me", &[])?;
-    let project: Project = client.get(&client.project(""), &[("counts", "true".to_string())])?;
+    let meta: Meta = client.read("/server/meta", &[])?;
+    let me: Me = client.read("/auth/me", &[])?;
+    let query = [
+        ("project", target.project.clone()),
+        ("counts", "true".to_string()),
+    ];
+    let project: Project = client.read("/projects/get", &query)?;
     let surprising = || {
         anyhow!(
             "unexpected answer from {}; the server may be newer than this yman",

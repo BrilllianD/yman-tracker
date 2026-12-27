@@ -35,7 +35,7 @@ pub fn run(target: &Target, a: LoginArgs) -> Result<()> {
 
     let token = read_token()?;
     let client = Client::with_token(target, token.clone())?;
-    let me: Me = client.get("/auth/me", &[])?;
+    let me: Me = client.read("/auth/me", &[])?;
 
     let mut entry = match table.remove(&target.url) {
         Some(toml::Value::Table(entry)) => entry,

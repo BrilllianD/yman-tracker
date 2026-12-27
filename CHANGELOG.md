@@ -13,9 +13,16 @@ under [Releasing](README.md#releasing) in the README.
   a task that is started, blocked, closed or somebody else's with the new exit code 6, and publishes
   the claim, so two clones cannot both take one task. Git mode only for now.
 - `yman list` is an alias of `yman ls`, and `yman close` of `yman done`, in git and cloud mode.
+- Cloud mode prints `note: yman <current> is available; this is <v>` once when the server knows a
+  newer `yman`, and names its version to the server in `Client-Version`.
 
 ### Changed
 
+- **Breaking:** cloud mode needs a tracker server with the `/api/<context>` addresses; `status`,
+  `init` and `login` answer an older one with `the server at <url> is too old for yman <v>; update
+  the server`. Their error messages changed: `5xx` prints `<url> failed (<status>)` and the
+  `request_id` without the server's message, and an unknown refusal prints `<url> refused the
+  request (<code>)`.
 - The yman skill loads less text: cloud mode, the special exit 3 cases, first-time setup and
   working with plans are separate files (`cloud.md`, `exit-3.md`, `first-setup.md`, `plans.md`)
   next to `SKILL.md`, and `SKILL.md` and the `yman-task` skill are shorter with the same rules;

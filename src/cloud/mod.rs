@@ -35,6 +35,8 @@ mod ls;
 #[cfg(feature = "cloud")]
 mod plan;
 #[cfg(feature = "cloud")]
+mod refusal;
+#[cfg(feature = "cloud")]
 mod rm;
 #[cfg(feature = "cloud")]
 mod set;

@@ -255,6 +255,51 @@ commit.
 | any other server error code, or a row above missing its detail key | the server's `message` — exit 1 |
 | `404 task_not_found`, or an id in `missing` of `show`'s `ids` request | `task <sent id> not found` — exit 4, decided by the error code, never by the status; for a `missing` id, `<sent id>` is the id as given |
 
+### Cloud refusals: `status`, `init` and `login`
+
+These three commands use the server's `/api/<context>` addresses, where a refusal is a code with
+parameters and `yman` words the message. The other cloud commands still use `/api/v1` and print the
+rows above. Common to both are the rows for a server that cannot be reached, a TLS failure, a `413`
+without an error object and an answer `yman` cannot parse or a `3xx`. Every text from the server is
+folded into one line. Exit 1 unless the row says otherwise.
+
+| Answer | Message |
+|---|---|
+| any `500` or `503` | `<url> failed (<status>)<tail>` — exit 5; `<tail>` is a second line `  request_id: <rid>` when the answer carries one, else empty |
+| `request.unauthenticated`, or `401` without an error object | `not authenticated at <url>; set YMAN_TOKEN or run: yman login` |
+| the error object of `/api/v1` instead (a server without the new addresses) | `the server at <url> is too old for yman <v>; update the server`; with a `5xx` status `<url> failed (<status>)` — exit 5 |
+| `request.forbidden`, reason `token_projects` | `this token has no access to project <KEY>` |
+| `request.forbidden`, reason `level` | `you have <level> access to project <KEY>; this needs <required>` |
+| `request.forbidden`, any other reason | `forbidden: <reason>` |
+| `request.csrf_failed` | `CSRF check failed` |
+| `request.payload_too_large` | `payload too large, at most <max_bytes> bytes` |
+| `request.rate_limited` with `retry_after_secs` over 10, or on the second answer | `too many requests to <url>; retry in <retry_after_secs> s` |
+| `request.validation_failed` | one `field: reason` line per entry of `errors`; a comment that is too long prints `comment is longer than 256 KB` |
+| `request.idempotency_mismatch` | `the idempotency key was used for a different request` |
+| `request.client_outdated` | `yman <v> is too old for <url> (needs <minimum> or newer)` |
+| `request.route_not_found` and every other `..._not_found` with a kind | `<kind> <id> not found` |
+| `request.id_taken` and every other conflict with a field | `<field> conflicts with an existing value` |
+| `auth.invalid_credentials` | `wrong e-mail or password, or the link is not valid` |
+| `auth.mail_not_configured` | `mail is not configured` |
+| `tasks.task_not_found` | `task <id> not found`, with the id `yman` sent — exit 4 |
+| `tasks.invalid_status` | `unknown status "<status>"; allowed: <a>, <b>` |
+| `tasks.sections_invalid` | `sections refused: <reason>` |
+| `tasks.relation_invalid` | `relation refused: <reason>` |
+| `tasks.body_conflict` | `the body changed after base_rev` |
+| `tasks.range_not_satisfiable` | `range not satisfiable, the file has <size> bytes` |
+| `tasks.no_cancel_status` | `the project has no cancel status` |
+| `tasks.no_blocked_status` | `the project has no blocked status` |
+| `tasks.not_closed` | `task status <status> is not closed` |
+| `projects.project_not_found` (also a project the token cannot see) | `no project <KEY> at <url>; check .yman.toml` |
+| `projects.project_archived` | `project <KEY> is archived` |
+| `projects.status_in_use` | `status <status> is used by <tasks> tasks` |
+| `projects.unsupported_in_git_project` | `<field> is not supported in a git project` |
+| `projects.git_project` | `project <KEY> is mirrored from git; use git mode in its repository` |
+| `actors.last_admin` | `the change would leave no enabled admin` |
+| `repositories.read_only` | `repository is read-only` |
+| any other code, or a row above missing its parameter | `<url> refused the request (<code>)`, then a line `  <detail> (request_id: <rid>)` with what the answer carries |
+| an answer without an error object that no row above covers | `unexpected answer from <url>; the server may be newer than this yman` |
+
 ### Exit-code-3 messages
 
 | Situation | Message |
@@ -280,6 +325,7 @@ Never fatal, always stderr:
 
 | Message | When |
 |---|---|
+| `note: yman <current> is available; this is <v>` | a cloud command whose server names a newer `yman` in `Client-Outdated`; printed once, stdout and the exit code are unchanged |
 | `warning: id scheme is "<s>" (from config.toml); --id-scheme ignored` | `init` on an existing history with a conflicting flag |
 | `note: waiting for another yman command in this clone to finish` | a writing command (or `sync`) found the per-clone lock held by another yman; printed once, then it waits with no timeout |
 | `warning: cannot lock <path>: <why>; not serialising with other yman commands` | the filesystem under `.git` does not support file locks; the command runs unserialised |
