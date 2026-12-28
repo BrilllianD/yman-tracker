@@ -926,10 +926,16 @@ freezes that section. To cut `X.Y.Z`:
 4. Run the full gate (`cargo fmt --check`, clippy, `cargo test`,
    `scripts/spike-symref.sh`, `scripts/book.sh`) and
    `scripts/synthetic-project.sh`.
-5. Commit as `chore: release X.Y.Z` and merge into `main` with `--no-ff`.
-6. Tag the merge: `git tag -a vX.Y.Z -m "yman X.Y.Z"`, then push `main` and
+5. Run the client check. Build both binaries (`cargo build --release` here,
+   `cargo build` in `server/` of the server repository), then run
+   `/pro/tools/yman-tracker-server/scripts/yman-check.sh <server binary> <yman binary>`
+   with the release build of this version.
+   The check runs green before every release of the server and of yman.
+   The last line on stderr must be `YMAN-CHECK: PASS`.
+6. Commit as `chore: release X.Y.Z` and merge into `main` with `--no-ff`.
+7. Tag the merge: `git tag -a vX.Y.Z -m "yman X.Y.Z"`, then push `main` and
    the tag.
-7. `cargo publish --dry-run`, then `cargo publish`. A published version can be
+8. `cargo publish --dry-run`, then `cargo publish`. A published version can be
    yanked but never replaced, so the dry run is the last look.
 
 The package on crates.io is `yman-tracker` and the binary `yman`. `exclude`
