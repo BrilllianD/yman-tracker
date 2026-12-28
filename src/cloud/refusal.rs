@@ -12,7 +12,9 @@ use anyhow::anyhow;
 use serde_json::Value;
 
 /// The request a refusal answers. `path` is without `/api`; `id` is set only
-/// when "task not found" is about the id of the command.
+/// when "task not found" is about the id of the command. `tasks.taken` needs it
+/// too, as its parameters do not name the task: without it that refusal becomes
+/// the general one, exit 1.
 pub(super) struct Sent<'a> {
     pub(super) path: &'a str,
     pub(super) id: Option<&'a str>,

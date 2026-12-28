@@ -43,7 +43,7 @@ one commit each, and `-m <text>` to comment in the same commit. Without `statuse
 `comment <id> -m <text>` adds a note; without `-m` it reads stdin to EOF, so pass `-m`. Record a choice
 someone could have made differently: `decide <id> -m <what> --why <text> --evidence "<class>: <text>"`
 (class `measured|inferred|guess`; `--phase <p>`, `--result keep|revert|open|done`, default `open`); no single task: on its epic. `decisions [--task <id>] [--tail N] [--json]` reads them by time.
-In git mode `claim <id>` fetches, checks, commits and pushes, no `sync` around it; it fails, changing nothing, when the task is started, `blocked`, closed or somebody else's (`set` and `start` overwrite).
+In git mode `claim <id>` fetches, checks, commits and pushes, no `sync` around it; it fails, changing nothing, when the task is started, `blocked`, closed or somebody else's (in either mode, `set` and `start` overwrite).
 
 ## Plans
 

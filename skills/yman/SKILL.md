@@ -31,9 +31,9 @@ EOF
 
 In git mode `yman claim <id>` fetches, checks, commits and pushes in one call, so it needs no `yman sync` around it. When the task is already started, blocked, closed or somebody else's it exits 6 (`task <id> is taken: ...`) and changes nothing: pick another task, or say so. Never take it over with `set` or `start`, which overwrite, unless the user asks. `nothing claimed: ...` (exit 1) means the claim was not published; do not start the work.
 
-In cloud mode the command is `yman claim <id> -m "on it"`: no `-a` (the token's user gets the task) and no `sync`. Exit 6 means taken, as in git mode; every started status counts as taken.
+In cloud mode the command is `yman claim <id> -m "on it"`: no `-a` (the token's user gets the task) and no `sync`. Exit 6 means taken, as in git mode: pick another task, or say so, and never take it over with `set` or `start` unless the user asks. Every started status counts as taken.
 
-A yman without the command (`unrecognized subcommand 'claim'`, or a refusal of the command in cloud mode): `yman sync`, `yman show <id> -n 0`, stop if taken, then `yman set <id> --status doing -a <me> -m "on it"` and `yman sync`.
+Only for a yman without the command, known by one of two signs (`unrecognized subcommand 'claim'`, or yman 0.14.0 in cloud mode with an error ending in `is not available in cloud mode`): `yman sync`, `yman show <id> -n 0`, stop if taken, then `yman set <id> --status doing -a <me> -m "on it"` and `yman sync`. Any other refusal of `claim` is no reason to do this.
 
 ## Syncing around status changes
 
