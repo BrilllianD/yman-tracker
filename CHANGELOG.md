@@ -7,6 +7,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-28
+
 ### Added
 
 - `yman claim <id> [-m <text>]` works in cloud mode. It takes no `-a` there, the task goes to the
@@ -766,7 +768,8 @@ First tagged release.
 - Refs are read from disk instead of by spawning `git`.
 - A task is looked up from folder names alone.
 
-[Unreleased]: https://github.com/BrilllianD/yman-tracker/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/BrilllianD/yman-tracker/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/BrilllianD/yman-tracker/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/BrilllianD/yman-tracker/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/BrilllianD/yman-tracker/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/BrilllianD/yman-tracker/compare/v0.11.0...v0.12.0
