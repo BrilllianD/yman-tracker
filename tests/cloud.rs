@@ -4264,10 +4264,48 @@ fn cloud_no_ops_send_no_request() {
             |_| "error: yman decide is not available in cloud mode\n".to_string(),
         ),
         (
-            &["claim", "1"],
+            &["claim", "1", "-a", "ann"],
             1,
             |_| String::new(),
-            |_| "error: yman claim is not available in cloud mode\n".to_string(),
+            |_| {
+                "error: claim takes no -a in cloud mode, the task goes to the token's actor; run: yman claim 1\n".to_string()
+            },
+        ),
+        (
+            &["claim", "1", "-a", ""],
+            1,
+            |_| String::new(),
+            |_| {
+                "error: claim takes no -a in cloud mode, the task goes to the token's actor; run: yman claim 1\n".to_string()
+            },
+        ),
+        (
+            &["claim", "1", "--assignee", "-"],
+            1,
+            |_| String::new(),
+            |_| {
+                "error: claim takes no -a in cloud mode, the task goes to the token's actor; run: yman claim 1\n".to_string()
+            },
+        ),
+        (
+            &["claim", "1", "-a", "ann", "-m", " "],
+            1,
+            |_| String::new(),
+            |_| {
+                "error: claim takes no -a in cloud mode, the task goes to the token's actor; run: yman claim 1\n".to_string()
+            },
+        ),
+        (
+            &["claim", ""],
+            4,
+            |_| String::new(),
+            |_| "error: task  not found\n".to_string(),
+        ),
+        (
+            &["claim", "1", "-m", " "],
+            1,
+            |_| String::new(),
+            |_| "error: empty comment\n".to_string(),
         ),
     ];
 
@@ -4939,6 +4977,18 @@ fn patched_with(row: &str, changes: &str, commented: bool, notes: &str) -> Reply
         headers: vec![],
         body: format!(
             r#"{{"task":{row},"changes":{changes},"commented":{commented},"notes":[{notes}]}}"#
+        ),
+    }
+}
+
+/// The `200` of `/api/tasks/claim`: [`patched_with`] plus the caller's handle,
+/// `assignee` being JSON text.
+fn claimed(row: &str, changes: &str, commented: bool, assignee: &str) -> Reply {
+    Reply::Json {
+        status: 200,
+        headers: vec![],
+        body: format!(
+            r#"{{"task":{row},"changes":{changes},"commented":{commented},"notes":[],"assignee":{assignee}}}"#
         ),
     }
 }
@@ -9810,7 +9860,7 @@ fn cloud_key_check_every_command_is_served() {
         ("plan", &["plan", "1"], Want::Reach),
         ("edit", &["edit", "1"], Want::Reach),
         ("set", &["set", "1", "--title", "x"], Want::Reach),
-        ("claim", &["claim", "1"], Want::Local(1)),
+        ("claim", &["claim", "1"], Want::Reach),
         ("start", &["start", "1"], Want::Reach),
         ("done", &["done", "1"], Want::Reach),
         ("move", &["move", "1", "done"], Want::Reach),
@@ -9893,4 +9943,179 @@ fn cloud_key_check_every_command_is_served() {
     rows.sort_unstable();
     rows.dedup();
     assert_eq!(rows, named, "the table and `yman --help` disagree");
+}
+
+/// The changes of a claim of a free, unassigned task, the new assignee being
+/// `UUID_A`.
+fn claim_changes() -> String {
+    format!(
+        r#"{{"assignee_id":[null,"{UUID_A}"],"category":["todo","started"],"status":["todo","doing"]}}"#
+    )
+}
+
+#[test]
+fn cloud_claim_prints_git_modes_lines() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    fx.shared_titles(&["T"]);
+    let git = fx
+        .yman(&fx.a)
+        .env("YMAN_ACTOR", "claude")
+        .args(["claim", "1", "-m", "on it"])
+        .output()
+        .unwrap();
+    assert_eq!(git.status.code(), Some(0), "{}", stderr(&git));
+    let lines = "1: status todo -> doing\n1: assignee - -> claude\n1: commented\n";
+    assert_eq!(stdout(&git), lines);
+
+    let run = |script: Vec<Exchange>, actor: Option<&str>| {
+        let stub = Stub::start(script);
+        let mut cmd = fx.cloud(&plain, &stub);
+        if let Some(actor) = actor {
+            cmd.env("YMAN_ACTOR", actor);
+        }
+        let out = cmd.args(["claim", "1", "-m", "on it"]).output().unwrap();
+        (out, stub.seen())
+    };
+    let answer = |assignee: &str| {
+        verb_post(
+            "claim",
+            claimed(&set_row("1"), &claim_changes(), true, assignee),
+        )
+    };
+
+    let (cloud, seen) = run(vec![answer(r#""claude""#)], None);
+    assert_eq!(cloud.status.code(), git.status.code(), "{}", stderr(&cloud));
+    assert_eq!(stdout(&cloud), stdout(&git));
+    assert_eq!(stderr(&cloud), "");
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert_eq!(seen[0].method, "POST");
+    assert_eq!(seen[0].path_and_query, "/api/tasks/claim");
+    assert_eq!(
+        String::from_utf8_lossy(&seen[0].body),
+        r#"{"task":"1","project":"LGT","comment":"on it"}"#
+    );
+    assert_key_format(&sent_key(&seen[0]));
+
+    // Open and already the caller's: only the status changes.
+    let (out, seen) = run(
+        vec![verb_post(
+            "claim",
+            claimed(
+                &set_row("1"),
+                r#"{"category":["todo","started"],"status":["todo","doing"]}"#,
+                false,
+                r#""claude""#,
+            ),
+        )],
+        None,
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "1: status todo -> doing\n");
+    assert_eq!(seen.len(), 1, "{seen:?}");
+
+    // No usable handle: the claim landed, so the uuid stands in for the name.
+    let uuid_lines = format!("1: status todo -> doing\n1: assignee - -> {UUID_A}\n1: commented\n");
+    let missing = verb_post(
+        "claim",
+        patched_with(&set_row("1"), &claim_changes(), true, ""),
+    );
+    for reply in [missing, answer("null"), answer("7"), answer(r#"" ""#)] {
+        let (out, seen) = run(vec![reply], None);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert_eq!(stdout(&out), uuid_lines);
+        assert_eq!(stderr(&out), "");
+        assert_eq!(seen.len(), 1, "{seen:?}");
+    }
+
+    let (out, seen) = run(vec![me_answer(), answer(r#""claude""#)], Some("bob"));
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), lines);
+    assert_eq!(
+        stderr(&out),
+        "warning: YMAN_ACTOR \"bob\" ignored in cloud mode; acting as claude\n"
+    );
+    assert_eq!(seen.len(), 2, "{seen:?}");
+}
+
+#[test]
+fn cloud_claim_retry_and_refusals() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let claim =
+        |stub: &Stub, id: &str| fx.cloud(&plain, stub).args(["claim", id]).output().unwrap();
+    let close = || verb_post("claim", Reply::Close);
+    let taken = || {
+        verb_post(
+            "claim",
+            problem(
+                409,
+                "tasks.taken",
+                r#"{"status":"doing","assignee":"claude","rev":812}"#,
+            ),
+        )
+    };
+
+    // The first answer is lost, the stored `200` comes on the retry.
+    let stub = Stub::start(vec![
+        close(),
+        verb_post(
+            "claim",
+            claimed(&set_row("14"), &claim_changes(), false, r#""claude""#),
+        ),
+    ]);
+    let out = claim(&stub, "14");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(
+        stdout(&out),
+        "14: status todo -> doing\n14: assignee - -> claude\n"
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(sent_key(&seen[0]), sent_key(&seen[1]));
+
+    // The stored `409` comes on the retry. A second `claim` is a new claim.
+    let stub = Stub::start(vec![close(), taken(), taken()]);
+    for _ in 0..2 {
+        let out = claim(&stub, "14");
+        assert_eq!(out.status.code(), Some(6), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "");
+        assert_eq!(
+            stderr(&out),
+            "error: task 14 is taken: doing, assigned to claude\n"
+        );
+    }
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 3, "{seen:?}");
+    assert_eq!(sent_key(&seen[0]), sent_key(&seen[1]));
+    assert_ne!(sent_key(&seen[1]), sent_key(&seen[2]));
+
+    // Both tries are lost.
+    let stub = Stub::start(vec![close(), close()]);
+    let out = claim(&stub, "14");
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert!(
+        stderr(&out).starts_with("error: cannot reach "),
+        "{}",
+        stderr(&out)
+    );
+    let seen = stub.seen();
+    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(sent_key(&seen[0]), sent_key(&seen[1]));
+
+    let stub = Stub::start(vec![verb_post("claim", not_found("LGT-99"))]);
+    let out = claim(&stub, "99");
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "error: task 99 not found\n");
+
+    let stub = Stub::start(vec![verb_post("claim", problem(503, "x", "{}"))]);
+    let out = claim(&stub, "14");
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), failed_line(&stub.url(), 503));
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 }

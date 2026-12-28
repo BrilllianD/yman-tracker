@@ -23,10 +23,13 @@ commit that file so every clone uses the same tracker. `yman inbox [--all]
 [-n N] [--json]` lists your notifications and `yman inbox read <id>...` (or
 `--all`) marks them read.
 
-`path`, `git`, `claim`, `decide`, `decisions` and `hooks install` / `hooks
-remove` refuse with exit 1 (take a task with `yman show <id> -n 0`, then `yman
-set <id> --status doing -a <me> -m "on it"`); there are no task folders, no local history and no hooks to
+`path`, `git`, `decide`, `decisions` and `hooks install` / `hooks
+remove` refuse with exit 1; there are no task folders, no local history and no hooks to
 manage. `status` and `log` print the server's facts rather than git's.
+
+Take a task with `yman claim <id> -m "on it"`. It takes no `-a`: the token's user gets the task.
+Every started status counts as taken, your own included (exit 6). After exit 5 the claim may have
+been applied, so read the task first.
 
 A yman built with `--no-default-features` has no cloud support and refuses with
 `this repository keeps its tasks at <url> (project <KEY>), and this yman was

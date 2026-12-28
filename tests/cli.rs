@@ -16100,3 +16100,26 @@ fn claim_pushes_once_with_autosync() {
     assert_eq!(fx.runs(&hooks), 1);
     assert_eq!(stderr(&out), "note: pushed 1 task commit(s)\n");
 }
+
+/// Cloud mode refuses `-a` on `claim`, so an agent that copies a claim line
+/// with it must see that the line is git mode's, and must find the cloud one.
+#[test]
+fn claim_lines_name_their_mode() {
+    for name in ["docs/agents.md", "skills/yman/SKILL.md"] {
+        let text =
+            std::fs::read_to_string(format!("{}/{name}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let with_a: Vec<&str> = text
+            .lines()
+            .filter(|l| l.contains("claim <id> -a"))
+            .collect();
+        assert!(!with_a.is_empty(), "{name}: no claim line with -a");
+        for line in with_a {
+            assert!(line.contains("git mode"), "{name}: {line}");
+        }
+        assert!(
+            text.lines()
+                .any(|l| l.contains("yman claim <id> -m \"on it\"") && l.contains("cloud mode")),
+            "{name}: no cloud claim line"
+        );
+    }
+}

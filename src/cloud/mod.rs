@@ -413,7 +413,7 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         #[cfg(not(feature = "cloud"))]
         Cmd::Set(_) => Err(refuse(target, "set")),
         #[cfg(feature = "cloud")]
-        Cmd::Claim(_) => Err(anyhow!("yman claim is not available in cloud mode")),
+        Cmd::Claim(a) => verbs::claim(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::Claim(_) => Err(refuse(target, "claim")),
         #[cfg(feature = "cloud")]
@@ -1078,7 +1078,6 @@ mod tests {
                 "yman decisions is not available in cloud mode".to_string()
             )),
             "decide" => Some(Err("yman decide is not available in cloud mode".to_string())),
-            "claim" => Some(Err("yman claim is not available in cloud mode".to_string())),
             "git" => Some(Err("no task history in git in cloud mode".to_string())),
             "hooks" | "sync" | "refresh" => Some(Ok(())),
             _ => None,
@@ -1096,7 +1095,7 @@ mod tests {
     const SERVED: &[&str] = &[
         "status", "login", "ls", "plan", "show", "tags", "state", "add", "set", "start", "done",
         "move", "cancel", "reopen", "prio", "rm", "attach", "detach", "cat", "comment", "edit",
-        "log", "init", "inbox",
+        "log", "init", "inbox", "claim",
     ];
     #[cfg(not(feature = "cloud"))]
     const SERVED: &[&str] = &[];

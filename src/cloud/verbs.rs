@@ -1,7 +1,9 @@
-//! `yman start`, `done`, `cancel`, `reopen`, `move` and `prio` in cloud mode
-//! (cloud §6.2-6.3, api §8.3-8.4): one request per call, the verb's address or
-//! `/api/tasks/update` for one id, one `/api/tasks/bulk` with `atomic: false`
-//! for several, and git mode's change lines.
+//! `yman claim`, `start`, `done`, `cancel`, `reopen`, `move` and `prio` in
+//! cloud mode (cloud §6.2-6.3, api §8.3-8.4): one request per call, the verb's
+//! address or `/api/tasks/update` for one id, one `/api/tasks/bulk` with
+//! `atomic: false` for several, and git mode's change lines. `claim` takes one
+//! id and no `-a`: the server gives the task to the token's actor, or refuses
+//! it as taken.
 //!
 //! Every pure refusal git mode makes without project config runs before a
 //! client is built and before any request, for every id at once: an empty id
@@ -9,13 +11,14 @@
 //! a verb uses, the cancel status and the reopen check belong to the server,
 //! so its messages print unchanged.
 
-use crate::cli::{MoveArgs, PrioArgs, VerbArgs};
+use crate::cli::{ClaimArgs, MoveArgs, PrioArgs, VerbArgs};
 use crate::cloud::Target;
 use crate::cloud::client::Client;
 use crate::cloud::refusal::{self, Sent};
 use crate::cloud::set;
 use crate::cloud::wire;
 use crate::errors::NotFound;
+use crate::task::one_line;
 use anyhow::{Result, anyhow, bail};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -27,6 +30,46 @@ pub(super) fn verb(target: &Target, verb: &'static str, a: VerbArgs) -> Result<(
     } else {
         bulk(target, &a.ids, verb, None, comment)
     }
+}
+
+pub(super) fn claim(target: &Target, a: ClaimArgs) -> Result<()> {
+    if a.assignee.is_some() {
+        bail!(
+            "claim takes no -a in cloud mode, the task goes to the token's actor; run: yman claim {}",
+            a.id
+        );
+    }
+    let comment = checks(std::slice::from_ref(&a.id), a.message)?;
+    let client = Client::new(target)?;
+    let answer: wire::Claimed = client.send_about(
+        "/tasks/claim",
+        &a.id,
+        &wire::OnTask {
+            task: &a.id,
+            project: &target.project,
+            body: wire::VerbBody { comment },
+        },
+    )?;
+    // `changes` holds the new assignee's uuid and the answer its handle.
+    // Without a usable handle the uuid names itself: with no entry both sides
+    // would read `-` and the line would be dropped.
+    let mut actors = HashMap::new();
+    let changes = &answer.patched.changes;
+    if let Some(uuid) = changes
+        .get("assignee_id")
+        .and_then(|pair| pair.get(1))
+        .and_then(Value::as_str)
+    {
+        let name = answer
+            .assignee
+            .as_str()
+            .map(one_line)
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| uuid.to_string());
+        actors.insert(uuid.to_string(), name);
+    }
+    set::print_patched(target, &a.id, &answer.patched, &actors);
+    Ok(())
 }
 
 pub(super) fn run_move(target: &Target, a: MoveArgs) -> Result<()> {

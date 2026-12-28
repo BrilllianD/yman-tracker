@@ -218,8 +218,8 @@ commit.
 | cloud `hooks install` or `hooks remove` | `hooks are not used in cloud mode` — exit 1 |
 | cloud `decisions` | `yman decisions is not available in cloud mode` — exit 1 |
 | cloud `decide` | `yman decide is not available in cloud mode` — exit 1 |
-| cloud `claim` | `yman claim is not available in cloud mode` — exit 1 |
-| `claim` on a task that is started, `blocked`, closed or somebody else's | `task <id> is taken: <status>, assigned to <who>` or `task <id> is taken: <status>, unassigned` — exit 6 |
+| cloud `claim` with `-a`, any value | `claim takes no -a in cloud mode, the task goes to the token's actor; run: yman claim <id>` — exit 1, before any request; `<id>` as typed |
+| `claim` on a task that is started, `blocked`, closed or somebody else's | in both modes, `task <id> is taken: <status>, assigned to <who>` or `task <id> is taken: <status>, unassigned` — exit 6 |
 | `claim` with a blank or `-` assignee | `claim needs an assignee; pass -a <who>` |
 | `claim` cannot reach origin | `nothing claimed: fetch failed`, with git's stderr printed above |
 | `claim` cannot push | `nothing claimed: push failed`, with git's stderr printed above |
@@ -270,7 +270,7 @@ its exit code. Exit 1 unless the row says otherwise.
 | `request.id_taken` and every other conflict with a field | `<field> conflicts with an existing value` |
 | `auth.invalid_credentials` | `wrong e-mail or password, or the link is not valid` |
 | `auth.mail_not_configured` | `mail is not configured` |
-| `tasks.task_not_found`, or an id in `missing` of `show` with several ids | `task <id> not found` — exit 4; `<id>` is the id of the command for a read of one task, else the one the server names as missing, which for a write may be a `--relate` or `--waits-on` target |
+| `tasks.task_not_found`, or an id in `missing` of `show` with several ids | `task <id> not found` — exit 4; `<id>` is the id of the command for a read of one task and for `claim`, else the one the server names as missing, which for a write may be a `--relate` or `--waits-on` target |
 | `tasks.invalid_status` | `unknown status "<status>"; allowed: <a>, <b>` |
 | `tasks.sections_invalid` | `sections refused: <reason>` |
 | `tasks.relation_invalid` | `relation refused: <reason>` |
@@ -279,6 +279,7 @@ its exit code. Exit 1 unless the row says otherwise.
 | `tasks.no_cancel_status` | `the project has no cancel status` |
 | `tasks.no_blocked_status` | `the project has no blocked status` |
 | `tasks.not_closed` | `task status <status> is not closed` |
+| `tasks.taken` (`claim`) | `task <id> is taken: <status>, assigned to <who>` or, without an assignee, `task <id> is taken: <status>, unassigned` — exit 6; `<id>` is the id of the command |
 | `projects.project_not_found` (also a project the token cannot see) | `no project <KEY> at <url>; check .yman.toml` |
 | `projects.project_archived` | `project <KEY> is archived` |
 | `projects.status_in_use` | `status <status> is used by <tasks> tasks` |

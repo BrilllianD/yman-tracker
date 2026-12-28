@@ -133,7 +133,7 @@ support; reinstall without --no-default-features: cargo install yman-tracker`, e
 silent and exits 0, a detection error included. The default build serves `status`, `login`,
 `inbox`, `inbox read`, `ls`, `show`, `plan`, `log`, `tags`, `state`, `add`, `set`, `start`, `done`,
 `move`, `cancel`, `reopen`, `prio`, `rm`, `attach`, `detach`, `cat`, `comment`, `edit`,
-`tags rename`, `tags rm`, `state set` and `init` from the server (see their sections below; the tag
+`tags rename`, `tags rm`, `state set`, `claim` and `init` from the server (see their sections below; the tag
 edits, `state set`, `attach` and `detach` write through the server). `sync`, `refresh` and
 `hooks status` succeed
 without a request, and `path`, `git`, `hooks install`,
@@ -933,7 +933,16 @@ breaks during the push, origin may have accepted the claim that was dropped here
 `sync` shows; and a `claim` killed during the push leaves its commit unpublished, for the next `sync`
 to push.
 
-In cloud mode `claim` is refused with `yman claim is not available in cloud mode`, exit 1.
+In cloud mode `claim` is one request, `POST /api/tasks/claim`, with the id, the project and the `-m`
+comment. The task goes to the token's actor, so `-a` is refused before any request, exit 1:
+`claim takes no -a in cloud mode, the task goes to the token's actor; run: yman claim <id>`.
+Success prints the change lines of git mode; the assignee is the handle the server answers with, or
+its id when the answer carries none. A taken task is exit 6 and the same line as in git mode,
+`task <id> is taken: <status>, assigned to <who>` or `task <id> is taken: <status>, unassigned`.
+What counts as taken differs: git mode knows only the start status, `blocked` and closed ones, the
+server refuses every status of the category `started`. A retry inside the call reuses its
+`Idempotency-Key`, so it never claims twice. After exit 5 the claim may have been applied, and a new
+`yman claim` would then exit 6 naming the caller, so read the task first.
 
 ### `set` (and `start`, `done`, `move`, `cancel`, `reopen`, `prio`)
 

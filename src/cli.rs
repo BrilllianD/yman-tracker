@@ -327,7 +327,7 @@ pub struct PlanArgs {
 pub struct ClaimArgs {
     /// Task id
     pub id: String,
-    /// Who takes it; default: $YMAN_ACTOR, else git's user.name
+    /// Who takes it (git mode only); default: $YMAN_ACTOR, else git's user.name
     #[arg(short = 'a', long, value_name = "WHO")]
     pub assignee: Option<String>,
     /// Append a comment in the same commit

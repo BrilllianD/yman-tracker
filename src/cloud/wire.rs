@@ -207,6 +207,18 @@ pub(super) struct Patched {
     pub(super) notes: Vec<Note>,
 }
 
+/// The answer of `/api/tasks/claim`: [`Patched`] and the caller's handle, the
+/// name for the uuid in `changes`.
+#[derive(Deserialize)]
+pub(super) struct Claimed {
+    #[serde(flatten)]
+    pub(super) patched: Patched,
+    /// The caller's handle. Any JSON: a broken one must not turn a made claim
+    /// into an error.
+    #[serde(default)]
+    pub(super) assignee: serde_json::Value,
+}
+
 /// The fields of `/api/tasks/<verb>` (api §8.3): none, or `comment`.
 #[derive(Serialize)]
 pub(super) struct VerbBody {
@@ -1244,5 +1256,29 @@ mod tests {
         assert!(
             serde_json::from_str::<BulkDone>(r#"{"items":[],"notes":[],"failed":null}"#).is_err()
         );
+    }
+
+    #[test]
+    fn claimed_never_fails_on_its_assignee() {
+        let body =
+            |extra: &str| format!(r#"{{"task":{ROW},"changes":{{}},"commented":false{extra}}}"#);
+        for extra in [
+            r#","assignee":"claude""#,
+            "",
+            r#","assignee":null"#,
+            r#","assignee":7"#,
+        ] {
+            let claimed: Claimed = serde_json::from_str(&body(extra)).expect(extra);
+            assert!(!claimed.patched.commented, "{extra}");
+        }
+        for broken in [
+            format!(r#"{{"task":{ROW},"commented":false,"assignee":"claude"}}"#),
+            format!(r#"{{"task":{ROW},"changes":{{}},"assignee":"claude"}}"#),
+        ] {
+            assert!(
+                serde_json::from_str::<Claimed>(&broken).is_err(),
+                "{broken}"
+            );
+        }
     }
 }

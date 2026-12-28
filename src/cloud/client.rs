@@ -148,11 +148,26 @@ impl Client {
     /// The server names a missing task itself, so no id is passed on: the one
     /// it misses may be a related task, not the id of the command.
     pub fn send<B: Serialize, T: DeserializeOwned>(&self, path: &str, body: &B) -> Result<T> {
+        self.write(&Sent { path, id: None }, body)
+    }
+
+    /// [`send`](Self::send) for a write whose refusal is about the id of the
+    /// command: `id` words the sentences that name the task.
+    pub fn send_about<B: Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        id: &str,
+        body: &B,
+    ) -> Result<T> {
+        self.write(&Sent { path, id: Some(id) }, body)
+    }
+
+    fn write<B: Serialize, T: DeserializeOwned>(&self, sent: &Sent<'_>, body: &B) -> Result<T> {
         self.check_actor_once()?;
         let key = idempotency_key();
         let bytes = serde_json::to_vec(body)?;
         self.call(
-            &Sent { path, id: None },
+            sent,
             Req::Write {
                 query: &[],
                 body: &bytes,

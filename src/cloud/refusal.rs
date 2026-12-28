@@ -6,7 +6,7 @@
 //! folded into one line before it is printed.
 
 use crate::cloud::client::{BodyConflict, unexpected};
-use crate::errors::{NotFound, Unreachable};
+use crate::errors::{NotFound, Taken, Unreachable};
 use crate::task::one_line;
 use anyhow::anyhow;
 use serde_json::Value;
@@ -149,6 +149,19 @@ fn sentence(
         "tasks.no_cancel_status" => anyhow!("the project has no cancel status"),
         "tasks.no_blocked_status" => anyhow!("the project has no blocked status"),
         "tasks.not_closed" => anyhow!("task status {} is not closed", param("status")?),
+        // The sentence of git mode's `claim`, byte for byte.
+        "tasks.taken" => {
+            let owner = match &params["assignee"] {
+                Value::Null => "unassigned".to_string(),
+                who => format!("assigned to {}", text(who)?),
+            };
+            Taken::new(format!(
+                "task {} is taken: {}, {owner}",
+                sent.id?,
+                param("status")?
+            ))
+            .into()
+        }
         "projects.project_not_found" => {
             anyhow!("no project {project} at {url}; check .yman.toml")
         }
@@ -475,6 +488,47 @@ mod tests {
                 (status, object(code, params), None, text, exit::ERROR)
             })
             .collect();
+
+        // A taken task: the sentence needs the id of the command, so these
+        // rows send one.
+        let taken = |params: &str| object("tasks.taken", params);
+        rows.extend([
+            (
+                409,
+                taken(r#"{"status":"doing","assignee":"mira","rev":812}"#),
+                Some("14"),
+                "task 14 is taken: doing, assigned to mira".to_string(),
+                exit::TAKEN,
+            ),
+            (
+                409,
+                taken(r#"{"status":"blocked","assignee":null}"#),
+                Some("14"),
+                "task 14 is taken: blocked, unassigned".to_string(),
+                exit::TAKEN,
+            ),
+            (
+                409,
+                taken(r#"{"status":"done"}"#),
+                Some("14"),
+                "task 14 is taken: done, unassigned".to_string(),
+                exit::TAKEN,
+            ),
+            (
+                409,
+                taken(r#"{"status":"doing","assignee":7}"#),
+                Some("14"),
+                general("tasks.taken"),
+                exit::ERROR,
+            ),
+            (
+                409,
+                taken(r#"{"status":"doing","assignee":"mira"}"#),
+                None,
+                general("tasks.taken"),
+                exit::ERROR,
+            ),
+        ]);
 
         let task = |params: &str| object("tasks.task_not_found", params);
         rows.extend([

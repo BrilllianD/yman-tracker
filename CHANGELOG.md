@@ -7,6 +7,11 @@ under [Releasing](README.md#releasing) in the README.
 
 ## [Unreleased]
 
+### Added
+
+- `yman claim <id> [-m <text>]` works in cloud mode. It takes no `-a` there, the task goes to the
+  token's user; it exits 6 on a taken task, and it needs a server with `POST /api/tasks/claim`.
+
 ## [0.14.0] - 2026-12-28
 
 ### Added

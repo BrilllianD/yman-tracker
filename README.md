@@ -340,7 +340,7 @@ yman set <id> [--status S] [--priority 0-9] [--title T]
               [--link URL]... [--unlink URL]...
               [--relate ID]... [--unrelate ID]... [--waits-on ID]...
               [--body <text> | --body-file <path>] [-m <comment>]
-yman claim <id> [-a <who>]  # start it and assign it, or exit 6 when it is taken
+yman claim <id> [-a <who>]  # start it and assign it, or exit 6 when it is taken (-a: git mode only)
 yman start <id>...          # = set --status <start status>
 yman done  <id>...          # = set --status <done status>     (alias: yman close)
 yman move <id>... <status>  # = set --status <status>
@@ -374,7 +374,9 @@ wait on. Closing an epic with open steps still goes through, but warns:
 has, checks that the task is not started, blocked, closed or somebody else's, and publishes the
 claim at once; when two clones race, one gets the task and the other exits 6 with
 `task 14 is taken: doing, assigned to mira` and no change. If origin cannot be reached, nothing is
-claimed. `set` and `start` still overwrite. Cloud mode does not have it yet.
+claimed. `set` and `start` still overwrite. In cloud mode `claim` is one request to the server: it
+takes no `-a`, the task goes to the token's user, and every status of the category `started` counts
+as taken.
 
 `yman rm` asks for confirmation on a terminal and refuses outright without `-f`
 when there is no terminal to ask at. It also drops the removed id from every
@@ -502,9 +504,9 @@ the recovery for each case. `cancel` exits 1 where `statuses.cancel` is unset
 instead, and never edit `config.toml` to add a cancel status.
 
 In cloud mode, exit 5 means the server gave no usable answer: it could not be
-reached, or it answered `5xx`. Retry later, and before repeating an `add` or a
-`comment`, check with `ls` or `show` whether the first try landed. Git mode
-never exits 5.
+reached, or it answered `5xx`. Retry later, and before repeating an `add`, a
+`comment` or a `claim`, check with `ls` or `show` whether the first try landed.
+Git mode never exits 5.
 
 A cloud tracker is a `.yman.toml` at the repository root (`backend = "cloud"`,
 `url`, `project`); without the file, both `YMAN_URL` and `YMAN_PROJECT` select
