@@ -10119,3 +10119,84 @@ fn cloud_claim_retry_and_refusals() {
     assert_eq!(stderr(&out), failed_line(&stub.url(), 503));
     assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
 }
+
+/// Every kind of taken task is refused by cloud mode as git mode refuses it:
+/// exit 6 and the same bytes, also when the first answer was lost.
+#[test]
+fn cloud_key_check_a_taken_task_is_refused_like_git_mode() {
+    let rows: [(&str, &str, Option<&str>); 6] = [
+        ("1", "doing", Some("mira")),
+        ("2", "doing", Some("ann")),
+        ("3", "blocked", None),
+        ("4", "done", None),
+        ("5", "todo", Some("mira")),
+        ("6", "doing", Some("Git Name")),
+    ];
+
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    fx.shared_titles(&["One", "Two", "Three", "Four", "Five", "Six"]);
+    fx.v2_config(&fx.a);
+    for (id, status, assignee) in rows {
+        let mut args = vec!["set", id, "--status", status];
+        if let Some(assignee) = assignee {
+            args.extend(["-a", assignee]);
+        }
+        fx.yman(&fx.a).args(args).assert().success();
+    }
+    fx.yman(&fx.a).arg("sync").assert().success();
+
+    // Collected, so that one run names every row that differs.
+    let mut wrong = Vec::new();
+    for (id, status, assignee) in rows {
+        let args = ["claim", id, "-m", "on it"];
+        let git = fx
+            .yman(&fx.a)
+            .env("YMAN_ACTOR", "ann")
+            .args(args)
+            .output()
+            .unwrap();
+        let owner = assignee.map_or("unassigned".to_string(), |who| format!("assigned to {who}"));
+        assert_eq!(git.status.code(), Some(6), "{id}: {}", stderr(&git));
+        assert_eq!(
+            stderr(&git),
+            format!("error: task {id} is taken: {status}, {owner}\n")
+        );
+        assert_eq!(stdout(&git), "", "{id}");
+
+        let who = assignee.map_or("null".to_string(), |who| format!(r#""{who}""#));
+        let params = format!(r#"{{"status":"{status}","assignee":{who},"rev":812}}"#);
+        for lost in [false, true] {
+            let mut script = vec![verb_post("claim", problem(409, "tasks.taken", &params))];
+            if lost {
+                script.insert(0, verb_post("claim", Reply::Close));
+            }
+            let requests = script.len();
+            let stub = Stub::start(script);
+            let cloud = fx.cloud(&plain, &stub).args(args).output().unwrap();
+            let row = format!("row {id}, first answer lost: {lost}");
+            if cloud.status.code() != git.status.code() {
+                wrong.push(format!(
+                    "{row}: exit {:?}, git mode {:?}",
+                    cloud.status.code(),
+                    git.status.code()
+                ));
+            }
+            if stderr(&cloud) != stderr(&git) {
+                wrong.push(format!("{row}: stderr {:?}", stderr(&cloud)));
+            }
+            if stdout(&cloud) != stdout(&git) {
+                wrong.push(format!("{row}: stdout {:?}", stdout(&cloud)));
+            }
+            let seen = stub.seen();
+            let claims = seen
+                .iter()
+                .all(|r| r.method == "POST" && r.path_and_query == "/api/tasks/claim");
+            if seen.len() != requests || !claims {
+                wrong.push(format!("{row}: requests {seen:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
