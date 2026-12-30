@@ -148,9 +148,9 @@ commit.
 | `add` onto an existing folder | `folder already exists: <dir>` |
 | empty summary text (`state set`) | `empty state` |
 | empty comment (`comment`, or `-m` on `set` and the verbs) | `empty comment` |
-| empty value (`decide`) | `empty --message`, `empty --why` or `empty --evidence` |
-| `decide` value with a line break or other control character | `invalid --<flag> value <v>; it must be one line with no control characters` — `<flag>` is `message`, `why`, `phase` or `evidence`; `<v>` is the value in Rust debug quoting |
-| `decide` evidence without a class or text | `invalid evidence <v>; expected "<class>: <text>" with class measured, inferred or guess` — `<v>` in Rust debug quoting |
+| empty value (`decide`) | `empty --message`, `empty --why` or `empty --evidence` — both modes; in cloud mode before any request |
+| `decide` value with a line break or other control character | `invalid --<flag> value <v>; it must be one line with no control characters` — `<flag>` is `message`, `why`, `phase` or `evidence`; `<v>` is the value in Rust debug quoting; both modes, in cloud mode before any request |
+| `decide` evidence without a class or text | `invalid evidence <v>; expected "<class>: <text>" with class measured, inferred or guess` — `<v>` in Rust debug quoting; both modes, in cloud mode before any request |
 | `--body-file` cannot be read | `cannot read <path>: <why>` — `<why>` is the OS error text |
 | `cancel` with no cancel status, version 2 config | `no cancel status configured; set statuses.cancel in .yman/config.toml` |
 | `cancel` on a version 1 config | `no cancel status configured; version 1 has none: raise version to 2 and set statuses.cancel (see "Opting in to version 2" in docs/storage.md)` |
@@ -216,8 +216,6 @@ commit.
 | cloud `path <id>` | `no task folder in cloud mode (<full> is at <url>/tasks/<full>)` — exit 1; `<full>` is `<KEY>-<id>` when the id is all ASCII digits and the id as given otherwise |
 | cloud `git <args>` | `no task history in git in cloud mode` — exit 1 |
 | cloud `hooks install` or `hooks remove` | `hooks are not used in cloud mode` — exit 1 |
-| cloud `decisions` | `yman decisions is not available in cloud mode` — exit 1 |
-| cloud `decide` | `yman decide is not available in cloud mode` — exit 1 |
 | cloud `claim` with `-a`, any value | `claim takes no -a in cloud mode, the task goes to the token's actor; run: yman claim <id>` — exit 1, before any request; `<id>` as typed |
 | `claim` on a task that is started, `blocked`, closed or somebody else's | in both modes, `task <id> is taken: <status>, assigned to <who>` or `task <id> is taken: <status>, unassigned` — exit 6 |
 | `claim` with a blank or `-` assignee | `claim needs an assignee; pass -a <who>` |
@@ -263,7 +261,7 @@ its exit code. Exit 1 unless the row says otherwise.
 | `request.csrf_failed` | `CSRF check failed` |
 | `request.payload_too_large` | `payload too large, at most <max_bytes> bytes` |
 | `request.rate_limited` with `retry_after_secs` over 10, or on the second answer | `too many requests to <url>; retry in <retry_after_secs> s` |
-| `request.validation_failed` | one `field: reason` line per entry of `errors`; a comment that is too long prints `comment is longer than 256 KB` |
+| `request.validation_failed` | one `field: reason` line per entry of `errors`; a comment that is too long prints `comment is longer than 256 KB`, a `decide` value that is too long `--<flag> is longer than <n> characters` |
 | `request.idempotency_mismatch` | `the idempotency key was used for a different request` |
 | `request.client_outdated` | `yman <v> is too old for <url> (needs <minimum> or newer)` |
 | `request.route_not_found` and every other `..._not_found` with a kind | `<kind> <id> not found` |

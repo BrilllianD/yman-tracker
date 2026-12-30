@@ -11,9 +11,9 @@ fn one_line_flag(flag: &str, v: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn run(ctx: &mut Context, a: DecideArgs) -> Result<()> {
-    let mut t = task::find(&ctx.ydir, &a.id)?;
-
+/// The values of one `decide`, checked and trimmed; no phase is `-`. Cloud
+/// mode checks through it too.
+pub(crate) fn checked(a: &DecideArgs) -> Result<Fields<'_>> {
     one_line_flag("message", &a.message)?;
     one_line_flag("why", &a.why)?;
     one_line_flag("evidence", &a.evidence)?;
@@ -44,20 +44,28 @@ pub fn run(ctx: &mut Context, a: DecideArgs) -> Result<()> {
         _ => "-",
     };
 
+    Ok(Fields {
+        phase,
+        decision: message,
+        why,
+        evidence_class: class,
+        evidence: text,
+        result: a.result.as_str(),
+    })
+}
+
+pub fn run(ctx: &mut Context, a: DecideArgs) -> Result<()> {
+    let mut t = task::find(&ctx.ydir, &a.id)?;
+
+    let fields = checked(&a)?;
+
     let backfilled = super::init::ensure_decisions_attribute(&ctx.ydir)?;
     let author = super::actor(ctx)?;
     decisions::append(
         &t.dir().join(task::DECISIONS_FILE),
         task::now(),
         &author,
-        &Fields {
-            phase,
-            decision: message,
-            why,
-            evidence_class: class,
-            evidence: text,
-            result: a.result.as_str(),
-        },
+        &fields,
     )?;
 
     t.touch();

@@ -132,12 +132,13 @@ support; reinstall without --no-default-features: cargo install yman-tracker`, e
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
 silent and exits 0, a detection error included. The default build serves `status`, `login`,
 `inbox`, `inbox read`, `ls`, `show`, `plan`, `log`, `tags`, `state`, `add`, `set`, `start`, `done`,
-`move`, `cancel`, `reopen`, `prio`, `rm`, `attach`, `detach`, `cat`, `comment`, `edit`,
+`move`, `cancel`, `reopen`, `prio`, `rm`, `attach`, `detach`, `cat`, `comment`,
+`decide`, `decisions`, `edit`,
 `tags rename`, `tags rm`, `state set`, `claim` and `init` from the server (see their sections below; the tag
 edits, `state set`, `attach` and `detach` write through the server). `sync`, `refresh` and
 `hooks status` succeed
-without a request, and `path`, `git`, `hooks install`,
-`hooks remove`, `decisions` and `decide` refuse with their own lines ([errors.md](errors.md)).
+without a request, and `path`, `git`, `hooks install` and
+`hooks remove` refuse with their own lines ([errors.md](errors.md)).
 
 ### Token
 
@@ -655,8 +656,17 @@ error: `merge=union` and hand edits can leave such chunks (the parse rule is in
 [storage.md](storage.md#decisionsmd)). Like `log`, `decisions` runs during a
 pending sync merge, on the config committed at `HEAD`.
 
-In cloud mode `decisions` is refused with `yman decisions is not available in cloud mode`,
-exit 1.
+In cloud mode `decisions` is one `GET /api/tasks/decisions/list` with the
+query `project=<KEY>`, plus `task=<id>` for `--task` and `tail=<n>` for
+`--tail`. The text and `--json` output are git mode's. The records print in
+the server's order, never sorted again; the server applies `--tail`. Times are
+cut to whole seconds. The author is named as in cloud [`show`](#show): the
+handle of the actor, else the raw name the server kept, else `-`. A task of
+another project prints as `<KEY>-<local id>`, and when the task named by
+`--task` moved, `note: <id> moved to <new>` goes to stderr (only when there is a
+record to take the new id from). An empty `--task` is `task  not found`, exit
+4, before any request. A server without the route answers `route
+/api/tasks/decisions/list not found`, exit 1.
 
 ### `guide`
 
@@ -1309,8 +1319,15 @@ The first `decide` in a tracker whose `.yman/.gitattributes` lacks
 missing, adding a missing final newline first) and commits it with the
 decision, so every clone gets it on sync. `init` does not backfill.
 
-In cloud mode `decide` is refused with `yman decide is not available in cloud mode`,
-exit 1.
+In cloud mode `decide` runs the same checks before any request, then sends one
+`POST /api/tasks/decisions/create` with an `Idempotency-Key` and the body
+`{task, project, decision, why, evidence_class, evidence, phase, result}`;
+`phase` is left out when there is none. It prints `decided on <id>` with the id
+as typed, and commits nothing. When a value is wrong and the id is unknown, the
+value is reported (exit 1), where git mode reports the id (exit 4). The server
+limits `--phase` to 200 characters and the other values to 8,000, in cloud mode
+only: `--<flag> is longer than <n> characters`, exit 1. A server without the
+route answers `route /api/tasks/decisions/create not found`, exit 1.
 
 ## 5. Refresh
 

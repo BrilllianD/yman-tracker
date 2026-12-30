@@ -21,6 +21,10 @@ pub(crate) use client::poke;
 #[cfg(feature = "cloud")]
 mod comment;
 #[cfg(feature = "cloud")]
+mod decide;
+#[cfg(feature = "cloud")]
+mod decisions;
+#[cfg(feature = "cloud")]
 mod edit;
 #[cfg(feature = "cloud")]
 mod inbox;
@@ -461,11 +465,11 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         #[cfg(not(feature = "cloud"))]
         Cmd::Comment(_) => Err(refuse(target, "comment")),
         #[cfg(feature = "cloud")]
-        Cmd::Decide(_) => Err(anyhow!("yman decide is not available in cloud mode")),
+        Cmd::Decide(a) => decide::run(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::Decide(_) => Err(refuse(target, "decide")),
         #[cfg(feature = "cloud")]
-        Cmd::Decisions(_) => Err(anyhow!("yman decisions is not available in cloud mode")),
+        Cmd::Decisions(a) => decisions::run(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::Decisions(_) => Err(refuse(target, "decisions")),
         #[cfg(feature = "cloud")]
@@ -1074,10 +1078,6 @@ mod tests {
                 "no task folder in cloud mode (LGT-1 is at https://t.example.test/tasks/LGT-1)"
                     .to_string(),
             )),
-            "decisions" => Some(Err(
-                "yman decisions is not available in cloud mode".to_string()
-            )),
-            "decide" => Some(Err("yman decide is not available in cloud mode".to_string())),
             "git" => Some(Err("no task history in git in cloud mode".to_string())),
             "hooks" | "sync" | "refresh" => Some(Ok(())),
             _ => None,
@@ -1093,9 +1093,33 @@ mod tests {
     /// below, but `dispatch` must not run (it would ask the network).
     #[cfg(feature = "cloud")]
     const SERVED: &[&str] = &[
-        "status", "login", "ls", "plan", "show", "tags", "state", "add", "set", "start", "done",
-        "move", "cancel", "reopen", "prio", "rm", "attach", "detach", "cat", "comment", "edit",
-        "log", "init", "inbox", "claim",
+        "status",
+        "login",
+        "ls",
+        "plan",
+        "show",
+        "tags",
+        "state",
+        "add",
+        "set",
+        "start",
+        "done",
+        "move",
+        "cancel",
+        "reopen",
+        "prio",
+        "rm",
+        "attach",
+        "detach",
+        "cat",
+        "comment",
+        "edit",
+        "log",
+        "init",
+        "inbox",
+        "claim",
+        "decide",
+        "decisions",
     ];
     #[cfg(not(feature = "cloud"))]
     const SERVED: &[&str] = &[];

@@ -202,6 +202,7 @@ fn text(value: &Value) -> Option<String> {
 /// One `field: reason` line per entry of `errors`. `None` when there is no
 /// entry or one of them lacks a part. A comment that is too long has its own
 /// sentence: its field is `comment`, or `body_md` when `path` adds a comment.
+/// A `decide` value that is too long is named by its flag.
 fn field_reasons(path: &str, errors: &Value) -> Option<String> {
     let lines: Option<Vec<String>> = errors
         .as_array()?
@@ -211,8 +212,19 @@ fn field_reasons(path: &str, errors: &Value) -> Option<String> {
             let reason = text(&entry["code"])?;
             let comment = field.rsplit('.').next() == Some("comment")
                 || (field == "body_md" && path == "/tasks/comments/create");
+            let flag = (path == "/tasks/decisions/create")
+                .then_some(field.as_str())
+                .and_then(|field| match field {
+                    "decision" => Some(("message", 8000)),
+                    "why" => Some(("why", 8000)),
+                    "evidence" => Some(("evidence", 8000)),
+                    "phase" => Some(("phase", 200)),
+                    _ => None,
+                });
             Some(if comment && reason == "too_long" {
                 "comment is longer than 256 KB".to_string()
+            } else if let (Some((flag, limit)), "too_long") = (flag, reason.as_str()) {
+                format!("--{flag} is longer than {limit} characters")
             } else {
                 format!("{field}: {reason}")
             })
@@ -670,12 +682,41 @@ mod tests {
                 "set.comment",
                 "comment is longer than 256 KB",
             ),
+            (
+                "/tasks/decisions/create",
+                "decision",
+                "--message is longer than 8000 characters",
+            ),
+            (
+                "/tasks/decisions/create",
+                "why",
+                "--why is longer than 8000 characters",
+            ),
+            (
+                "/tasks/decisions/create",
+                "evidence",
+                "--evidence is longer than 8000 characters",
+            ),
+            (
+                "/tasks/decisions/create",
+                "phase",
+                "--phase is longer than 200 characters",
+            ),
+            ("/x", "why", "why: too_long"),
         ] {
             let body = fields(&format!(r#"[{{"field":"{field}","code":"too_long"}}]"#));
             let sent = Sent { path, id: None };
             let err = error_for(URL, "LGT", &sent, 422, &body);
             assert_eq!(err.to_string(), text, "{path} {field}");
         }
+
+        let body = fields(r#"[{"field":"why","code":"invalid_character"}]"#);
+        let sent_why = Sent {
+            path: "/tasks/decisions/create",
+            id: None,
+        };
+        let err = error_for(URL, "LGT", &sent_why, 422, &body);
+        assert_eq!(err.to_string(), "why: invalid_character");
 
         for (status, body, sent_id, want_message, want_exit) in rows {
             let err = error_for(URL, "LGT", &sent(sent_id), status, &body);

@@ -7,6 +7,11 @@ under [Releasing](README.md#releasing) in the README.
 
 ## [Unreleased]
 
+### Added
+
+- `yman decide` and `yman decisions` work in cloud mode, with the output of git mode; they need a
+  server with `/api/tasks/decisions/create` and `/api/tasks/decisions/list`.
+
 ## [0.15.0] - 2026-12-28
 
 ### Added

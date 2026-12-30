@@ -4243,27 +4243,6 @@ fn cloud_no_ops_send_no_request() {
             |url| format!("error: no task folder in cloud mode (OPS-3 is at {url}/tasks/OPS-3)\n"),
         ),
         (
-            &["decisions", "--task", "1", "--json"],
-            1,
-            |_| String::new(),
-            |_| "error: yman decisions is not available in cloud mode\n".to_string(),
-        ),
-        (
-            &[
-                "decide",
-                "1",
-                "-m",
-                "x",
-                "--why",
-                "y",
-                "--evidence",
-                "inferred: z",
-            ],
-            1,
-            |_| String::new(),
-            |_| "error: yman decide is not available in cloud mode\n".to_string(),
-        ),
-        (
             &["claim", "1", "-a", "ann"],
             1,
             |_| String::new(),
@@ -9895,9 +9874,9 @@ fn cloud_key_check_every_command_is_served() {
                 "--evidence",
                 "inferred: z",
             ],
-            Want::Local(1),
+            Want::Reach,
         ),
-        ("decisions", &["decisions"], Want::Local(1)),
+        ("decisions", &["decisions"], Want::Reach),
         ("path", &["path", "1"], Want::Local(1)),
         ("git", &["git", "status"], Want::Local(1)),
         ("hooks", &["hooks", "status"], Want::Local(0)),
@@ -10199,4 +10178,502 @@ fn cloud_key_check_a_taken_task_is_refused_like_git_mode() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// One `POST /api/tasks/decisions/create` with `reply`.
+fn decision_post(reply: Reply) -> Exchange {
+    Exchange::new("POST", "/api/tasks/decisions/create", reply)
+}
+
+/// The `201` of a stored decision.
+fn decided() -> Reply {
+    Reply::Json {
+        status: 201,
+        headers: vec![],
+        body: concat!(
+            r#"{"id":"0190f0a0-0000-7000-8000-0000000000d1","#,
+            r#""task":"0190f0a0-0000-7000-8000-000000000015","project_key":"LGT","#,
+            r#""local_id":"1","created_at":"2026-01-01T10:00:00Z"}"#
+        )
+        .into(),
+    }
+}
+
+/// `decide 1` with these values of `-m`, `--why` and `--evidence`.
+fn decide_argv<'a>(message: &'a str, why: &'a str, evidence: &'a str) -> Vec<&'a str> {
+    vec![
+        "decide",
+        "1",
+        "-m",
+        message,
+        "--why",
+        why,
+        "--evidence",
+        evidence,
+    ]
+}
+
+#[test]
+fn cloud_decide_sends_one_record() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let run = |more: &[&str]| {
+        let stub = Stub::start(vec![decision_post(decided())]);
+        let mut argv = decide_argv("  x ", " y  ", "  inferred :  z ");
+        argv.extend_from_slice(more);
+        let out = fx.cloud(&plain, &stub).args(&argv).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{more:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "decided on 1\n", "{more:?}");
+        assert_eq!(stderr(&out), "", "{more:?}");
+        let seen = stub.seen();
+        assert_eq!(seen.len(), 1, "{more:?}: {seen:?}");
+        assert_key_format(&sent_key(&seen[0]));
+        String::from_utf8_lossy(&seen[0].body).into_owned()
+    };
+
+    let bare = concat!(
+        r#"{"task":"1","project":"LGT","decision":"x","why":"y","#,
+        r#""evidence_class":"inferred","evidence":"z","result":"open"}"#
+    );
+    assert_eq!(run(&[]), bare);
+    assert_eq!(run(&["--phase", "  "]), bare);
+    assert_eq!(run(&["--phase", "-"]), bare);
+    assert_eq!(
+        run(&["--phase", " p ", "--result", "keep"]),
+        concat!(
+            r#"{"task":"1","project":"LGT","decision":"x","why":"y","#,
+            r#""evidence_class":"inferred","evidence":"z","phase":"p","result":"keep"}"#
+        )
+    );
+}
+
+#[test]
+fn cloud_decide_refusals() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let one_line = |flag: &str, value: &str| {
+        format!(
+            "error: invalid --{flag} value {value:?}; it must be one line with no control characters\n"
+        )
+    };
+    let bad_evidence = |value: &str| {
+        format!(
+            "error: invalid evidence {value:?}; expected \"<class>: <text>\" with class measured, inferred or guess\n"
+        )
+    };
+
+    // Local checks: git mode's message and no request.
+    let mut phase = decide_argv("m", "w", "guess: g");
+    phase.extend(["--phase", "a\tb"]);
+    let mut no_id = decide_argv("m", "w", "guess: g");
+    no_id[1] = "";
+    let mut unknown_and_bad = decide_argv(" ", "w", "guess: g");
+    unknown_and_bad[1] = "99";
+    let local: Vec<(Vec<&str>, i32, String)> = vec![
+        (
+            decide_argv("  ", "w", "guess: g"),
+            1,
+            "error: empty --message\n".into(),
+        ),
+        (
+            decide_argv("m", "", "guess: g"),
+            1,
+            "error: empty --why\n".into(),
+        ),
+        (
+            decide_argv("m", "w", " "),
+            1,
+            "error: empty --evidence\n".into(),
+        ),
+        (
+            decide_argv("a\nb", "w", "guess: g"),
+            1,
+            one_line("message", "a\nb"),
+        ),
+        (
+            decide_argv("m", "a\u{1b}b", "guess: g"),
+            1,
+            one_line("why", "a\u{1b}b"),
+        ),
+        (
+            decide_argv("m", "w", "guess: a\nb"),
+            1,
+            one_line("evidence", "guess: a\nb"),
+        ),
+        (phase, 1, one_line("phase", "a\tb")),
+        (
+            decide_argv("m", "w", "hunch: x"),
+            1,
+            bad_evidence("hunch: x"),
+        ),
+        (no_id, 4, "error: task  not found\n".into()),
+        (unknown_and_bad, 1, "error: empty --message\n".into()),
+    ];
+    for (argv, code, want) in local {
+        let stub = Stub::start(vec![]);
+        let out = fx.cloud(&plain, &stub).args(&argv).output().unwrap();
+        assert_eq!(out.status.code(), Some(code), "{argv:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "", "{argv:?}");
+        assert_eq!(stderr(&out), want, "{argv:?}");
+        assert!(stub.seen().is_empty(), "{argv:?}: {:?}", stub.seen());
+    }
+
+    // Refusals of the server.
+    let long = "x".repeat(8001);
+    let server: Vec<(&str, Reply, i32, &str)> = vec![
+        ("m", not_found("1"), 4, "error: task 1 not found\n"),
+        (
+            "m",
+            problem(409, "projects.project_archived", "{}"),
+            1,
+            "error: project LGT is archived\n",
+        ),
+        (
+            "m",
+            problem(409, "projects.git_project", "{}"),
+            1,
+            "error: project LGT is mirrored from git; use git mode in its repository\n",
+        ),
+        (
+            "m",
+            problem(
+                404,
+                "request.route_not_found",
+                r#"{"kind":"route","id":"/api/tasks/decisions/create"}"#,
+            ),
+            1,
+            "error: route /api/tasks/decisions/create not found\n",
+        ),
+        (
+            &long,
+            invalid("decision", "too_long"),
+            1,
+            "error: --message is longer than 8000 characters\n",
+        ),
+    ];
+    for (message, reply, code, want) in server {
+        let stub = Stub::start(vec![decision_post(reply)]);
+        let out = fx
+            .cloud(&plain, &stub)
+            .args(decide_argv(message, "w", "guess: g"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{want}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "", "{want}");
+        assert_eq!(stderr(&out), want);
+        assert_eq!(stub.seen().len(), 1, "{want}: {:?}", stub.seen());
+    }
+
+    // One lost connection is retried with the same key.
+    for (script, code, want_stdout) in [
+        (
+            vec![decision_post(Reply::Close), decision_post(decided())],
+            0,
+            "decided on 1\n",
+        ),
+        (
+            vec![decision_post(Reply::Close), decision_post(Reply::Close)],
+            5,
+            "",
+        ),
+    ] {
+        let stub = Stub::start(script);
+        let out = fx
+            .cloud(&plain, &stub)
+            .args(decide_argv("m", "w", "guess: g"))
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{}", stderr(&out));
+        assert_eq!(stdout(&out), want_stdout);
+        if code == 5 {
+            assert!(
+                stderr(&out).starts_with(&format!("error: cannot reach {}: ", stub.url())),
+                "{}",
+                stderr(&out)
+            );
+        }
+        let seen = stub.seen();
+        assert_eq!(seen.len(), 2, "{seen:?}");
+        assert_eq!(sent_key(&seen[0]), sent_key(&seen[1]));
+    }
+
+    let stub = Stub::start(vec![me_with_aliases(), decision_post(decided())]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .env("YMAN_ACTOR", "bob")
+        .args(decide_argv("m", "w", "guess: g"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "decided on 1\n");
+    assert_eq!(
+        stderr(&out),
+        "warning: YMAN_ACTOR \"bob\" ignored in cloud mode; acting as claude\n"
+    );
+    assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+}
+
+/// One item of `/api/tasks/decisions/list`: `author_id`, `author_raw` and
+/// `phase` are JSON values.
+fn decision_item(
+    task: &str,
+    at: &str,
+    author_id: &str,
+    author_raw: &str,
+    phase: &str,
+    text: &str,
+) -> String {
+    let (project, local) = task.split_once('-').expect("KEY-id");
+    format!(
+        concat!(
+            r#"{{"id":"0190f0a0-0000-7000-8000-0000000000d1","#,
+            r#""task":"0190f0a0-0000-7000-8000-000000000015","#,
+            r#""project_key":"{}","local_id":"{}","author_id":{},"author_raw":{},"#,
+            r#""created_at":"{}","position":1,"phase":{},"decision":"{}","why":"w {}","#,
+            r#""evidence_class":"measured","evidence":"e {}","result":"keep"}}"#
+        ),
+        project, local, author_id, author_raw, at, phase, text, text, text
+    )
+}
+
+/// One `GET /api/tasks/decisions/list?<query>` answering `items`.
+fn decisions_get(query: &str, items: &[String]) -> Exchange {
+    Exchange::new(
+        "GET",
+        &format!("/api/tasks/decisions/list?{query}"),
+        ok_json(format!(r#"{{"items":[{}]}}"#, items.join(","))),
+    )
+}
+
+#[test]
+fn cloud_decisions_prints_git_modes_blocks() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let alice = format!(r#""{UUID_A}""#);
+    let stranger = r#""0190f0a0-0000-7000-8000-0000000000bb""#;
+    // The second is older than the first: the server's order stays.
+    let items = [
+        decision_item(
+            "LGT-2",
+            "2026-01-01T10:00:00.999999Z",
+            &alice,
+            "null",
+            r#""design""#,
+            "one",
+        ),
+        decision_item(
+            "LGT-1",
+            "2025-12-01T08:00:00+00:00",
+            stranger,
+            r#""Ivan""#,
+            "null",
+            "two",
+        ),
+        decision_item(
+            "OPS-7",
+            "2026-02-01T00:00:00Z",
+            stranger,
+            "null",
+            "null",
+            "three",
+        ),
+        decision_item(
+            "LGT-1",
+            "2026-02-01T00:00:00Z",
+            "null",
+            r#""Petr""#,
+            "null",
+            "four",
+        ),
+    ];
+    let text = "\
+2026-01-01T10:00:00Z  2  alice  keep  design
+  decision: one
+  why: w one
+  evidence: measured: e one
+
+2025-12-01T08:00:00Z  1  Ivan  keep  -
+  decision: two
+  why: w two
+  evidence: measured: e two
+
+2026-02-01T00:00:00Z  OPS-7  -  keep  -
+  decision: three
+  why: w three
+  evidence: measured: e three
+
+2026-02-01T00:00:00Z  1  Petr  keep  -
+  decision: four
+  why: w four
+  evidence: measured: e four
+";
+    let json = concat!(
+        r#"[{"id":"2","ts":"2026-01-01T10:00:00Z","author":"alice","phase":"design","#,
+        r#""decision":"one","why":"w one","evidence_class":"measured","evidence":"e one","#,
+        r#""result":"keep"},"#,
+        r#"{"id":"1","ts":"2025-12-01T08:00:00Z","author":"Ivan","phase":null,"#,
+        r#""decision":"two","why":"w two","evidence_class":"measured","evidence":"e two","#,
+        r#""result":"keep"},"#,
+        r#"{"id":"OPS-7","ts":"2026-02-01T00:00:00Z","author":"-","phase":null,"#,
+        r#""decision":"three","why":"w three","evidence_class":"measured","#,
+        r#""evidence":"e three","result":"keep"},"#,
+        r#"{"id":"1","ts":"2026-02-01T00:00:00Z","author":"Petr","phase":null,"#,
+        r#""decision":"four","why":"w four","evidence_class":"measured","#,
+        r#""evidence":"e four","result":"keep"}]"#,
+        "\n"
+    );
+
+    for (argv, want) in [
+        (&["decisions"][..], text),
+        (&["decisions", "--json"][..], json),
+    ] {
+        let stub = Stub::start(vec![decisions_get("project=LGT", &items), actors_alice()]);
+        let out = fx.cloud(&plain, &stub).args(argv).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{argv:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), want, "{argv:?}");
+        assert_eq!(stderr(&out), "", "{argv:?}");
+        assert_eq!(stub.seen().len(), 2, "{argv:?}: {:?}", stub.seen());
+    }
+}
+
+#[test]
+fn cloud_decisions_edges() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let raw = |task: &str| {
+        decision_item(
+            task,
+            "2026-01-01T10:00:00Z",
+            "null",
+            r#""Ivan""#,
+            "null",
+            "x",
+        )
+    };
+    let block = |id: &str| {
+        format!(
+            "2026-01-01T10:00:00Z  {id}  Ivan  keep  -\n  decision: x\n  why: w x\n  evidence: measured: e x\n"
+        )
+    };
+
+    // Records, or none, without a uuid author: one request, no actor list.
+    let none: &[String] = &[];
+    let (other, moved) = ([raw("OPS-3")], [raw("OPS-4")]);
+    // argv, query, the server's items, stdout, stderr.
+    type Case<'a> = (&'a [&'a str], &'a str, &'a [String], String, &'a str);
+    let cases: Vec<Case> = vec![
+        (&["decisions"], "project=LGT", none, String::new(), ""),
+        (
+            &["decisions", "--json"],
+            "project=LGT",
+            none,
+            "[]\n".into(),
+            "",
+        ),
+        (
+            &["decisions", "--tail", "0"],
+            "project=LGT&tail=0",
+            none,
+            String::new(),
+            "",
+        ),
+        (
+            &["decisions", "--task", "1", "--tail", "0"],
+            "task=1&project=LGT&tail=0",
+            none,
+            String::new(),
+            "",
+        ),
+        (
+            &["decisions", "--task", "OPS-3"],
+            "task=OPS-3&project=LGT",
+            &other,
+            block("OPS-3"),
+            "",
+        ),
+        (
+            &["decisions", "--task", "9", "--tail", "2"],
+            "task=9&project=LGT&tail=2",
+            &moved,
+            block("OPS-4"),
+            "note: 9 moved to OPS-4\n",
+        ),
+        // A moved task without records: nothing, no note.
+        (
+            &["decisions", "--task", "9"],
+            "task=9&project=LGT",
+            none,
+            String::new(),
+            "",
+        ),
+    ];
+    for (argv, query, items, want_stdout, want_stderr) in cases {
+        let stub = Stub::start(vec![decisions_get(query, items)]);
+        let out = fx.cloud(&plain, &stub).args(argv).output().unwrap();
+        assert_eq!(out.status.code(), Some(0), "{argv:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), want_stdout, "{argv:?}");
+        assert_eq!(stderr(&out), want_stderr, "{argv:?}");
+        assert_eq!(stub.seen().len(), 1, "{argv:?}: {:?}", stub.seen());
+    }
+
+    let list = "/api/tasks/decisions/list";
+    let refused: Vec<(&[&str], Exchange, i32, &str)> = vec![
+        (
+            &["decisions", "--task", "99", "--tail", "0"],
+            Exchange::new(
+                "GET",
+                &format!("{list}?task=99&project=LGT&tail=0"),
+                read_not_found("99"),
+            ),
+            4,
+            "error: task 99 not found\n",
+        ),
+        (
+            &["decisions"],
+            Exchange::new(
+                "GET",
+                &format!("{list}?project=LGT"),
+                problem(
+                    404,
+                    "request.route_not_found",
+                    r#"{"kind":"route","id":"/api/tasks/decisions/list"}"#,
+                ),
+            ),
+            1,
+            "error: route /api/tasks/decisions/list not found\n",
+        ),
+        (
+            &["decisions"],
+            Exchange::new(
+                "GET",
+                &format!("{list}?project=LGT"),
+                problem(409, "projects.git_project", "{}"),
+            ),
+            1,
+            "error: project LGT is mirrored from git; use git mode in its repository\n",
+        ),
+    ];
+    for (argv, exchange, code, want) in refused {
+        let stub = Stub::start(vec![exchange]);
+        let out = fx.cloud(&plain, &stub).args(argv).output().unwrap();
+        assert_eq!(out.status.code(), Some(code), "{argv:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "", "{argv:?}");
+        assert_eq!(stderr(&out), want, "{argv:?}");
+        assert_eq!(stub.seen().len(), 1, "{argv:?}: {:?}", stub.seen());
+    }
+
+    let stub = Stub::start(vec![]);
+    let out = fx
+        .cloud(&plain, &stub)
+        .args(["decisions", "--task", ""])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "error: task  not found\n");
+    assert!(stub.seen().is_empty(), "{:?}", stub.seen());
 }

@@ -23,7 +23,7 @@ commit that file so every clone uses the same tracker. `yman inbox [--all]
 [-n N] [--json]` lists your notifications and `yman inbox read <id>...` (or
 `--all`) marks them read.
 
-`path`, `git`, `decide`, `decisions` and `hooks install` / `hooks
+`path`, `git` and `hooks install` / `hooks
 remove` refuse with exit 1; there are no task folders, no local history and no hooks to
 manage. `status` and `log` print the server's facts rather than git's.
 

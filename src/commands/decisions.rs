@@ -28,7 +28,14 @@ pub fn run(ctx: &mut Context, a: DecisionsArgs) -> Result<()> {
     if let Some(n) = a.tail {
         rows.drain(..rows.len().saturating_sub(n));
     }
-    if a.json {
+    print(&rows, a.json);
+    Ok(())
+}
+
+/// The text blocks, or the JSON array, of rows already in order. Cloud mode
+/// prints through it too.
+pub(crate) fn print(rows: &[(String, Decision)], json: bool) {
+    if json {
         println!(
             "{}",
             json::array(rows.iter().map(|(id, d)| {
@@ -56,5 +63,4 @@ pub fn run(ctx: &mut Context, a: DecisionsArgs) -> Result<()> {
             println!("  evidence: {}: {}", d.evidence_class, d.evidence);
         }
     }
-    Ok(())
 }

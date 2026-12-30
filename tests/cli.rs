@@ -15420,6 +15420,20 @@ fn decide_rejects_bad_values() {
 }
 
 #[test]
+fn decide_unknown_id_wins_over_bad_values() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["decide", "99", "-m", " ", "--why", "w", "--evidence", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "error: task 99 not found\n");
+}
+
+#[test]
 fn decide_on_a_closed_task() {
     let fx = Fx::new();
     fx.yman(&fx.a).arg("init").assert().success();
