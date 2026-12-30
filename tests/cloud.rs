@@ -3126,6 +3126,80 @@ fn cloud_show_one_found_of_two_still_prints_an_array() {
 }
 
 #[test]
+fn cloud_show_counts_decisions() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let task = |id: &str, total: usize| {
+        let row = server_row(
+            id,
+            "LGT",
+            "Fix login",
+            "todo",
+            2,
+            "bug",
+            &format!("2.{id}.fix-login"),
+        );
+        with_extra(detail_json(row), &format!(r#","decision_total":{total}"#))
+    };
+    let one = |id: &str, total: usize| {
+        Exchange::new(
+            "GET",
+            &format!("/api/tasks/get?task={id}&project=LGT"),
+            detail_reply(task(id, total)),
+        )
+    };
+    let many = || {
+        Exchange::new(
+            "GET",
+            "/api/tasks/get-many?task=1&task=2&project=LGT",
+            ok_json(format!(
+                r#"{{"items":[{},{}],"missing":[]}}"#,
+                task("1", 2),
+                task("2", 0)
+            )),
+        )
+    };
+    let stub = Stub::start(vec![
+        one("1", 2),
+        one("1", 2),
+        one("2", 0),
+        one("2", 0),
+        many(),
+        many(),
+    ]);
+    let show = |args: &[&str]| {
+        let out = fx
+            .cloud(&plain, &stub)
+            .arg("show")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        stdout(&out)
+    };
+    let json = |args: &[&str]| -> serde_json::Value { serde_json::from_str(&show(args)).unwrap() };
+
+    let text = show(&["1"]);
+    assert!(text.contains("\ndecisions: 2\nfolder: "), "{text}");
+    assert_eq!(json(&["1", "--json"])["decisions"], 2);
+    let text = show(&["2"]);
+    assert!(text.contains("\nfolder: "), "{text}");
+    assert!(!text.contains("decisions:"), "{text}");
+    assert_eq!(json(&["2", "--json"])["decisions"], 0);
+    let text = show(&["1", "2"]);
+    assert_eq!(text.matches("decisions:").count(), 1, "{text}");
+    assert!(
+        text.contains("\ndecisions: 2\nfolder:   2.1.fix-login\n"),
+        "{text}"
+    );
+    let both = json(&["1", "2", "--json"]);
+    assert_eq!(both[0]["decisions"], 2);
+    assert_eq!(both[1]["decisions"], 0);
+    assert_eq!(stub.seen().len(), 6, "{:?}", stub.seen());
+}
+
+#[test]
 fn cloud_show_json_ends_with_the_cloud_keys() {
     let fx = common::Fx::new();
     let plain = fx.tmp.path().join("plain");
@@ -6389,6 +6463,71 @@ fn cloud_log_n_counts_printed_lines() {
         seen[1].path_and_query,
         "/api/tasks/log?task=1&project=LGT&limit=4"
     );
+}
+
+#[test]
+fn cloud_log_prints_decisions() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let deleted = entry(
+        "2026-12-21T10:02:00Z",
+        "null",
+        r#""decision.deleted""#,
+        r#"{"id":"d1"}"#,
+    );
+    let added = entry(
+        "2026-12-21T10:01:00Z",
+        "null",
+        r#""decision.added""#,
+        r#"{"id":"d2","evidence_class":"guess","result":"open","phase":null}"#,
+    );
+    let feed_event = |seq: i64, at: &str, kind: &str, row: &str| {
+        event(seq, at, "null", kind, r#"{"id":"d"}"#, row)
+            .replace(r#""task_id":null"#, r#""task_id":"t1""#)
+    };
+    let row = r#"{"local_id":"1","title":"Fix login"}"#;
+    let feed_deleted = feed_event(42, "2026-12-21T10:02:00Z", "decision.deleted", row);
+    let feed_added = feed_event(41, "2026-12-21T10:01:00Z", "decision.added", row);
+    let rowless = feed_event(40, "2026-12-21T10:00:00Z", "decision.added", "null");
+    let stub = Stub::start(vec![
+        log_get("1", 1, ok_json(log_body(std::slice::from_ref(&deleted)))),
+        log_get("1", 2, ok_json(log_body(&[deleted.clone(), added.clone()]))),
+        events_get(
+            "project=LGT&limit=1",
+            ok_json(events_body(std::slice::from_ref(&feed_deleted), Some(42))),
+        ),
+        events_get(
+            "project=LGT&limit=1&before=42",
+            ok_json(events_body(std::slice::from_ref(&feed_added), Some(41))),
+        ),
+        log_get("1", 20, ok_json(log_body(&[deleted, added]))),
+        events_get(
+            "project=LGT&limit=20",
+            ok_json(events_body(&[feed_deleted, feed_added, rowless], None)),
+        ),
+    ]);
+    let log = |args: &[&str]| {
+        let out = fx
+            .cloud(&plain, &stub)
+            .arg("log")
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+        assert_eq!(stderr(&out), "");
+        stdout(&out)
+    };
+    let line = "2026-12-21T10:01:00Z  -  task(1): decide\n";
+
+    assert_eq!(log(&["1", "-n", "1"]), line);
+    assert_eq!(log(&["-n", "1"]), line);
+    assert_eq!(log(&["1"]), line);
+    assert_eq!(
+        log(&[]),
+        format!("{line}2026-12-21T10:00:00Z  -  task(-): decide\n")
+    );
+    assert_eq!(stub.seen().len(), 6, "{:?}", stub.seen());
 }
 
 #[test]

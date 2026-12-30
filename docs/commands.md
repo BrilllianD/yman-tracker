@@ -426,9 +426,9 @@ id the answer lists as missing the tasks before it are printed, then `task <id> 
 a later batch is not requested. A repeated id, or two spellings of one task, print once. The actor
 names — `assignee`, a comment's author and an attachment's `by` — come from one
 `GET /api/actors/list?disabled=true` when a detail carries a uuid: the handle is printed, else the
-raw name the server kept, else `-`. As cloud §5 lists, there is no ` (missing)` mark, no
-`decisions:` line (`decisions` in `--json` is always `0`), and `missing` of each JSON attachment is
-always `false`.
+raw name the server kept, else `-`. The `decisions:` line and `decisions` in `--json` are the
+server's `decision_total`, 0 when an older server sends none. As cloud §5 lists, there is no
+` (missing)` mark, and `missing` of each JSON attachment is always `false`.
 
 ### `plan`
 
@@ -618,7 +618,9 @@ no git counterpart (`blocked_by`, the step counts, `parent_id`, `category`,
 the cloud-only rows: a deletion is `remove "<title>"`, an attachment is
 `attach <name>` or `detach <name>`, a change of relations is
 `related=+2,-3` as in git mode (`<KEY>-<id>` for a task of another project; nothing in the log of a
-task that another one starts to wait on), any other kind of a task event is `task(<id>): <kind>`
+task that another one starts to wait on), a new decision is `task(<id>): decide` as in git mode and
+a deleted one prints nothing (yman 0.14 and 0.15 print the kind itself, `decision.added` or
+`decision.deleted`, for both), any other kind of a task event is `task(<id>): <kind>`
 (the row's local id, `-` when the event names none and the id it was read under
 for the task log), and any other kind without a task is `yman: <kind>`. The
 actor list is read only for the uuids a printed line names. An id the server

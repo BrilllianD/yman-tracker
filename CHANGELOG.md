@@ -11,6 +11,7 @@ under [Releasing](README.md#releasing) in the README.
 
 - `yman decide` and `yman decisions` work in cloud mode, with the output of git mode; they need a
   server with `/api/tasks/decisions/create` and `/api/tasks/decisions/list`.
+- Cloud mode `show` counts a task's decisions, and `log` prints `task(<id>): decide` for a new one.
 
 ## [0.15.0] - 2026-12-28
 

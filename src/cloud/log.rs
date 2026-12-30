@@ -381,6 +381,9 @@ fn subject(
             )
         )),
         "comment.added" => Some(format!("task({id}): comment")),
+        "decision.added" => Some(format!("task({id}): decide")),
+        // Git mode has no commit that removes a decision.
+        "decision.deleted" => None,
         "attachment.added" => Some(format!(
             "task({id}): attach {}",
             changes
@@ -481,6 +484,14 @@ mod tests {
                 true,
                 Some("task(5): comment"),
             ),
+            (
+                "decision.added",
+                r#"{"id":"a","result":"open"}"#,
+                None,
+                true,
+                Some("task(5): decide"),
+            ),
+            ("decision.deleted", r#"{"id":"a"}"#, None, true, None),
             (
                 "attachment.added",
                 r#"{"name":"f.png"}"#,

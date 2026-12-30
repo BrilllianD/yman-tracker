@@ -635,6 +635,9 @@ pub(super) struct Detail {
     pub(super) comments: Vec<Comment>,
     pub(super) comment_total: usize,
     pub(super) attachments: Vec<Attachment>,
+    /// 0 from a server that does not send it.
+    #[serde(default)]
+    pub(super) decision_total: usize,
 }
 
 /// One comment of a [`Detail`] (api §16.3): the author is a uuid, or the raw

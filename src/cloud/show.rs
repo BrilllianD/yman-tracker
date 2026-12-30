@@ -190,8 +190,8 @@ fn kept(out: &[(String, wire::Detail)], d: &wire::Detail) -> bool {
         .any(|(_, k)| k.project_key == d.project_key && k.local_id == d.local_id)
 }
 
-/// One detail as the git printer takes it. `decisions` is always 0 (the
-/// server stores none) and `missing` is always false (there are no files);
+/// One detail as the git printer takes it. `decisions` is the server's
+/// `decision_total` and `missing` is always false (there are no files);
 /// `trimmed` follows the server's `-n` cut, and `discussion_total` is
 /// `comment_total`. The cloud keys come from the detail, and `url` from the
 /// detail's own project key, as in [`wire::Row::view`].
@@ -250,7 +250,7 @@ fn view(
         },
         folder: dir,
         related_by: d.related_by,
-        decisions: 0,
+        decisions: d.decision_total,
         attachments,
         discussion,
         discussion_total: d.comment_total,
