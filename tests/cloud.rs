@@ -10816,3 +10816,229 @@ fn cloud_decisions_edges() {
     assert_eq!(stderr(&out), "error: task  not found\n");
     assert!(stub.seen().is_empty(), "{:?}", stub.seen());
 }
+
+/// One record of the key check: local id, time in whole seconds, its
+/// fraction, author, whether the author is an actor uuid, phase, decision,
+/// why, evidence class, evidence, result.
+type KeyRecord = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    bool,
+    Option<&'static str>,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+);
+
+/// Already in time order. The two records of task 2 in one second sort the
+/// other way round by their text.
+#[rustfmt::skip]
+const KEY_RECORDS: [KeyRecord; 6] = [
+    ("1", "2026-01-01T10:00:00", ".999999", "alice", true, Some("design"),
+     r#"say "yes" to C:\temp"#, "it's \"quoted\"", "measured", r"a\b\n", "keep"),
+    ("2", "2026-01-01T10:00:01", ".000001", "Иван Петров", false, None,
+     "решение: naïve café", "почему — 理由", "inferred", "журнал ✓", "revert"),
+    ("2", "2026-01-01T10:00:05", ".5", "alice", true, Some(r#"фаза "two" \"#),
+     "third", "w3", "guess", "e3", "open"),
+    ("2", "2026-01-01T10:00:07", ".1", "Petr", false, Some("build"),
+     "zulu, first in the file", "w4", "measured", "e4", "done"),
+    ("2", "2026-01-01T10:00:07", ".9", "alice", true, None,
+     "alpha, second in the file", "w5", "inferred", "e5", "open"),
+    ("1", "2026-01-01T10:00:09", "", "Petr", false, None,
+     "last", "w6", "guess", "e6", "keep"),
+];
+
+/// What the server answers for `--task` and `--tail`: the request and, when
+/// an item holds an actor uuid, the actor list.
+fn key_decisions_script(task: Option<&str>, tail: Option<usize>) -> Vec<Exchange> {
+    let mut records: Vec<&KeyRecord> = KEY_RECORDS
+        .iter()
+        .filter(|r| task.is_none_or(|t| t == r.0))
+        .collect();
+    if let Some(n) = tail {
+        records.drain(..records.len().saturating_sub(n));
+    }
+    let items: Vec<String> = records
+        .iter()
+        .enumerate()
+        .map(|(position, r)| {
+            let &(id, at, fraction, author, uuid, phase, decision, why, class, evidence, result) =
+                *r;
+            serde_json::json!({
+                "id": "0190f0a0-0000-7000-8000-0000000000d1",
+                "task": "0190f0a0-0000-7000-8000-000000000015",
+                "project_key": "LGT",
+                "local_id": id,
+                "author_id": uuid.then_some(UUID_A),
+                "author_raw": (!uuid).then_some(author),
+                "created_at": format!("{at}{fraction}Z"),
+                "position": position,
+                "phase": phase,
+                "decision": decision,
+                "why": why,
+                "evidence_class": class,
+                "evidence": evidence,
+                "result": result,
+            })
+            .to_string()
+        })
+        .collect();
+    let mut query = match task {
+        Some(t) => format!("task={t}&project=LGT"),
+        None => "project=LGT".to_string(),
+    };
+    if let Some(n) = tail {
+        query.push_str(&format!("&tail={n}"));
+    }
+    let mut script = vec![decisions_get(&query, &items)];
+    if records.iter().any(|r| r.4) {
+        script.push(actors_alice());
+    }
+    script
+}
+
+#[test]
+fn cloud_key_check_decisions_print_as_in_git_mode() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    fx.yman(&fx.a).args(["add", "Second"]).assert().success();
+    fx.yman(&fx.a).args(["done", "2"]).assert().success();
+
+    let compare = |argv: &[&str], script: Vec<Exchange>| {
+        let git = fx.yman(&fx.a).args(argv).output().unwrap();
+        let requests = script.len();
+        let stub = Stub::start(script);
+        let cloud = fx.cloud(&plain, &stub).args(argv).output().unwrap();
+        assert_eq!(
+            cloud.status.code(),
+            git.status.code(),
+            "{argv:?}: {}",
+            stderr(&cloud)
+        );
+        assert_eq!(stdout(&cloud), stdout(&git), "{argv:?}");
+        assert_eq!(stub.seen().len(), requests, "{argv:?}: {:?}", stub.seen());
+        git
+    };
+
+    // A tracker without records.
+    for argv in [&["decisions"][..], &["decisions", "--json"][..]] {
+        let empty = vec![decisions_get("project=LGT", &[])];
+        let git = compare(argv, empty);
+        assert_eq!(git.status.code(), Some(0), "{argv:?}: {}", stderr(&git));
+    }
+
+    let y = fx.a.join(".yman");
+    for (id, file) in [
+        ("1", "5.1.fix-login/decisions.md"),
+        ("2", "done/5.2.second/decisions.md"),
+    ] {
+        let entries: String = KEY_RECORDS
+            .iter()
+            .filter(|r| r.0 == id)
+            .map(|&(_, at, _, author, _, phase, decision, why, class, evidence, result)| {
+                let phase = phase.unwrap_or("-");
+                format!(
+                    "## {at}Z — {author}\n\nphase: {phase}\ndecision: {decision}\nwhy: {why}\nevidence: {class}: {evidence}\nresult: {result}\n\n"
+                )
+            })
+            .collect();
+        fx.write(&y.join(file), &entries);
+    }
+    fx.git(&y, &["add", "-A"]);
+    fx.git(&y, &["commit", "-m", "fixture"]);
+
+    // argv, then the `task` and `tail` of its query.
+    type Case<'a> = (&'a [&'a str], Option<&'a str>, Option<usize>);
+    let cases: [Case; 6] = [
+        (&["decisions"], None, None),
+        (&["decisions", "--json"], None, None),
+        (&["decisions", "--task", "2"], Some("2"), None),
+        (&["decisions", "--tail", "2"], None, Some(2)),
+        (&["decisions", "--tail", "0"], None, Some(0)),
+        (
+            &["decisions", "--task", "2", "--json", "--tail", "1"],
+            Some("2"),
+            Some(1),
+        ),
+    ];
+    for (argv, task, tail) in cases {
+        let git = compare(argv, key_decisions_script(task, tail));
+        assert_eq!(git.status.code(), Some(0), "{argv:?}: {}", stderr(&git));
+        let out = stdout(&git);
+        if tail != Some(0) {
+            // Two empty outputs must not pass.
+            assert!(out.contains("evidence"), "{argv:?}: {out}");
+            if argv.contains(&"--json") {
+                assert!(out.contains(r#""phase":null"#), "{argv:?}: {out}");
+            }
+        }
+    }
+
+    let argv = ["decisions", "--task", "99"];
+    let git = fx.yman(&fx.a).args(argv).output().unwrap();
+    assert_eq!(git.status.code(), Some(4), "{}", stderr(&git));
+    let stub = Stub::start(vec![Exchange::new(
+        "GET",
+        "/api/tasks/decisions/list?task=99&project=LGT",
+        read_not_found("99"),
+    )]);
+    let cloud = fx.cloud(&plain, &stub).args(argv).output().unwrap();
+    assert_eq!(cloud.status.code(), git.status.code(), "{}", stderr(&cloud));
+    assert_eq!(stdout(&cloud), stdout(&git));
+    assert_eq!(stderr(&cloud), stderr(&git));
+    assert_eq!(stub.seen().len(), 1, "{:?}", stub.seen());
+}
+
+#[test]
+fn cloud_key_check_decide_answers_as_git_mode() {
+    let fx = common::Fx::new();
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+
+    let compare = |argv: &[&str], script: Vec<Exchange>, code: i32| {
+        let git = fx.yman(&fx.a).args(argv).output().unwrap();
+        assert_eq!(git.status.code(), Some(code), "{argv:?}: {}", stderr(&git));
+        let requests = script.len();
+        let stub = Stub::start(script);
+        let cloud = fx.cloud(&plain, &stub).args(argv).output().unwrap();
+        assert_eq!(stdout(&cloud), stdout(&git), "{argv:?}");
+        assert_eq!(stderr(&cloud), stderr(&git), "{argv:?}");
+        assert_eq!(cloud.status.code(), git.status.code(), "{argv:?}");
+        assert_eq!(stub.seen().len(), requests, "{argv:?}: {:?}", stub.seen());
+    };
+
+    let mut full = decide_argv(r#"say "да" \"#, "w", "measured: 3x");
+    full.extend(["--phase", "design", "--result", "keep"]);
+    for argv in [decide_argv("m", "w", "guess: g"), full] {
+        compare(&argv, vec![decision_post(decided())], 0);
+    }
+
+    // Refused values: no request.
+    let mut phase = decide_argv("m", "w", "guess: g");
+    phase.extend(["--phase", "a\nb"]);
+    for argv in [
+        decide_argv("", "w", "guess: g"),
+        decide_argv("m", "", "guess: g"),
+        decide_argv("m", "w", ""),
+        decide_argv("a\nb", "w", "guess: g"),
+        decide_argv("m", "a\nb", "guess: g"),
+        decide_argv("m", "w", "guess: a\nb"),
+        phase,
+        decide_argv("m", "w", "hunch: x"),
+    ] {
+        compare(&argv, vec![], 1);
+    }
+
+    let mut unknown = decide_argv("m", "w", "guess: g");
+    unknown[1] = "99";
+    compare(&unknown, vec![decision_post(not_found("99"))], 4);
+}
