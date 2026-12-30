@@ -507,7 +507,7 @@ instead, and never edit `config.toml` to add a cancel status.
 In cloud mode, exit 5 means the server gave no usable answer: it could not be
 reached, or it answered `5xx`. Retry later, and before repeating an `add`, a
 `comment`, a `decide` or a `claim`, check with `ls` or `show` whether the
-first try landed.
+first try landed. For a `decide`, `yman decisions --task <id>` lists the records.
 Git mode never exits 5.
 
 A cloud tracker is a `.yman.toml` at the repository root (`backend = "cloud"`,

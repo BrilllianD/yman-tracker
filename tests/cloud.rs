@@ -10956,12 +10956,13 @@ fn cloud_key_check_decisions_print_as_in_git_mode() {
 
     // argv, then the `task` and `tail` of its query.
     type Case<'a> = (&'a [&'a str], Option<&'a str>, Option<usize>);
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
         (&["decisions"], None, None),
         (&["decisions", "--json"], None, None),
         (&["decisions", "--task", "2"], Some("2"), None),
         (&["decisions", "--tail", "2"], None, Some(2)),
         (&["decisions", "--tail", "0"], None, Some(0)),
+        (&["decisions", "--tail", "0", "--json"], None, Some(0)),
         (
             &["decisions", "--task", "2", "--json", "--tail", "1"],
             Some("2"),

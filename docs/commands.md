@@ -427,8 +427,9 @@ a later batch is not requested. A repeated id, or two spellings of one task, pri
 names — `assignee`, a comment's author and an attachment's `by` — come from one
 `GET /api/actors/list?disabled=true` when a detail carries a uuid: the handle is printed, else the
 raw name the server kept, else `-`. The `decisions:` line and `decisions` in `--json` are the
-server's `decision_total`, 0 when an older server sends none. As cloud §5 lists, there is no
-` (missing)` mark, and `missing` of each JSON attachment is always `false`.
+server's `decision_total`, 0 when an older server sends none; at 0 the text has no such line. As
+cloud §5 lists, there is no ` (missing)` mark, and `missing` of each JSON attachment is always
+`false`.
 
 ### `plan`
 

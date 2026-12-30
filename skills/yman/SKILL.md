@@ -136,7 +136,7 @@ stdout carries data and the one-line summaries only. `error:`, `warning:`, `note
 
 - Exit 3: while a merge is unresolved, every mutating command exits 3, not just `sync`. Reading still works.
 - Exit 4 from a multi-id verb: it stopped at the first missing id. The ids before it are already committed; do not re-run the whole list blindly.
-- Exit 5: retry later. Before repeating an `add`, a `comment`, a `decide` or a `claim`, check with `ls -q` or `show` that the first try did not land. A `claim` landed when the task is started and yours, with your comment.
+- Exit 5: retry later. Before repeating an `add`, a `comment`, a `decide` or a `claim`, check with `ls -q` or `show` that the first try did not land. For a `decide`, read `decisions --task <id>`. A `claim` landed when the task is started and yours, with your comment.
 - Parallel writing calls on one clone queue: a waiting one prints `note: waiting for another yman command in this clone to finish` on stderr. Reads never wait. An editor left open blocks other writers.
 
 ## Recovering from exit 3
