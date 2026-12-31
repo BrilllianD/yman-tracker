@@ -11802,3 +11802,159 @@ fn retire_prints_no_token_and_no_password() {
     );
     clean(&out);
 }
+
+// The key check of `retire`: origin holds a commit the server never read,
+// whenever it arrives, and nothing is pushed over it.
+
+/// `converted()`, and one more commit of `b` parked on origin as refs/race/b,
+/// leaving refs/tasks/main alone. Returns the converted head and the parked one.
+fn unread_commit() -> (common::Fx, String, String) {
+    let (fx, converted_head) = converted();
+    fx.yman(&fx.b).args(["add", "Unread"]).assert().success();
+    fx.git(
+        &fx.b,
+        &["push", "-q", "origin", "refs/yman/local:refs/race/b"],
+    );
+    let unread = fx.git(&fx.remote, &["rev-parse", "refs/race/b"]);
+    assert_eq!(tasks_head(&fx), converted_head);
+    (fx, converted_head, unread)
+}
+
+/// A wrapper or hook body that moves origin's refs/tasks/main to `to`, the
+/// first time only.
+fn advance_once(to: &str) -> String {
+    format!(
+        "[ -e \"$MARK\" ] || {{ touch \"$MARK\"; \
+         git --git-dir=\"$R\" update-ref refs/tasks/main {to}; }}"
+    )
+}
+
+/// `retire` in `a` with flags, and every git call it made.
+fn retire_recorded(fx: &common::Fx, converted_head: &str) -> (std::process::Output, Vec<String>) {
+    let stub = conversion_stub(converted_head, 1);
+    retire_logged(fx, &fx.a, &stub.url(), "")
+}
+
+fn assert_never_forced(calls: &[String]) {
+    assert!(
+        calls.iter().any(|c| c.starts_with("ls-remote ")),
+        "the shim logged no call of retire: {calls:?}"
+    );
+    assert!(!calls.iter().any(|c| c.contains("--force")), "{calls:?}");
+}
+
+/// The refusal of the parked commit, which is ahead of the converted head.
+fn unread_refusal(fx: &common::Fx, converted_head: &str, unread: &str) -> String {
+    other_head_line(unread, converted_head) + BY_HAND + &commit_line(fx, &fx.remote, unread)
+}
+
+/// The ref still holds the unread commit, the refusal ends stderr, stdout is
+/// empty and the exit code is 1.
+fn assert_kept(fx: &common::Fx, out: &std::process::Output, unread: &str, refusal: &str) {
+    assert_eq!(tasks_head(fx), unread, "{}", stderr(out));
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(out));
+    assert_eq!(stdout(out), "");
+    assert!(stderr(out).ends_with(refusal), "{}", stderr(out));
+}
+
+#[test]
+fn retire_key_check_commit_there_before_the_command() {
+    let (fx, converted_head, unread) = unread_commit();
+    fx.git(&fx.remote, &["update-ref", "refs/tasks/main", &unread]);
+    let pushes = fx.wrap_origin_program(&fx.a, "receive-pack", "");
+
+    let (out, calls) = retire_recorded(&fx, &converted_head);
+    let refusal = unread_refusal(&fx, &converted_head, &unread);
+    assert_kept(&fx, &out, &unread, &refusal);
+    assert_eq!(stderr(&out), refusal);
+    assert_eq!(fx.runs(&pushes), 0, "no push attempted");
+    assert_never_forced(&calls);
+}
+
+#[test]
+fn retire_key_check_head_without_the_converted_commit() {
+    let (fx, converted_head, unread) = unread_commit();
+    let tree = format!("{unread}^{{tree}}");
+    let orphan = fx.git(&fx.b, &["commit-tree", &tree, "-m", "orphan"]);
+    fx.git(
+        &fx.b,
+        &["push", "-q", "origin", &format!("{orphan}:refs/race/o")],
+    );
+    fx.git(&fx.remote, &["update-ref", "refs/tasks/main", &orphan]);
+    let pushes = fx.wrap_origin_program(&fx.a, "receive-pack", "");
+
+    let (out, calls) = retire_recorded(&fx, &converted_head);
+    let refusal = other_head_line(&orphan, &converted_head) + NOT_IN_HISTORY;
+    assert_kept(&fx, &out, &orphan, &refusal);
+    assert_eq!(stderr(&out), refusal);
+    assert_eq!(fx.runs(&pushes), 0, "no push attempted");
+    assert_never_forced(&calls);
+}
+
+/// `ls-remote` and `fetch` use `upload-pack`, so the wrapper of `receive-pack`
+/// runs only in the push, before origin names its refs.
+#[test]
+fn retire_key_check_commit_before_the_push_sees_the_refs() {
+    let (fx, converted_head, unread) = unread_commit();
+    let pushes = fx.wrap_origin_program(&fx.a, "receive-pack", &advance_once("refs/race/b"));
+
+    let (out, calls) = retire_recorded(&fx, &converted_head);
+    let refusal = unread_refusal(&fx, &converted_head, &unread);
+    assert_kept(&fx, &out, &unread, &refusal);
+    assert_eq!(stderr(&out), refusal);
+    assert_eq!(fx.runs(&pushes), 1, "refused after one push");
+    assert_never_forced(&calls);
+
+    let (out, calls) = retire_recorded(&fx, &converted_head);
+    assert_kept(&fx, &out, &unread, &refusal);
+    assert_eq!(stderr(&out), refusal);
+    assert_eq!(fx.runs(&pushes), 1, "the repeat pushes nothing");
+    assert_never_forced(&calls);
+}
+
+#[test]
+fn retire_key_check_another_retire_wins_the_window() {
+    let (fx, converted_head) = converted();
+    // The winner's tombstone, made by `retire` on a copy of origin. Its date
+    // differs, so it is never the same commit as the one under test.
+    let copy = fx.tmp.path().join("copy.git");
+    let origin = fx.remote.to_str().unwrap();
+    fx.git(
+        fx.tmp.path(),
+        &["clone", "-q", "--mirror", origin, "copy.git"],
+    );
+    fx.git(fx.tmp.path(), &["clone", "-q", "copy.git", "winner"]);
+    let stub = conversion_stub(&converted_head, 1);
+    let mut cmd = fx.yman(&fx.tmp.path().join("winner"));
+    cmd.env("GIT_COMMITTER_DATE", "1600000000 +0000");
+    retire_flags(&mut cmd, &stub.url()).assert().success();
+    fx.git(
+        &copy,
+        &["push", "-q", origin, "refs/tasks/main:refs/race/t"],
+    );
+    let winner = fx.git(&fx.remote, &["rev-parse", "refs/race/t"]);
+    assert_ne!(winner, converted_head);
+    assert_eq!(tasks_head(&fx), converted_head);
+    let pushes = fx.wrap_origin_program(&fx.a, "receive-pack", &advance_once("refs/race/t"));
+
+    let (out, calls) = retire_recorded(&fx, &converted_head);
+    assert_eq!(tasks_head(&fx), winner, "{}", stderr(&out));
+    assert_out(&out, 0, ALREADY, "");
+    assert_eq!(fx.runs(&pushes), 1);
+    assert_never_forced(&calls);
+}
+
+/// Origin moves after it named its refs: its own old-value check refuses.
+/// Git's words for that differ between versions, so only the end of stderr is
+/// pinned.
+#[test]
+fn retire_key_check_commit_after_the_push_saw_the_refs() {
+    let (fx, converted_head, unread) = unread_commit();
+    let hooks = fx.pre_receive_hook(&common::move_once("refs/tasks/main", "refs/race/b"));
+
+    let (out, calls) = retire_recorded(&fx, &converted_head);
+    let refusal = unread_refusal(&fx, &converted_head, &unread);
+    assert_kept(&fx, &out, &unread, &refusal);
+    assert_eq!(fx.runs(&hooks), 1, "refused after one push");
+    assert_never_forced(&calls);
+}
