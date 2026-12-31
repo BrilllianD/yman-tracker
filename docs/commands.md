@@ -785,11 +785,18 @@ In order, stopping at the first failure:
    does not have, and nothing is pushed;
 6. a commit whose only parent is the converted commit and whose only change is `config.toml`:
    `version = 0` with `moved_to` below it, the rest byte for byte;
-7. a plain `git push` of it. It is never forced and runs no hooks, so origin accepts it only while
-   `refs/tasks/main` is the converted commit or an older one. Success prints
-   `retired <KEY>: refs/tasks/main now points clones to <URL>` and moves `refs/yman/remote`;
-8. after a failed push only, the head is read and compared again, because a push may land and the
-   connection still drop.
+7. a plain `git push` of it, with `--no-follow-tags`. It is never forced and runs no hooks, so
+   origin accepts it only while `refs/tasks/main` is the converted commit or an older one. A push
+   that succeeds moves `refs/yman/remote`;
+8. after every push the head is read and compared again, and only it says what happened: a push may
+   go to another address than the fetch reads (`pushurl`, `pushInsteadOf`), and a push may land and
+   the connection still drop. The tombstone there prints
+   `retired <KEY>: refs/tasks/main now points clones to <URL>`, exit 0. The converted commit still
+   there is exit 1: after a successful push, or a rejected one when the two addresses of `origin`
+   differ, the line says that `origin` pushes to another address than it fetches from.
+
+Every git call of `retire` ignores replacement objects (`git replace`), so the tombstone is built on
+the commit itself.
 
 `.yman`, `refs/yman/local`, the index, `FETCH_HEAD` and an open sync merge are left as they are.
 Commits of this clone that were never pushed, and uncommitted changes in `.yman`, are not on the

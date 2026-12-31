@@ -5,7 +5,8 @@
 //! pushed without force: origin accepts it only while `refs/tasks/main` is
 //! that commit or an older one, so a commit the server never read cannot be
 //! covered. Nothing here touches `.yman`, `refs/yman/local`, the index or
-//! `FETCH_HEAD`.
+//! `FETCH_HEAD`. Git reads every object as it is, never its replacement, and
+//! nothing printed holds the user part of an address.
 
 use crate::cloud::Target;
 use crate::cloud::client::{Client, unexpected};
@@ -19,6 +20,10 @@ use anyhow::{Result, anyhow, bail};
 
 const NO_REF: &str = "origin has no refs/tasks/main; nothing to retire";
 const UNMARKED: &str = "cannot mark config.toml as moved; nothing pushed";
+const PUSHED_ELSEWHERE: &str = "the tombstone was pushed to the push address, but origin pushes to another address than it fetches from; refs/tasks/main at the fetch address is unchanged";
+const PUSHES_ELSEWHERE: &str = "origin pushes to another address than it fetches from; refs/tasks/main at the fetch address is unchanged";
+const PUSHED_UNREAD: &str =
+    "the tombstone was pushed, but refs/tasks/main could not be read again; run: yman retire";
 
 /// The server's answer, checked.
 struct Converted {
@@ -26,6 +31,52 @@ struct Converted {
     moved_to: String,
     url: String,
     key: String,
+}
+
+/// The addresses of `origin` as git uses them, `insteadOf` and
+/// `pushInsteadOf` applied.
+struct Addresses {
+    fetch: Vec<String>,
+    push: Vec<String>,
+}
+
+impl Addresses {
+    fn read(git: &Git) -> Result<Self> {
+        let list = |args: &[&str]| -> Result<Vec<String>> {
+            Ok(git.out(args)?.lines().map(str::to_string).collect())
+        };
+        Ok(Addresses {
+            fetch: list(&["remote", "get-url", "--all", "origin"])?,
+            push: list(&["remote", "get-url", "--push", "--all", "origin"])?,
+        })
+    }
+
+    /// Does a push go anywhere but to the address a fetch reads?
+    fn differ(&self) -> bool {
+        self.push.len() != 1 || self.fetch.first() != self.push.first()
+    }
+
+    /// `text` without the user part of any of these addresses, taken literally
+    /// because a password may hold `/`, a quote or a space; then without that
+    /// of any other address, by the general rule.
+    fn hide(&self, text: &str) -> String {
+        let mut users: Vec<&str> = self
+            .fetch
+            .iter()
+            .chain(&self.push)
+            .filter_map(|address| {
+                let (_, rest) = address.split_once("://")?;
+                rest.rfind('@').map(|at| &rest[..=at])
+            })
+            .collect();
+        // The longest first: one user part may end with another.
+        users.sort_by_key(|user| std::cmp::Reverse(user.len()));
+        let mut text = text.to_string();
+        for user in users {
+            text = text.replace(user, "");
+        }
+        redact(&text)
+    }
 }
 
 /// What `refs/tasks/main` of origin holds.
@@ -38,10 +89,26 @@ enum Head {
 }
 
 pub(super) fn run(target: &Target) -> Result<()> {
-    let ctx = repo::discover()?;
+    let mut ctx = repo::discover()?;
+    ctx.main = ctx.main.without_replace();
+    ctx.wt = ctx.wt.without_replace();
     if ctx.origin_url()?.is_none() {
         bail!("no \"origin\" remote; retire publishes to origin");
     }
+    let addresses = Addresses::read(&ctx.main)?;
+    retire(&ctx, &addresses, target).map_err(|err| {
+        let text = format!("{err:#}");
+        let hidden = addresses.hide(&text);
+        // An untouched error keeps its type, and with it its exit code.
+        if hidden == text {
+            err
+        } else {
+            anyhow::Error::msg(hidden)
+        }
+    })
+}
+
+fn retire(ctx: &Context, addresses: &Addresses, target: &Target) -> Result<()> {
     let client = Client::new(target)?;
     let answer: Conversion = client.read(
         "/projects/conversion/get",
@@ -49,13 +116,13 @@ pub(super) fn run(target: &Target) -> Result<()> {
     )?;
     let conv = check(target, answer)?;
 
-    let Some(head) = read_head(&ctx)? else {
+    let Some(head) = read_head(ctx, addresses)? else {
         bail!(NO_REF);
     };
     match classify(&ctx.main, &head, &conv)? {
         Head::Retired => {
-            let warnings = local_warnings(&ctx, &head)?;
-            report(already(&conv), &warnings);
+            let warnings = local_warnings(ctx, &head)?;
+            report(addresses, already(&conv), &warnings);
             return Ok(());
         }
         Head::Other => return Err(other_head(&ctx.main, &head, &conv)?),
@@ -63,23 +130,25 @@ pub(super) fn run(target: &Target) -> Result<()> {
     }
 
     let tombstone = build(&ctx.main, &conv)?;
-    let warnings = local_warnings(&ctx, &head)?;
+    let warnings = local_warnings(ctx, &head)?;
     let retired = format!(
         "retired {}: {REMOTE_REF} now points clones to {}",
         conv.key, conv.url
     );
-    let push = push_commit(&ctx, &tombstone, "tombstone");
-    if matches!(push, Ok(PushResult::Ok(_) | PushResult::UpToDate(_))) {
-        report(retired, &warnings);
-        return Ok(());
-    }
+    let push = push_commit(ctx, &tombstone, "tombstone", &|text| addresses.hide(text));
+    let pushed = matches!(push, Ok(PushResult::Ok(_) | PushResult::UpToDate(_)));
 
-    // Refused, or the connection was lost and the push may have landed.
-    let reread = read_head(&ctx).and_then(|head| {
+    // Git's exit code says nothing about the address the clones read: it may
+    // push to another one. A failed push may also have landed before the
+    // connection was lost. So only the head says what happened.
+    let reread = read_head(ctx, addresses).and_then(|head| {
         head.map(|head| Ok((classify(&ctx.main, &head, &conv)?, head)))
             .transpose()
     });
     let Ok(reread) = reread else {
+        if pushed {
+            bail!(PUSHED_UNREAD);
+        }
         bail!("push failed, and {REMOTE_REF} could not be read again; run: yman retire");
     };
     match reread {
@@ -90,13 +159,15 @@ pub(super) fn run(target: &Target) -> Result<()> {
             } else {
                 already(&conv)
             };
-            report(line, &warnings);
+            report(addresses, line, &warnings);
             Ok(())
         }
         Some((Head::Other, head)) => Err(other_head(&ctx.main, &head, &conv)?),
         Some((Head::Converted, _)) => match push {
             Err(err) => Err(err),
-            Ok(_) => Err(anyhow!(
+            _ if pushed => Err(anyhow!(PUSHED_ELSEWHERE)),
+            _ if addresses.differ() => Err(anyhow!(PUSHES_ELSEWHERE)),
+            _ => Err(anyhow!(
                 "{REMOTE_REF} moved during the push; run: yman retire"
             )),
         },
@@ -126,9 +197,9 @@ fn check(target: &Target, answer: Conversion) -> Result<Converted> {
 
 /// The commit at `refs/tasks/main` of origin, fetched so that it can be read,
 /// or `None` when origin has no such ref.
-fn read_head(ctx: &Context) -> Result<Option<String>> {
+fn read_head(ctx: &Context, addresses: &Addresses) -> Result<Option<String>> {
     let git = ctx.main.without_hooks();
-    let listed = remote(&git, &["ls-remote", "origin", REMOTE_REF])?;
+    let listed = remote(&git, addresses, &["ls-remote", "origin", REMOTE_REF])?;
     // The pattern also matches the tail of longer names.
     let Some(head) = listed.lines().find_map(|line| {
         let (sha, name) = line.split_once('\t')?;
@@ -140,6 +211,7 @@ fn read_head(ctx: &Context) -> Result<Option<String>> {
     // the configured refspec.
     remote(
         &git,
+        addresses,
         &[
             "fetch",
             "--no-write-fetch-head",
@@ -158,10 +230,10 @@ fn read_head(ctx: &Context) -> Result<Option<String>> {
 
 /// A git call that talks to origin: its stdout. Git's complaint may repeat an
 /// address with a password in it.
-fn remote(git: &Git, args: &[&str]) -> Result<String> {
+fn remote(git: &Git, addresses: &Addresses, args: &[&str]) -> Result<String> {
     let out = git.run(args)?;
     if !out.ok() {
-        eprint!("{}", redact(&out.stderr));
+        eprint!("{}", addresses.hide(&out.stderr));
         bail!("fetch failed");
     }
     Ok(out.stdout)
@@ -251,7 +323,10 @@ fn build(git: &Git, conv: &Converted) -> Result<String> {
             None => {}
         }
     }
-    let tree = git.with_stdin(&["mktree", "-z"], &entries)?.stdout;
+    // `--missing`: a partial clone holds no blob of an entry it only copies.
+    let tree = git
+        .with_stdin(&["mktree", "-z", "--missing"], &entries)?
+        .stdout;
     let message = format!("yman: moved to {} (project {})", conv.url, conv.key);
     let commit = git.commit_tree(tree.trim(), &conv.head, &message)?;
     // Also catches a name that is not UTF-8 and was read lossily.
@@ -327,7 +402,13 @@ fn local_warnings(ctx: &Context, head: &str) -> Result<Vec<String>> {
             warnings.extend(lines);
         }
     }
-    if ctx.ydir_state() == YdirState::Worktree && ctx.wt.dirty_count()? > 0 {
+    // Without its optional lock `status` leaves the index of `.yman` alone.
+    if ctx.ydir_state() == YdirState::Worktree
+        && !ctx
+            .wt
+            .out(&["--no-optional-locks", "status", "--porcelain"])?
+            .is_empty()
+    {
         warnings
             .push("warning: .yman has uncommitted changes; they are not on the server".to_string());
     }
@@ -341,10 +422,10 @@ fn already(conv: &Converted) -> String {
     )
 }
 
-fn report(line: String, warnings: &[String]) {
+fn report(addresses: &Addresses, line: String, warnings: &[String]) {
     println!("{line}");
     for warning in warnings {
-        eprintln!("{warning}");
+        eprintln!("{}", addresses.hide(warning));
     }
 }
 
@@ -356,6 +437,24 @@ mod tests {
 
     fn marked(config: &str) -> String {
         tombstone_text(config, MOVED).unwrap()
+    }
+
+    #[test]
+    fn retire_hides_the_user_part_of_a_known_address() {
+        for password in ["sec/ret", "se'cret", "sec ret"] {
+            let addresses = Addresses {
+                fetch: vec![format!("http://user:{password}@host/x")],
+                push: vec![format!("ssh://git:{password}@other/y")],
+            };
+            let text = format!(
+                "fatal: unable to access 'http://user:{password}@host/x/'\n\
+                 git:{password}@other: Permission denied\n"
+            );
+            assert_eq!(
+                addresses.hide(&text),
+                "fatal: unable to access 'http://host/x/'\nother: Permission denied\n"
+            );
+        }
     }
 
     #[test]

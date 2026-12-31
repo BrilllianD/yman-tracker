@@ -11184,6 +11184,27 @@ fn retire_without_a_target_hints_at_the_flags() {
     assert!(stub.seen().is_empty());
 }
 
+/// The `ls-tree` lines of `rev` on origin, the hash of `config.toml` blanked:
+/// its mode and every other entry must come through as they were.
+fn tree_but_config(fx: &common::Fx, rev: &str) -> Vec<String> {
+    fx.git(&fx.remote, &["ls-tree", rev])
+        .lines()
+        .map(|line| match line.split_once('\t') {
+            Some((meta, name @ "config.toml")) => {
+                let kind = meta.rsplit_once(' ').unwrap().0;
+                format!("{kind}\t{name}")
+            }
+            _ => line.to_string(),
+        })
+        .collect()
+}
+
+fn assert_same_tree_but_config(fx: &common::Fx, head: &str, tombstone: &str) {
+    assert_eq!(tree_but_config(fx, tombstone), tree_but_config(fx, head));
+    let blob = |rev: &str| fx.git(&fx.remote, &["rev-parse", &format!("{rev}:config.toml")]);
+    assert_ne!(blob(tombstone), blob(head));
+}
+
 #[test]
 fn retire_publishes_the_tombstone_once() {
     let (fx, head) = converted();
@@ -11209,13 +11230,7 @@ fn retire_publishes_the_tombstone_once() {
         &["rev-list", "--parents", "-n", "1", &tombstone],
     );
     assert_eq!(parents, format!("{tombstone} {head}"));
-    assert_eq!(
-        fx.git(
-            &fx.remote,
-            &["diff-tree", "-r", "--name-only", &head, &tombstone]
-        ),
-        "config.toml"
-    );
+    assert_same_tree_but_config(&fx, &head, &tombstone);
     let want = config.replacen(
         "version = 2\n",
         &format!("version = 0\nmoved_to = \"{MOVED_TO}\"\n"),
@@ -11545,6 +11560,115 @@ fn retire_keeps_the_rest_of_config_toml() {
     assert_eq!(blob, want.trim_end());
 }
 
+/// The head after `a` committed a file `name` and an executable `config.toml`.
+#[cfg(unix)]
+fn converted_with(name: &std::ffi::OsStr) -> (common::Fx, String) {
+    let fx = common::Fx::new();
+    fx.shared(|| {
+        let ydir = fx.a.join(".yman");
+        std::fs::write(ydir.join(name), "x\n").unwrap();
+        // On disk too, or `sync` would commit the mode away.
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::Permissions::from_mode(0o755);
+        std::fs::set_permissions(ydir.join("config.toml"), mode).unwrap();
+        fx.git(&ydir, &["add", "-A"]);
+        fx.git(&ydir, &["commit", "-q", "--no-verify", "-m", "odd"]);
+    });
+    let head = tasks_head(&fx);
+    (fx, head)
+}
+
+#[cfg(unix)]
+#[test]
+fn retire_keeps_modes_and_a_name_with_a_tab() {
+    let (fx, head) = converted_with("a\tb".as_ref());
+    assert!(
+        fx.git(&fx.remote, &["ls-tree", &head])
+            .contains("100755 blob")
+    );
+    assert_out(&retire_in_a(&fx, &head), 0, RETIRED, "");
+    assert_same_tree_but_config(&fx, &head, &tasks_head(&fx));
+}
+
+#[cfg(unix)]
+#[test]
+fn retire_refuses_a_name_it_cannot_copy() {
+    use std::os::unix::ffi::OsStrExt;
+    let (fx, head) = converted_with(std::ffi::OsStr::from_bytes(b"x\xff"));
+    let (out, calls) = retire_recorded(&fx, &head);
+    assert_out(
+        &out,
+        1,
+        "",
+        "error: cannot mark config.toml as moved; nothing pushed\n",
+    );
+    assert_eq!(pushes(&calls), 0, "{calls:?}");
+    assert_eq!(tasks_head(&fx), head);
+}
+
+/// A partial clone holds no blob of the files `retire` only copies.
+#[test]
+fn retire_works_in_a_partial_clone_without_yman() {
+    let (fx, head) = converted();
+    fx.git(&fx.remote, &["config", "uploadpack.allowFilter", "true"]);
+    let url = format!("file://{}", fx.remote.display());
+    fx.git(
+        fx.tmp.path(),
+        &["clone", "-q", "--filter=blob:none", &url, "partial"],
+    );
+    let partial = fx.tmp.path().join("partial");
+    let stub = conversion_stub(&head, 1);
+    let out = retire_flags(&mut fx.yman(&partial), &stub.url())
+        .output()
+        .unwrap();
+    assert_out(&out, 0, RETIRED, "");
+    assert_same_tree_but_config(&fx, &head, &tasks_head(&fx));
+}
+
+#[test]
+fn retire_leaves_the_index_of_yman_byte_for_byte() {
+    let (fx, head) = converted();
+    let index = fx.a.join(".git/worktrees/-yman/index");
+    // The stat data of the entry is stale, so a plain `git status` would
+    // write the index again.
+    std::fs::File::options()
+        .write(true)
+        .open(fx.a.join(".yman/config.toml"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000))
+        .unwrap();
+    let before = std::fs::read(&index).unwrap();
+    assert_out(&retire_in_a(&fx, &head), 0, RETIRED, "");
+    assert_eq!(std::fs::read(&index).unwrap(), before);
+}
+
+#[test]
+fn retire_publishes_the_real_commit_not_its_replacement() {
+    let (fx, head, unread) = unread_commit();
+    let tree = format!("{unread}^{{tree}}");
+    let other = fx.git(&fx.b, &["commit-tree", &tree, "-m", "other"]);
+    fx.git(
+        &fx.b,
+        &["push", "-q", "origin", &format!("{other}:refs/race/o")],
+    );
+    fx.git(&fx.a, &["fetch", "-q", "origin", "refs/race/o"]);
+    fx.git(&fx.a, &["replace", &head, &other]);
+
+    let out = retire_in_a(&fx, &head);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), RETIRED);
+    assert_same_tree_but_config(&fx, &head, &tasks_head(&fx));
+}
+
+#[test]
+fn retire_publishes_no_tag() {
+    let (fx, head) = converted();
+    fx.git(&fx.a, &["tag", "-a", "v1", "-m", "v1", &head]);
+    fx.git(&fx.a, &["config", "push.followTags", "true"]);
+    assert_out(&retire_in_a(&fx, &head), 0, RETIRED, "");
+    assert_eq!(fx.git(&fx.remote, &["tag", "--list"]), "");
+}
+
 /// What `retire` must leave alone in clone `a`.
 fn snapshot(fx: &common::Fx) -> Vec<String> {
     let a = &fx.a;
@@ -11690,6 +11814,26 @@ fn retire_says_when_the_outcome_is_unknown() {
 }
 
 #[test]
+fn retire_says_when_a_pushed_tombstone_cannot_be_read_back() {
+    let (fx, head) = converted();
+    let stub = conversion_stub(&head, 1);
+    let mark = fx.tmp.path().join("pushed");
+    let body = format!(
+        "if [ \"$sub\" = push ]; then : > '{0}'; fi\n\
+         if [ \"$sub\" = ls-remote ] && [ -e '{0}' ]; then exit 128; fi",
+        mark.display()
+    );
+    let (out, _) = retire_logged(&fx, &fx.a, &stub.url(), &body);
+    assert_out(
+        &out,
+        1,
+        "",
+        "error: the tombstone was pushed, but refs/tasks/main could not be read again; run: yman retire\n",
+    );
+    assert_ne!(tasks_head(&fx), head);
+}
+
+#[test]
 fn retire_says_when_the_ref_moved_and_moved_back() {
     let (fx, head) = converted();
     let stub = conversion_stub(&head, 1);
@@ -11741,66 +11885,109 @@ fn retire_without_a_git_identity_pushes_nothing() {
     assert_eq!(tasks_head(&fx), head);
 }
 
-#[test]
-fn retire_with_a_push_url_leaves_that_repository_to_its_own_rule() {
-    let (fx, head) = converted();
+/// A copy of origin that `a` pushes to, while it still fetches from origin.
+fn push_elsewhere(fx: &common::Fx) -> std::path::PathBuf {
     let other = fx.tmp.path().join("other.git");
-    fx.git(
-        fx.tmp.path(),
-        &[
-            "clone",
-            "--mirror",
-            fx.remote.to_str().unwrap(),
-            "other.git",
-        ],
-    );
-    let tree = format!("{head}^{{tree}}");
-    let ahead = fx.git(&other, &["commit-tree", &tree, "-p", &head, "-m", "ahead"]);
-    fx.git(&other, &["update-ref", "refs/tasks/main", &ahead]);
+    let origin = fx.remote.to_str().unwrap();
+    fx.git(fx.tmp.path(), &["clone", "--mirror", origin, "other.git"]);
     fx.git(
         &fx.a,
         &["config", "remote.origin.pushurl", other.to_str().unwrap()],
     );
-    let out = retire_in_a(&fx, &head);
-    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    other
+}
+
+#[test]
+fn retire_with_a_push_url_that_accepts_says_where_the_tombstone_went() {
+    let (fx, head) = converted();
+    let other = push_elsewhere(&fx);
+    assert_out(
+        &retire_in_a(&fx, &head),
+        1,
+        "",
+        "error: the tombstone was pushed to the push address, but origin pushes to another address than it fetches from; refs/tasks/main at the fetch address is unchanged\n",
+    );
+    assert_eq!(tasks_head(&fx), head);
+    assert_ne!(fx.git(&other, &["rev-parse", "refs/tasks/main"]), head);
+}
+
+#[test]
+fn retire_with_a_push_url_that_refuses_says_it_is_another_address() {
+    let (fx, head) = converted();
+    let other = push_elsewhere(&fx);
+    let tree = format!("{head}^{{tree}}");
+    let ahead = fx.git(&other, &["commit-tree", &tree, "-p", &head, "-m", "ahead"]);
+    fx.git(&other, &["update-ref", "refs/tasks/main", &ahead]);
+    assert_out(
+        &retire_in_a(&fx, &head),
+        1,
+        "",
+        "error: origin pushes to another address than it fetches from; refs/tasks/main at the fetch address is unchanged\n",
+    );
     assert_eq!(fx.git(&other, &["rev-parse", "refs/tasks/main"]), ahead);
     assert_eq!(tasks_head(&fx), head);
+}
+
+#[test]
+fn retire_with_another_spelling_of_origin_as_push_url_retires() {
+    let (fx, head) = converted();
+    let url = format!("file://{}", fx.remote.display());
+    fx.git(&fx.a, &["config", "remote.origin.pushurl", &url]);
+    assert_out(&retire_in_a(&fx, &head), 0, RETIRED, "");
+    assert_ne!(tasks_head(&fx), head);
 }
 
 #[test]
 fn retire_prints_no_token_and_no_password() {
     let fx = common::Fx::new();
     let head = "0".repeat(40);
+    let passwords = ["secret", "sec/ret", "se'cret", "sec ret"];
     let clean = |out: &std::process::Output| {
         for text in [stdout(out), stderr(out)] {
-            assert!(!text.contains("secret"), "{text}");
+            for password in passwords {
+                assert!(!text.contains(password), "{text}");
+            }
             assert!(!text.contains("yms_test"), "{text}");
         }
     };
 
     let closed = common::stub::refused_url();
     let address = closed.strip_prefix("http://").unwrap();
-    let origin = format!("http://user:secret@{address}/x");
-    fx.git(&fx.a, &["remote", "set-url", "origin", &origin]);
-    let out = retire_in_a(&fx, &head);
-    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
-    assert!(
-        stderr(&out).ends_with("error: fetch failed\n"),
-        "{}",
-        stderr(&out)
-    );
-    clean(&out);
+    for password in passwords {
+        let origin = format!("http://user:{password}@{address}/x");
+        fx.git(&fx.a, &["remote", "set-url", "origin", &origin]);
+        let out = retire_in_a(&fx, &head);
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert!(
+            stderr(&out).ends_with("error: fetch failed\n"),
+            "{}",
+            stderr(&out)
+        );
+        clean(&out);
 
-    let out = retire_flags(&mut fx.yman(&fx.a), "https://user:secret@host")
-        .output()
-        .unwrap();
-    assert_out(
-        &out,
-        1,
-        "",
-        "error: invalid --cloud: url \"https://host\" is not https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)\n",
-    );
-    clean(&out);
+        let url = format!("https://user:{password}@host");
+        let out = retire_flags(&mut fx.yman(&fx.a), &url).output().unwrap();
+        assert_out(
+            &out,
+            1,
+            "",
+            "error: invalid --cloud: url \"https://host\" is not https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)\n",
+        );
+        clean(&out);
+
+        let file = fx.a.join(".yman.toml");
+        let toml = format!("backend = \"cloud\"\nurl = \"{url}\"\nproject = \"LGT\"\n");
+        std::fs::write(&file, toml).unwrap();
+        let out = fx.yman(&fx.a).arg("retire").output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert!(
+            stderr(&out).contains(": url \"https://host\" is not https://"),
+            "{}",
+            stderr(&out)
+        );
+        clean(&out);
+        std::fs::remove_file(&file).unwrap();
+    }
 }
 
 // The key check of `retire`: origin holds a commit the server never read,

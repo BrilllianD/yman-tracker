@@ -31,6 +31,8 @@ pub struct Git {
     pub dir: PathBuf,
     /// Point `core.hooksPath` at [`NO_HOOKS`] for every call.
     no_hooks: bool,
+    /// Read every object as it is, whatever `refs/replace/` says.
+    no_replace: bool,
     /// Friendly names of the hooks git configuration defines
     /// (`hook.<name>.command`), read once per runner on first use, and only by
     /// a runner with hooks off.
@@ -116,6 +118,7 @@ impl Git {
         Git {
             dir: dir.into(),
             no_hooks: false,
+            no_replace: false,
             config_hooks: Default::default(),
         }
     }
@@ -139,7 +142,18 @@ impl Git {
         Git {
             dir: self.dir.clone(),
             no_hooks: true,
+            no_replace: self.no_replace,
             config_hooks: self.config_hooks.clone(),
+        }
+    }
+
+    /// The same runner with replacement objects ignored, for a command that
+    /// publishes what it reads.
+    #[cfg(feature = "cloud")]
+    pub fn without_replace(&self) -> Self {
+        Git {
+            no_replace: true,
+            ..self.clone()
         }
     }
 
@@ -184,6 +198,9 @@ impl Git {
         // Paths are literal (`f/[ab].png` is one file); an explicit `:(glob)`
         // still globs, which `log <id>` relies on.
         cmd.arg("--noglob-pathspecs");
+        if self.no_replace {
+            cmd.arg("--no-replace-objects");
+        }
         for kv in PINNED_CONFIG {
             cmd.arg("-c").arg(kv);
         }

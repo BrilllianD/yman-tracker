@@ -36,7 +36,7 @@ pub fn push(ctx: &Context) -> Result<PushResult> {
     let Some(sha) = ctx.resolve_ref(LOCAL)? else {
         bail!("nothing to push: {LOCAL} does not exist");
     };
-    let result = push_commit(ctx, &sha, LOCAL)?;
+    let result = push_commit(ctx, &sha, LOCAL, &redact)?;
     if result != PushResult::Rejected {
         // Mirror what origin now has, so `status` and `refresh` agree.
         ctx.main.without_hooks().ok(&["update-ref", REMOTE, &sha])?;
@@ -46,8 +46,14 @@ pub fn push(ctx: &Context) -> Result<PushResult> {
 
 /// Push `sha` to `refs/tasks/main` without force and without a lease, so git
 /// and origin refuse anything that is not a fast-forward. `name` stands for
-/// the commit in the error line. No ref of yman is moved here.
-pub fn push_commit(ctx: &Context, sha: &str, name: &str) -> Result<PushResult> {
+/// the commit in the error line, and everything printed goes through `hide`.
+/// No ref of yman is moved here.
+pub fn push_commit(
+    ctx: &Context,
+    sha: &str,
+    name: &str,
+    hide: &dyn Fn(&str) -> String,
+) -> Result<PushResult> {
     let refspec = format!("{sha}:{REMOTE_REF}");
     // Git also moves `refs/yman/remote` here, through `remote.origin.fetch`;
     // the user's `reference-transaction` hook is not for that.
@@ -55,6 +61,8 @@ pub fn push_commit(ctx: &Context, sha: &str, name: &str) -> Result<PushResult> {
         "push",
         "--porcelain",
         "--no-verify",
+        // `push.followTags` would publish tags along with the tracker.
+        "--no-follow-tags",
         "origin",
         &refspec,
     ])?;
@@ -70,7 +78,7 @@ pub fn push_commit(ctx: &Context, sha: &str, name: &str) -> Result<PushResult> {
     {
         return Ok(PushResult::Rejected);
     }
-    eprint!("{}", redact(&out.stderr));
+    eprint!("{}", hide(&out.stderr));
     if let Some(('!', summary)) = status {
         // In porcelain mode git's reason goes to stdout; put it back where
         // the user looks, in the shape git's own report has, indented like any
@@ -79,7 +87,7 @@ pub fn push_commit(ctx: &Context, sha: &str, name: &str) -> Result<PushResult> {
             Some((kind, reason)) => format!("{kind} {name} -> {REMOTE_REF} ({reason}"),
             None => format!("{summary} {name} -> {REMOTE_REF}"),
         };
-        eprintln!("  ! {line}");
+        eprintln!("  ! {}", hide(&line));
     }
     bail!("push failed")
 }

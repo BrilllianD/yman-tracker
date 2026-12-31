@@ -15,6 +15,11 @@ under [Releasing](README.md#releasing) in the README.
 - `yman retire` publishes the tombstone of a tracker that a server converted, so old clones stop at
   `sync` with the address to move to; it needs a server with `/api/projects/conversion/get`.
 
+### Fixed
+
+- A failed push of `sync` no longer prints the user part (`user:password@`) of an address.
+- The push of `sync` no longer publishes tags when `push.followTags` is set.
+
 ## [0.15.0] - 2026-12-28
 
 ### Added

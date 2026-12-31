@@ -390,7 +390,7 @@ pub fn retire(cloud: Option<&str>, project: Option<&str>) -> Result<()> {
 
 fn retire_target(cloud: Option<&str>, project: Option<&str>) -> Result<Target> {
     // `check_url` repeats the value it refuses, user information included.
-    let hidden = |e: anyhow::Error| anyhow::Error::msg(crate::transport::redact(&format!("{e:#}")));
+    let hidden = |e: anyhow::Error| anyhow::Error::msg(hide_refused(&format!("{e:#}")));
     if let (Some(url), Some(project)) = (cloud, project) {
         check_url("--cloud", url).map_err(hidden)?;
         return Ok(Target {
@@ -406,6 +406,27 @@ fn retire_target(cloud: Option<&str>, project: Option<&str>) -> Result<Target> {
     resolved.target.ok_or_else(|| {
         anyhow!("no .yman.toml here; name the server: yman retire --cloud <URL> --project <KEY>")
     })
+}
+
+/// The message of a refused url, with `<scheme>://` and what follows the last
+/// `@` for its value. A password may hold `/`, a quote or a space, where the
+/// general rule of `redact` stops.
+fn hide_refused(message: &str) -> String {
+    let value = message.split_once("url \"").and_then(|(head, rest)| {
+        let (value, tail) = rest.rsplit_once("\" is not https://")?;
+        Some((head, value, tail))
+    });
+    let Some((head, value, tail)) = value else {
+        return crate::transport::redact(message);
+    };
+    let value = match value.rfind('@') {
+        Some(at) => {
+            let scheme = value.find("://").map_or("", |end| &value[..end + 3]);
+            format!("{scheme}{}", &value[at + 1..])
+        }
+        None => value.to_string(),
+    };
+    format!("{head}url \"{value}\" is not https://{tail}")
 }
 
 /// Answer every cloud command. The table is exhaustive on purpose: a new
