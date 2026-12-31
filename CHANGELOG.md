@@ -7,6 +7,19 @@ under [Releasing](README.md#releasing) in the README.
 
 ## [Unreleased]
 
+### Added
+
+- `yman decide` and `yman decisions` work in cloud mode, with the output of git mode; they need a
+  server with `/api/tasks/decisions/create` and `/api/tasks/decisions/list`.
+- Cloud mode `show` counts a task's decisions, and `log` prints `task(<id>): decide` for a new one.
+- `yman retire` publishes the tombstone of a tracker that a server converted, so old clones stop at
+  `sync` with the address to move to; it needs a server with `/api/projects/conversion/get`.
+
+### Fixed
+
+- A failed push of the tracker (`sync`, `init`, `claim`, autosync) no longer prints the user part (`user:password@`) of an address.
+- A push of the tracker no longer publishes tags when `push.followTags` is set.
+
 ## [0.15.0] - 2026-12-28
 
 ### Added

@@ -1,6 +1,6 @@
 mod common;
 
-use common::{Fx, skip, stderr, stdout};
+use common::{Fx, move_once, skip, stderr, stdout};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -3753,16 +3753,6 @@ fn server_reason_for_moved_ref(create: bool) -> String {
         .unwrap_or_else(|| panic!("probe push was not rejected:\n{out}"));
     let reason = line.rsplit_once(" (").map(|(_, r)| r).unwrap_or(line);
     reason.trim_end_matches(')').to_string()
-}
-
-/// A `pre-receive` hook body that moves origin's `target` to `to`, the first
-/// time only. Hooks run in git's quarantine, where ref updates are refused,
-/// hence the subshell that leaves it.
-fn move_once(target: &str, to: &str) -> String {
-    format!(
-        "[ -e \"$MARK\" ] || {{ touch \"$MARK\"; (unset GIT_QUARANTINE_PATH; \
-         git --git-dir=\"$R\" update-ref {target} {to}); }}\nexit 0"
-    )
 }
 
 /// Origin moves between the server's ref advertisement and its ref update:
@@ -15417,6 +15407,20 @@ fn decide_rejects_bad_values() {
 
     assert!(!fx.a.join(".yman/5.1.fix-login/decisions.md").exists());
     assert_eq!(fx.git(&fx.a.join(".yman"), &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn decide_unknown_id_wins_over_bad_values() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["decide", "99", "-m", " ", "--why", "w", "--evidence", "x"])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "error: task 99 not found\n");
 }
 
 #[test]

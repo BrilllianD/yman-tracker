@@ -59,9 +59,9 @@ when `plan` lists none (closing it earlier warns with the open ids).
 ## Cloud mode
 
 `.yman.toml` (`backend = "cloud"`, `url`, `project`), or no file plus both `YMAN_URL` and `YMAN_PROJECT`, selects cloud; each variable overrides its key. The token is `YMAN_TOKEN`, else the one `yman login` stored; with neither: `no token for <url>; set YMAN_TOKEN or run: yman login`, exit 1.
-`login` reads a piped token (`printf %s "$TOKEN" | yman login`) and never prompts off a terminal; `login --logout` forgets it. Plain `init` checks the server and prints a summary, writing nothing; `init --cloud <URL> --project <KEY>` writes `.yman.toml`, to commit.
+`login` reads a piped token (`printf %s "$TOKEN" | yman login`) and never prompts off a terminal; `login --logout` forgets it. Plain `init` checks the server and prints a summary, writing nothing; `init --cloud <URL> --project <KEY>` writes `.yman.toml`, to commit. After a server converted a git tracker, `retire` points old clones to it.
 `inbox [--all] [-n N] [--json]` lists notifications; `inbox read <id>... | --all` marks them read. Commands print what git mode prints, except `status` and `log`; `state` and `state set` go to the server.
-There is no `.yman`, no merge and no exit 3; `sync` sends nothing and exits 0. `path`, `git`, `decide`, `decisions` and `hooks install|remove` refuse, exit 1. `claim <id>` takes no `-a`, the token's user gets the task; every started status counts as taken; after exit 5 read the task first.
+There is no `.yman`, no merge and no exit 3; `sync` sends nothing and exits 0. `path`, `git` and `hooks install|remove` refuse, exit 1. `claim <id>` takes no `-a`, the token's user gets the task; every started status counts as taken; after exit 5 read the task first.
 
 ## Streams and exit codes
 
@@ -72,7 +72,7 @@ stdout carries data only. Errors (`error: ...`), warnings and notes go to stderr
     2  usage error, from the argument parser
     3  git mode only: a sync merge is unresolved; mutating commands exit 3 till then
     4  no task has that id
-    5  cloud only: server unreachable or 5xx; retry later, check an add, comment or claim did not land before repeating
+    5  cloud only: server unreachable or 5xx; retry later, check an add, comment, decide or claim did not land before repeating
     6  claim: the task is taken, nothing changed; pick another
 
 On 3: read stderr, the cause comes first. `yman status` names unmerged files: remove the markers. A no-marker file needs a side: `yman git checkout --ours|--theirs -- <file> && yman git add <file>`.

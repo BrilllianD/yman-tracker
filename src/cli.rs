@@ -91,6 +91,8 @@ pub enum Cmd {
     Hooks(HooksArgs),
     /// Fetch, merge and push the task history
     Sync(SyncArgs),
+    /// Point the old clones of a converted tracker to its server
+    Retire(RetireArgs),
     /// Run a raw git command inside .yman
     Git(GitArgs),
     /// Print the short manual for scripts and agents (works anywhere)
@@ -173,6 +175,16 @@ impl AutosyncPolicy {
             AutosyncPolicy::Push => "push",
         }
     }
+}
+
+#[derive(Args, Debug)]
+pub struct RetireArgs {
+    /// Cloud server the tracker was converted on (default: from .yman.toml)
+    #[arg(long, value_name = "URL", requires = "project", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub cloud: Option<String>,
+    /// Project key on the cloud server (with --cloud)
+    #[arg(long, value_name = "KEY", requires = "cloud", value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub project: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -760,6 +772,7 @@ impl Cmd {
             // and `git` sit outside preflight; documentation and
             // `merge-driver` are answered before discovery.
             Cmd::Init(_)
+            | Cmd::Retire(_)
             | Cmd::Ls(_)
             | Cmd::Show(_)
             | Cmd::Plan(_)

@@ -54,7 +54,7 @@ fn poke_url(text: &str) -> Result<Option<String>> {
 /// `0`, and `moved_to` is a string whose last `#` splits it into a non-empty
 /// URL and a non-empty project key. Read off the raw TOML, before the typed
 /// parse, because `version = 0` fails that parse's schema.
-fn tombstone(text: &str) -> Option<TrackerMoved> {
+pub(crate) fn tombstone(text: &str) -> Option<TrackerMoved> {
     let table = text.parse::<toml::Table>().ok()?;
     if table.get("version")?.as_integer() != Some(0) {
         return None;

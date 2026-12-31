@@ -84,6 +84,10 @@ is looked for, so they work from any directory. `merge-driver` skips all
 of them as well: git calls it from inside a merge with three temp files, and
 preflight would refuse on the `MERGE_HEAD` that is always present then.
 
+`retire` is answered before backend detection. It runs step 1 only: no lock, no
+preflight, no refresh and no autosync, because it changes nothing in `.yman`
+(see [`retire`](#retire)).
+
 ### Backend selection: .yman.toml
 
 Before discovery, `main` picks the backend from a `.yman.toml` at the root of the repository,
@@ -132,12 +136,13 @@ support; reinstall without --no-default-features: cargo install yman-tracker`, e
 `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `refresh --quiet` stays
 silent and exits 0, a detection error included. The default build serves `status`, `login`,
 `inbox`, `inbox read`, `ls`, `show`, `plan`, `log`, `tags`, `state`, `add`, `set`, `start`, `done`,
-`move`, `cancel`, `reopen`, `prio`, `rm`, `attach`, `detach`, `cat`, `comment`, `edit`,
+`move`, `cancel`, `reopen`, `prio`, `rm`, `attach`, `detach`, `cat`, `comment`,
+`decide`, `decisions`, `edit`,
 `tags rename`, `tags rm`, `state set`, `claim` and `init` from the server (see their sections below; the tag
 edits, `state set`, `attach` and `detach` write through the server). `sync`, `refresh` and
 `hooks status` succeed
-without a request, and `path`, `git`, `hooks install`,
-`hooks remove`, `decisions` and `decide` refuse with their own lines ([errors.md](errors.md)).
+without a request, and `path`, `git`, `hooks install` and
+`hooks remove` refuse with their own lines ([errors.md](errors.md)).
 
 ### Token
 
@@ -425,9 +430,10 @@ id the answer lists as missing the tasks before it are printed, then `task <id> 
 a later batch is not requested. A repeated id, or two spellings of one task, print once. The actor
 names — `assignee`, a comment's author and an attachment's `by` — come from one
 `GET /api/actors/list?disabled=true` when a detail carries a uuid: the handle is printed, else the
-raw name the server kept, else `-`. As cloud §5 lists, there is no ` (missing)` mark, no
-`decisions:` line (`decisions` in `--json` is always `0`), and `missing` of each JSON attachment is
-always `false`.
+raw name the server kept, else `-`. The `decisions:` line and `decisions` in `--json` are the
+server's `decision_total`, 0 when an older server sends none; at 0 the text has no such line. As
+cloud §5 lists, there is no ` (missing)` mark, and `missing` of each JSON attachment is always
+`false`.
 
 ### `plan`
 
@@ -617,7 +623,9 @@ no git counterpart (`blocked_by`, the step counts, `parent_id`, `category`,
 the cloud-only rows: a deletion is `remove "<title>"`, an attachment is
 `attach <name>` or `detach <name>`, a change of relations is
 `related=+2,-3` as in git mode (`<KEY>-<id>` for a task of another project; nothing in the log of a
-task that another one starts to wait on), any other kind of a task event is `task(<id>): <kind>`
+task that another one starts to wait on), a new decision is `task(<id>): decide` as in git mode and
+a deleted one prints nothing (yman 0.14 and 0.15 print the kind itself, `decision.added` or
+`decision.deleted`, for both), any other kind of a task event is `task(<id>): <kind>`
 (the row's local id, `-` when the event names none and the id it was read under
 for the task log), and any other kind without a task is `yman: <kind>`. The
 actor list is read only for the uuids a printed line names. An id the server
@@ -655,8 +663,17 @@ error: `merge=union` and hand edits can leave such chunks (the parse rule is in
 [storage.md](storage.md#decisionsmd)). Like `log`, `decisions` runs during a
 pending sync merge, on the config committed at `HEAD`.
 
-In cloud mode `decisions` is refused with `yman decisions is not available in cloud mode`,
-exit 1.
+In cloud mode `decisions` is one `GET /api/tasks/decisions/list` with the
+query `project=<KEY>`, plus `task=<id>` for `--task` and `tail=<n>` for
+`--tail`. The text and `--json` output are git mode's. The records print in
+the server's order, never sorted again; the server applies `--tail`. Times are
+cut to whole seconds. The author is named as in cloud [`show`](#show): the
+handle of the actor, else the raw name the server kept, else `-`. A task of
+another project prints as `<KEY>-<local id>`, and when the task named by
+`--task` moved, `note: <id> moved to <new>` goes to stderr (only when there is a
+record to take the new id from). An empty `--task` is `task  not found`, exit
+4, before any request. A server without the route answers `route
+/api/tasks/decisions/list not found`, exit 1.
 
 ### `guide`
 
@@ -739,6 +756,63 @@ into its own root. `YMAN_URL` and `YMAN_PROJECT` are not consulted. `--cloud` co
 git-only flags at the clap level (usage error, exit 2), and the server errors are those of plain
 cloud `init`. Even a converted clone that still has a left-over `.yman` is refused; plain
 `yman init` serves that clone (and warns about the left-over `.yman`).
+
+### `retire`
+
+`yman retire [--cloud <URL> --project <KEY>]` is run once after a server converted a repository's
+tracker. It publishes a tombstone `config.toml` ([storage.md](storage.md#tombstone)) to
+`refs/tasks/main` of `origin`, so that every old clone stops at `sync` with the `moved to` line. It
+needs a server that answers `GET /api/projects/conversion/get`, and a token.
+
+The target is the two flags, which go together and take no empty value (usage error, exit 2), or
+else `.yman.toml` with `backend = "cloud"`. `YMAN_URL` and `YMAN_PROJECT` are not read. With
+neither: `no .yman.toml here; name the server: yman retire --cloud <URL> --project <KEY>`, exit 1.
+A `.yman` work tree is not needed, and one left over prints no warning.
+
+In order, stopping at the first failure:
+
+1. the repository and its `origin`; without one, `no "origin" remote; retire publishes to origin`;
+2. the token;
+3. the server's answer: the converted commit (40 hex digits) and `moved_to` for this project.
+   Anything else is `unexpected answer from <url>; …`. A project that was not converted is
+   `project <KEY> was not converted from git; nothing to retire`;
+4. `git ls-remote origin refs/tasks/main`, then a fetch of it that moves no ref and does not write
+   `FETCH_HEAD`;
+5. the comparison. The head is the converted commit: go on. It is the tombstone already (one parent,
+   the converted commit, and a `config.toml` that names this `moved_to`):
+   `<KEY> is retired already: refs/tasks/main points clones to <URL>`, exit 0, nothing pushed.
+   Anything else, a tombstone with another address included, is refused with the commits the server
+   does not have, and nothing is pushed;
+6. a commit whose only parent is the converted commit and whose only change is `config.toml`:
+   `version = 0` with `moved_to` below it, the rest byte for byte;
+7. a plain `git push` of it, with `--no-follow-tags`. It is never forced and runs no hooks, so
+   origin accepts it only while `refs/tasks/main` is the converted commit or an older one. A push
+   that succeeds moves `refs/yman/remote`;
+8. after every push the head is read and compared again, and only it says what happened: a push may
+   go to another address than the fetch reads (`pushurl`, `pushInsteadOf`), and a push may land and
+   the connection still drop. The tombstone there prints
+   `retired <KEY>: refs/tasks/main now points clones to <URL>`, exit 0. The converted commit still
+   there is exit 1: when the two addresses of `origin` differ, the line says that `origin` pushes to
+   another address than it fetches from; when they are equal, it says to run `yman retire` again.
+
+Every git call of `retire` ignores replacement objects (`git replace`), so the tombstone is built on
+the commit itself.
+
+`.yman`, `refs/yman/local`, the index, `FETCH_HEAD` and an open sync merge are left as they are.
+Commits of this clone that were never pushed, and uncommitted changes in `.yman`, are not on the
+server: `retire` names them in a warning and exits 0.
+
+**When the head is not the converted commit.** An old clone pushed after the conversion. `retire`
+has no switch to override this; a person does the following, in order:
+
+1. enter the changes of the listed commits on the server by hand;
+2. keep the extra commits: `git push origin <head>:refs/heads/yman-before-retire`;
+3. put the ref back:
+   `git push --force-with-lease=refs/tasks/main:<head> origin <converted>:refs/tasks/main`;
+4. run `yman retire` again.
+
+`<head>` and `<converted>` are the two hashes of the refusal. Step 3 removes the listed commits
+from `refs/tasks/main`, which is why it is done by a person and never by `yman`.
 
 ### `add`
 
@@ -1309,8 +1383,15 @@ The first `decide` in a tracker whose `.yman/.gitattributes` lacks
 missing, adding a missing final newline first) and commits it with the
 decision, so every clone gets it on sync. `init` does not backfill.
 
-In cloud mode `decide` is refused with `yman decide is not available in cloud mode`,
-exit 1.
+In cloud mode `decide` runs the same checks before any request, then sends one
+`POST /api/tasks/decisions/create` with an `Idempotency-Key` and the body
+`{task, project, decision, why, evidence_class, evidence, phase, result}`;
+`phase` is left out when there is none. It prints `decided on <id>` with the id
+as typed, and commits nothing. When a value is wrong and the id is unknown, the
+value is reported (exit 1), where git mode reports the id (exit 4). The server
+limits `--phase` to 200 characters and the other values to 8,000, in cloud mode
+only: `--<flag> is longer than <n> characters`, exit 1. A server without the
+route answers `route /api/tasks/decisions/create not found`, exit 1.
 
 ## 5. Refresh
 

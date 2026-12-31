@@ -769,10 +769,12 @@ that predates version 2.
 
 ### Tombstone
 
-When a server converts a tracker it leaves a tombstone `config.toml` behind:
-`version = 0`, then a top-level `moved_to = "<url>#<KEY>"` above the old
-tables. yman reads the raw TOML before the typed parse, so every command, the
-`sync` reload and `init` stop with
+When a server converts a tracker, [`yman retire`](commands.md#retire) writes a
+tombstone `config.toml` to `refs/tasks/main` of `origin`, in a commit whose only
+parent is the converted one: the `version` line becomes `version = 0`, a
+top-level `moved_to = "<url>#<KEY>"` follows it above the old tables, an older
+`moved_to` line is dropped, and every other byte stays. yman reads the raw TOML
+before the typed parse, so every command, the `sync` reload and `init` stop with
 
 ```
 error: this tracker moved to <url> (project <KEY>); pull the repository to get .yman.toml

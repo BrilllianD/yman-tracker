@@ -36,6 +36,24 @@ pub fn push(ctx: &Context) -> Result<PushResult> {
     let Some(sha) = ctx.resolve_ref(LOCAL)? else {
         bail!("nothing to push: {LOCAL} does not exist");
     };
+    let result = push_commit(ctx, &sha, LOCAL, &redact)?;
+    if result != PushResult::Rejected {
+        // Mirror what origin now has, so `status` and `refresh` agree.
+        ctx.main.without_hooks().ok(&["update-ref", REMOTE, &sha])?;
+    }
+    Ok(result)
+}
+
+/// Push `sha` to `refs/tasks/main` without force and without a lease, so git
+/// and origin refuse anything that is not a fast-forward. `name` stands for
+/// the commit in the error line, and everything printed goes through `hide`.
+/// No ref of yman is moved here.
+pub fn push_commit(
+    ctx: &Context,
+    sha: &str,
+    name: &str,
+    hide: &dyn Fn(&str) -> String,
+) -> Result<PushResult> {
     let refspec = format!("{sha}:{REMOTE_REF}");
     // Git also moves `refs/yman/remote` here, through `remote.origin.fetch`;
     // the user's `reference-transaction` hook is not for that.
@@ -43,16 +61,16 @@ pub fn push(ctx: &Context) -> Result<PushResult> {
         "push",
         "--porcelain",
         "--no-verify",
+        // `push.followTags` would publish tags along with the tracker.
+        "--no-follow-tags",
         "origin",
         &refspec,
     ])?;
     let status = ref_status(&out.stdout);
     if out.ok() {
-        // Mirror what origin now has, so `status` and `refresh` agree.
-        ctx.main.without_hooks().ok(&["update-ref", REMOTE, &sha])?;
         return Ok(match status {
-            Some(('=', _)) => PushResult::UpToDate(sha),
-            _ => PushResult::Ok(sha),
+            Some(('=', _)) => PushResult::UpToDate(sha.to_string()),
+            _ => PushResult::Ok(sha.to_string()),
         });
     }
     if let Some(('!', summary)) = status
@@ -60,18 +78,38 @@ pub fn push(ctx: &Context) -> Result<PushResult> {
     {
         return Ok(PushResult::Rejected);
     }
-    eprint!("{}", out.stderr);
+    eprint!("{}", hide(&out.stderr));
     if let Some(('!', summary)) = status {
         // In porcelain mode git's reason goes to stdout; put it back where
         // the user looks, in the shape git's own report has, indented like any
         // continuation line.
         let line = match summary.split_once(" (") {
-            Some((kind, reason)) => format!("{kind} {LOCAL} -> {REMOTE_REF} ({reason}"),
-            None => format!("{summary} {LOCAL} -> {REMOTE_REF}"),
+            Some((kind, reason)) => format!("{kind} {name} -> {REMOTE_REF} ({reason}"),
+            None => format!("{summary} {name} -> {REMOTE_REF}"),
         };
-        eprintln!("  ! {line}");
+        eprintln!("  ! {}", hide(&line));
     }
     bail!("push failed")
+}
+
+/// `text` without the `user[:password]@` of any `scheme://` address: from
+/// `://` to the last `@` before the next `/`, white space or quote.
+pub(crate) fn redact(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(found) = rest.find("://") {
+        let (head, tail) = rest.split_at(found + 3);
+        out.push_str(head);
+        let end = tail
+            .find(|c: char| c.is_whitespace() || "/'\"".contains(c))
+            .unwrap_or(tail.len());
+        rest = match tail[..end].rfind('@') {
+            Some(at) => &tail[at + 1..],
+            None => tail,
+        };
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The flag and summary of the `refs/tasks/main` line in `push --porcelain`
@@ -171,6 +209,28 @@ mod tests {
             ref_status("!\tHEAD:refs/heads/main\t[rejected] (fetch first)\n"),
             None
         );
+    }
+
+    #[test]
+    fn redact_drops_the_user_part_of_every_address() {
+        for (text, want) in [
+            ("https://user@host/x", "https://host/x"),
+            (
+                "url \"https://user:secret@host\" is",
+                "url \"https://host\" is",
+            ),
+            (
+                "'http://a@b:secret@127.0.0.1:1/x/'",
+                "'http://127.0.0.1:1/x/'",
+            ),
+            ("https://host/a@b mail a@b", "https://host/a@b mail a@b"),
+            (
+                "to ssh://git:secret@one and https://u:secret@two\n",
+                "to ssh://one and https://two\n",
+            ),
+        ] {
+            assert_eq!(redact(text), want);
+        }
     }
 
     #[test]

@@ -420,7 +420,8 @@ actually run or counted, `inferred: ...` from reading code or docs, or
 `guess: ...`; `--phase` is free text; `--result` is `keep`, `revert`, `open`
 or `done` and defaults to `open`. A decision that belongs to no single task
 goes on its epic. A changed result is a new `decide`, never an edit. Read them
-with `yman decisions`.
+with `yman decisions`. Both commands work in git mode and in cloud mode, with
+the same output.
 
 ### Plumbing
 
@@ -505,21 +506,22 @@ instead, and never edit `config.toml` to add a cancel status.
 
 In cloud mode, exit 5 means the server gave no usable answer: it could not be
 reached, or it answered `5xx`. Retry later, and before repeating an `add`, a
-`comment` or a `claim`, check with `ls` or `show` whether the first try landed.
+`comment`, a `decide` or a `claim`, check with `ls` or `show` whether the
+first try landed. For a `decide`, `yman decisions --task <id>` lists the records.
 Git mode never exits 5.
 
 A cloud tracker is a `.yman.toml` at the repository root (`backend = "cloud"`,
 `url`, `project`); without the file, both `YMAN_URL` and `YMAN_PROJECT` select
-it, and each variable overrides its key. The token comes from `YMAN_TOKEN`,
-else the one `yman login` stored — pipe it, because on a terminal `login`
-prompts without echo: `printf %s "$TOKEN" | yman login`; `login --logout`
-forgets it. In a new repository, `yman init --cloud <URL> --project <KEY>`
-checks the server and writes the file to commit; plain `init` only checks and
-prints a summary. `yman inbox` lists your notifications and `inbox read` marks
-them read. There is no `.yman`, no merge and no exit 3; `sync` prints and
-exits 0. `path`, `git`, `decide`, `decisions` and `hooks install|remove`
-refuse, exit 1. `yman guide` and [docs/commands.md](docs/commands.md) carry the
-rest.
+it, and each variable overrides its key. The token comes from `YMAN_TOKEN`, else
+the one `yman login` stored — pipe it, because on a terminal `login` prompts
+without echo: `printf %s "$TOKEN" | yman login`; `login --logout` forgets it. In
+a new repository, `yman init --cloud <URL> --project <KEY>` checks the server
+and writes the file to commit; plain `init` only checks and prints a summary.
+After a server converted a repository's git tracker, `yman retire` points the
+old clones to it. `yman inbox` lists your notifications and `inbox read` marks
+them read. There is no `.yman`, no merge and no exit 3; `sync` prints and exits
+0. `path`, `git` and `hooks install|remove` refuse, exit 1. `yman guide` and
+[docs/commands.md](docs/commands.md) carry the rest.
 
 For a harness that loads skills, [skills/yman/](skills/yman/) is the fuller
 version of the same rules as a Claude Code skill — the task-list procedure,

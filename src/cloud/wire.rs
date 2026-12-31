@@ -82,6 +82,37 @@ pub(super) struct InProject<'a, B> {
     pub(super) body: B,
 }
 
+/// The fields of `/api/tasks/decisions/create` after [`OnTask`]'s. No phase is
+/// no key.
+#[derive(Serialize)]
+pub(super) struct NewDecision<'a> {
+    pub(super) decision: &'a str,
+    pub(super) why: &'a str,
+    pub(super) evidence_class: &'a str,
+    pub(super) evidence: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) phase: Option<&'a str>,
+    pub(super) result: &'a str,
+}
+
+/// One record of `GET /api/tasks/decisions/list`; `id`, `task` and `position`
+/// are not read, the server sorts.
+#[derive(Deserialize)]
+pub(super) struct Decision {
+    pub(super) project_key: String,
+    pub(super) local_id: String,
+    pub(super) author_id: Option<String>,
+    pub(super) author_raw: Option<String>,
+    #[serde(deserialize_with = "utc")]
+    pub(super) created_at: DateTime<Utc>,
+    pub(super) phase: Option<String>,
+    pub(super) decision: String,
+    pub(super) why: String,
+    pub(super) evidence_class: String,
+    pub(super) evidence: String,
+    pub(super) result: String,
+}
+
 /// The fields of `/api/tasks/create` (api §8.1) and of
 /// `/api/tasks/create-from-sections` (api §8.2). Each field is
 /// sent only when set, so the server applies its own defaults; `title` is
@@ -411,6 +442,14 @@ pub(super) fn actor_name(
         .or_else(|| raw.clone())
 }
 
+/// `GET /api/projects/conversion/get?project=<KEY>`; other fields are ignored.
+#[derive(Deserialize)]
+pub(super) struct Conversion {
+    pub(super) project: String,
+    pub(super) converted_head: String,
+    pub(super) moved_to: String,
+}
+
 /// `GET /api/projects/get?project=<KEY>&counts=true`.
 #[derive(Deserialize)]
 pub(super) struct Project {
@@ -604,6 +643,9 @@ pub(super) struct Detail {
     pub(super) comments: Vec<Comment>,
     pub(super) comment_total: usize,
     pub(super) attachments: Vec<Attachment>,
+    /// 0 from a server that does not send it.
+    #[serde(default)]
+    pub(super) decision_total: usize,
 }
 
 /// One comment of a [`Detail`] (api §16.3): the author is a uuid, or the raw

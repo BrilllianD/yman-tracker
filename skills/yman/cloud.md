@@ -23,7 +23,13 @@ commit that file so every clone uses the same tracker. `yman inbox [--all]
 [-n N] [--json]` lists your notifications and `yman inbox read <id>...` (or
 `--all`) marks them read.
 
-`path`, `git`, `decide`, `decisions` and `hooks install` / `hooks
+`yman retire [--cloud <URL> --project <KEY>]` is for a repository whose git
+tracker a server converted: it pushes a tombstone to `refs/tasks/main` so old
+clones stop at `sync`. It is a one-time publish to `origin`, so run it only when
+asked. When it refuses because of newer commits, report them; do not move the
+ref yourself.
+
+`path`, `git` and `hooks install` / `hooks
 remove` refuse with exit 1; there are no task folders, no local history and no hooks to
 manage. `status` and `log` print the server's facts rather than git's.
 

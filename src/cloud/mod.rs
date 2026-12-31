@@ -21,6 +21,10 @@ pub(crate) use client::poke;
 #[cfg(feature = "cloud")]
 mod comment;
 #[cfg(feature = "cloud")]
+mod decide;
+#[cfg(feature = "cloud")]
+mod decisions;
+#[cfg(feature = "cloud")]
 mod edit;
 #[cfg(feature = "cloud")]
 mod inbox;
@@ -36,6 +40,8 @@ mod ls;
 mod plan;
 #[cfg(feature = "cloud")]
 mod refusal;
+#[cfg(feature = "cloud")]
+mod retire;
 #[cfg(feature = "cloud")]
 mod rm;
 #[cfg(feature = "cloud")]
@@ -372,6 +378,65 @@ pub fn init_cloud(url: &str, project: &str) -> Result<()> {
     ))
 }
 
+/// `retire`: the flags, else `.yman.toml`, never `YMAN_URL` or
+/// `YMAN_PROJECT`. `main` answers it before detection, as `init --cloud`.
+pub fn retire(cloud: Option<&str>, project: Option<&str>) -> Result<()> {
+    let target = retire_target(cloud, project)?;
+    #[cfg(feature = "cloud")]
+    return retire::run(&target);
+    #[cfg(not(feature = "cloud"))]
+    Err(refuse(&target, "retire"))
+}
+
+fn retire_target(cloud: Option<&str>, project: Option<&str>) -> Result<Target> {
+    // `check_url` repeats the value it refuses, user information included.
+    let hidden = |e: anyhow::Error| anyhow::Error::msg(hide_refused(&format!("{e:#}")));
+    if let (Some(url), Some(project)) = (cloud, project) {
+        check_url("--cloud", url).map_err(hidden)?;
+        return Ok(Target {
+            url: url.to_string(),
+            project: project.to_string(),
+            leftover: false,
+        });
+    }
+    let resolved = resolve(&std::env::current_dir()?, &|_| None).map_err(hidden)?;
+    for warning in &resolved.warnings {
+        eprintln!("{warning}");
+    }
+    resolved.target.ok_or_else(|| {
+        anyhow!("no .yman.toml here; name the server: yman retire --cloud <URL> --project <KEY>")
+    })
+}
+
+/// The message of a refused url, with `<scheme>://` and what follows the last
+/// `@` for its value. A password may hold `/`, a quote or a space, where the
+/// general rule of `redact` stops.
+fn hide_refused(message: &str) -> String {
+    let value = message.split_once("url \"").and_then(|(head, rest)| {
+        let (value, tail) = rest.rsplit_once("\" is not https://")?;
+        Some((head, value, tail))
+    });
+    let Some((head, value, tail)) = value else {
+        return crate::transport::redact(message);
+    };
+    let value = match value.rfind('@') {
+        Some(at) => {
+            // A `://` after the user part would bring that part back.
+            let is_name = |s: &str| {
+                s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+            };
+            let scheme = match value[..at].find("://") {
+                Some(end) if is_name(&value[..end]) => &value[..end + 3],
+                _ => "",
+            };
+            format!("{scheme}{}", &value[at + 1..])
+        }
+        None => value.to_string(),
+    };
+    format!("{head}url \"{value}\" is not https://{tail}")
+}
+
 /// Answer every cloud command. The table is exhaustive on purpose: a new
 /// command must decide what cloud mode does with it (cloud §9.2 rule 4).
 pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
@@ -381,6 +446,7 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
     }
     match cmd {
         Cmd::Refresh(a) if a.quiet => Ok(()),
+        Cmd::Retire(_) => unreachable!("main answers retire before detection"),
         Cmd::Guide | Cmd::Completions(_) | Cmd::Man(_) | Cmd::MergeDriver(_) => {
             unreachable!("main answers documentation commands and merge-driver before detection")
         }
@@ -461,11 +527,11 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         #[cfg(not(feature = "cloud"))]
         Cmd::Comment(_) => Err(refuse(target, "comment")),
         #[cfg(feature = "cloud")]
-        Cmd::Decide(_) => Err(anyhow!("yman decide is not available in cloud mode")),
+        Cmd::Decide(a) => decide::run(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::Decide(_) => Err(refuse(target, "decide")),
         #[cfg(feature = "cloud")]
-        Cmd::Decisions(_) => Err(anyhow!("yman decisions is not available in cloud mode")),
+        Cmd::Decisions(a) => decisions::run(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::Decisions(_) => Err(refuse(target, "decisions")),
         #[cfg(feature = "cloud")]
@@ -1057,6 +1123,16 @@ mod tests {
     }
 
     #[cfg(not(feature = "cloud"))]
+    #[test]
+    fn retire_without_the_feature_refuses() {
+        let err = retire(Some("https://t.example.test"), Some("LGT")).unwrap_err();
+        assert_eq!(
+            format!("error: {err:#}"),
+            format!("error: {}", refusal_line("retire"))
+        );
+    }
+
+    #[cfg(not(feature = "cloud"))]
     fn refusal_line(_cmd: &str) -> String {
         "this repository keeps its tasks at https://t.example.test (project LGT), and this yman \
          was built without cloud support; reinstall without --no-default-features: cargo install \
@@ -1074,10 +1150,6 @@ mod tests {
                 "no task folder in cloud mode (LGT-1 is at https://t.example.test/tasks/LGT-1)"
                     .to_string(),
             )),
-            "decisions" => Some(Err(
-                "yman decisions is not available in cloud mode".to_string()
-            )),
-            "decide" => Some(Err("yman decide is not available in cloud mode".to_string())),
             "git" => Some(Err("no task history in git in cloud mode".to_string())),
             "hooks" | "sync" | "refresh" => Some(Ok(())),
             _ => None,
@@ -1093,9 +1165,33 @@ mod tests {
     /// below, but `dispatch` must not run (it would ask the network).
     #[cfg(feature = "cloud")]
     const SERVED: &[&str] = &[
-        "status", "login", "ls", "plan", "show", "tags", "state", "add", "set", "start", "done",
-        "move", "cancel", "reopen", "prio", "rm", "attach", "detach", "cat", "comment", "edit",
-        "log", "init", "inbox", "claim",
+        "status",
+        "login",
+        "ls",
+        "plan",
+        "show",
+        "tags",
+        "state",
+        "add",
+        "set",
+        "start",
+        "done",
+        "move",
+        "cancel",
+        "reopen",
+        "prio",
+        "rm",
+        "attach",
+        "detach",
+        "cat",
+        "comment",
+        "edit",
+        "log",
+        "init",
+        "inbox",
+        "claim",
+        "decide",
+        "decisions",
     ];
     #[cfg(not(feature = "cloud"))]
     const SERVED: &[&str] = &[];
@@ -1177,7 +1273,7 @@ mod tests {
         let names: BTreeSet<&str> = command
             .get_subcommands()
             .map(|c| c.get_name())
-            .filter(|n| !["guide", "completions", "man", "merge-driver"].contains(n))
+            .filter(|n| !["guide", "completions", "man", "merge-driver", "retire"].contains(n))
             .collect();
         let table_names: BTreeSet<&str> = TABLE.iter().map(|(name, _)| *name).collect();
         assert_eq!(table_names, names);

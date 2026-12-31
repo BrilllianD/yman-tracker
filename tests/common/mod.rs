@@ -578,6 +578,16 @@ impl Fx {
     }
 }
 
+/// A `pre-receive` hook body that moves origin's `target` to `to`, the first
+/// time only. Hooks run in git's quarantine, where ref updates are refused,
+/// hence the subshell that leaves it.
+pub fn move_once(target: &str, to: &str) -> String {
+    format!(
+        "[ -e \"$MARK\" ] || {{ touch \"$MARK\"; (unset GIT_QUARANTINE_PATH; \
+         git --git-dir=\"$R\" update-ref {target} {to}); }}\nexit 0"
+    )
+}
+
 /// stdout of a successful yman run.
 pub fn stdout(out: &std::process::Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()

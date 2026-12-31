@@ -300,6 +300,7 @@ fn run_cmd(ctx: &mut Context, cmd: Cmd) -> Result<()> {
         Cmd::Inbox(_) => unreachable!("main refuses inbox in git mode before discovery"),
         Cmd::Tags(a) => tags::run(ctx, a),
         Cmd::State(a) => state::run(ctx, a),
+        Cmd::Retire(_) => unreachable!("main answers retire before discovery"),
         // `main` answers documentation commands and `merge-driver` before
         // discovery; they never reach dispatch.
         Cmd::Guide | Cmd::Completions(_) | Cmd::Man(_) | Cmd::MergeDriver(_) => {

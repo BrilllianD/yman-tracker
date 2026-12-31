@@ -74,6 +74,12 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         return cloud::init_cloud(url, project);
     }
 
+    // `retire` takes its target from the flags or `.yman.toml` alone: the
+    // clone it runs in usually still keeps its tasks in git.
+    if let Cmd::Retire(a) = &cli.cmd {
+        return cloud::retire(a.cloud.as_deref(), a.project.as_deref());
+    }
+
     // The hooks run `refresh --quiet` in every checkout, including repos with
     // no tracker (a global `core.hooksPath`), and `--quiet` promises silence.
     let quiet_refresh = matches!(&cli.cmd, Cmd::Refresh(a) if a.quiet);

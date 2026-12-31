@@ -26,7 +26,9 @@ file under the `note: unmerged files:` that `sync` prints when a merge stops,
 git's stderr quoted inside a message (`git <sub> failed: …`,
 `warning: refresh failed: …`) and the `  ! [remote rejected] …` line `sync`
 prints for a refused push. Two blocks yman does not write itself are
-exceptions. Git's own output is printed verbatim above a failure. The argument
+exceptions. Git's own output is printed verbatim above a failure, except that
+every push of the tracker (`sync`, `init`, `claim`, autosync) and every network
+call of `retire` drop the user part of addresses from it. The argument
 parser's message for a usage error (exit 2) starts with `error: `, then
 continues, separated by empty lines, with indented `tip:` lines when it has a
 suggestion, a `Usage: …` line and `For more information, try '--help'.`
@@ -148,9 +150,9 @@ commit.
 | `add` onto an existing folder | `folder already exists: <dir>` |
 | empty summary text (`state set`) | `empty state` |
 | empty comment (`comment`, or `-m` on `set` and the verbs) | `empty comment` |
-| empty value (`decide`) | `empty --message`, `empty --why` or `empty --evidence` |
-| `decide` value with a line break or other control character | `invalid --<flag> value <v>; it must be one line with no control characters` — `<flag>` is `message`, `why`, `phase` or `evidence`; `<v>` is the value in Rust debug quoting |
-| `decide` evidence without a class or text | `invalid evidence <v>; expected "<class>: <text>" with class measured, inferred or guess` — `<v>` in Rust debug quoting |
+| empty value (`decide`) | `empty --message`, `empty --why` or `empty --evidence` — both modes; in cloud mode before any request |
+| `decide` value with a line break or other control character | `invalid --<flag> value <v>; it must be one line with no control characters` — `<flag>` is `message`, `why`, `phase` or `evidence`; `<v>` is the value in Rust debug quoting; both modes, in cloud mode before any request |
+| `decide` evidence without a class or text | `invalid evidence <v>; expected "<class>: <text>" with class measured, inferred or guess` — `<v>` in Rust debug quoting; both modes, in cloud mode before any request |
 | `--body-file` cannot be read | `cannot read <path>: <why>` — `<why>` is the OS error text |
 | `cancel` with no cancel status, version 2 config | `no cancel status configured; set statuses.cancel in .yman/config.toml` |
 | `cancel` on a version 1 config | `no cancel status configured; version 1 has none: raise version to 2 and set statuses.cancel (see "Opting in to version 2" in docs/storage.md)` |
@@ -201,12 +203,12 @@ commit.
 | `.yman.toml` without `backend` | `invalid <path>: no backend; allowed: git, cloud` |
 | `.yman.toml` key that is not a string | `invalid <path>: <key> must be a string` — `<key>` is `backend`, `url` or `project` |
 | cloud file without `url` or `project` | `invalid <path>: backend "cloud" needs url` or `invalid <path>: backend "cloud" needs project` — an empty string counts as absent |
-| bad `url`, in `.yman.toml`, `YMAN_URL` or `init --cloud` | `invalid <source>: url "<v>" is not https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)` — `<source>` is the file path, `YMAN_URL` when the environment supplied the value, or `--cloud` for `init --cloud` |
+| bad `url`, in `.yman.toml`, `YMAN_URL`, `init --cloud` or `retire --cloud` | `invalid <source>: url "<v>" is not https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)` — `<source>` is the file path, `YMAN_URL` when the environment supplied the value, or `--cloud` for `init --cloud` and `retire --cloud`; `retire` shows `<v>` without its user part, as `<scheme>://` and what follows the last `@` (only the latter when no scheme starts the value) |
 | a configured cloud `url` the client cannot parse when the proxy lookup needs it | `invalid cloud url <url>` — exit 1; `check_url` rejects such a value first, so the line is not reachable through the CLI |
 | `.yman.toml` that is not valid TOML | `invalid <path>: <first line of the TOML error>: <message>` — the parser's message trimmed and folded into one line with `; ` |
 | `.yman.toml` that cannot be read | `cannot read <path>: <io error>` |
 | both `YMAN_URL` and `YMAN_PROJECT` set, no `.yman.toml`, in a repository with `.yman` | `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in git (.yman); unset them, or add a .yman.toml` — exit 1 |
-| a cloud configuration in a build without the `cloud` feature (`--no-default-features`) | `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `init --cloud` refuses with the same line, built from its flags |
+| a cloud configuration in a build without the `cloud` feature (`--no-default-features`) | `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `init --cloud` and `retire` refuse with the same line, built from their flags |
 | cloud `init --cloud` cannot determine the working directory | `cannot read the current directory: <why>` — exit 1, before any local check |
 | cloud `init --cloud` in a repository with a `.yman` entry | `.yman holds a git-mode tracker; it is converted on the server, not by init --cloud` — exit 1; any `.yman` entry counts, a plain file or one with no tasks included, and a linked work tree's main checkout is checked too |
 | cloud `init --cloud` with a different existing `.yman.toml` | `<path> already exists and selects another backend, url or project; edit or remove it first` — exit 1; `backend`, `url` and `project` must match exactly, and a file with other keys is fine |
@@ -216,8 +218,6 @@ commit.
 | cloud `path <id>` | `no task folder in cloud mode (<full> is at <url>/tasks/<full>)` — exit 1; `<full>` is `<KEY>-<id>` when the id is all ASCII digits and the id as given otherwise |
 | cloud `git <args>` | `no task history in git in cloud mode` — exit 1 |
 | cloud `hooks install` or `hooks remove` | `hooks are not used in cloud mode` — exit 1 |
-| cloud `decisions` | `yman decisions is not available in cloud mode` — exit 1 |
-| cloud `decide` | `yman decide is not available in cloud mode` — exit 1 |
 | cloud `claim` with `-a`, any value | `claim takes no -a in cloud mode, the task goes to the token's actor; run: yman claim <id>` — exit 1, before any request; `<id>` as typed |
 | `claim` on a task that is started, `blocked`, closed or somebody else's | in both modes, `task <id> is taken: <status>, assigned to <who>` or `task <id> is taken: <status>, unassigned` — exit 6 |
 | `claim` with a blank or `-` assignee | `claim needs an assignee; pass -a <who>` |
@@ -263,7 +263,7 @@ its exit code. Exit 1 unless the row says otherwise.
 | `request.csrf_failed` | `CSRF check failed` |
 | `request.payload_too_large` | `payload too large, at most <max_bytes> bytes` |
 | `request.rate_limited` with `retry_after_secs` over 10, or on the second answer | `too many requests to <url>; retry in <retry_after_secs> s` |
-| `request.validation_failed` | one `field: reason` line per entry of `errors`; a comment that is too long prints `comment is longer than 256 KB` |
+| `request.validation_failed` | one `field: reason` line per entry of `errors`; a comment that is too long prints `comment is longer than 256 KB`, a `decide` value that is too long `--<flag> is longer than <n> characters` |
 | `request.idempotency_mismatch` | `the idempotency key was used for a different request` |
 | `request.client_outdated` | `yman <v> is too old for <url> (needs <minimum> or newer)` |
 | `request.route_not_found` and every other `..._not_found` with a kind | `<kind> <id> not found` |
@@ -285,9 +285,42 @@ its exit code. Exit 1 unless the row says otherwise.
 | `projects.status_in_use` | `status <status> is used by <tasks> tasks` |
 | `projects.unsupported_in_git_project` | `<field> is not supported in a git project` |
 | `projects.git_project` | `project <KEY> is mirrored from git; use git mode in its repository` |
+| `projects.conversion_not_found` (`retire`) | `project <KEY> was not converted from git; nothing to retire` |
 | `actors.last_admin` | `the change would leave no enabled admin` |
 | `repositories.read_only` | `repository is read-only` |
 | any other code, or a row above missing its parameter | `<url> refused the request (<code>)`, then a line `  <detail> (request_id: <rid>)` with what the answer carries |
+
+### `retire`
+
+`retire` ([commands.md](commands.md#retire)) exits 0 with one line on stdout, or 1 with its reason on
+stderr. Server refusals are the rows above; an unreachable server exits 5. `<head>` and
+`<converted>` are full 40-digit hashes, `<URL>` the URL part of `moved_to`.
+
+| Situation | Message |
+|---|---|
+| the tombstone was pushed (stdout) | `retired <KEY>: refs/tasks/main now points clones to <URL>` |
+| the tombstone is there already (stdout, exit 0) | `<KEY> is retired already: refs/tasks/main points clones to <URL>` |
+| neither the flags nor a cloud `.yman.toml` | `no .yman.toml here; name the server: yman retire --cloud <URL> --project <KEY>` |
+| no `origin` | `no "origin" remote; retire publishes to origin` |
+| `origin` has no tracker ref | `origin has no refs/tasks/main; nothing to retire` |
+| the head is neither the converted commit nor its tombstone | `refs/tasks/main is at <head>, but the server converted <converted>; nothing pushed` |
+| … and it is so after a push that landed, here or at another push address | the same with `the tombstone was pushed` for `nothing pushed`; the tombstone is not among the listed commits |
+| … and the converted commit is in its history | then `these commits are not on the server; enter their changes there by hand:` and one line `  <short hash> <author>, <date>: <subject>` per commit, oldest first |
+| … and it is not | then `the converted commit is not in the history of refs/tasks/main; its changes may be missing on the server` |
+| the ref changed between `ls-remote` and the fetch | `refs/tasks/main moved while it was read; run: yman retire` |
+| the push was rejected, the head is the converted commit again and `origin` pushes to the address it fetches from | `refs/tasks/main moved during the push; run: yman retire` |
+| the push succeeded, the head is still the converted commit and the two addresses of `origin` differ | `the tombstone was pushed to the push address, but origin pushes to another address than it fetches from; refs/tasks/main at the fetch address is unchanged` |
+| the same, and the two addresses are equal | `the tombstone was pushed, but refs/tasks/main is still the converted commit; run: yman retire` |
+| the push was rejected, the head is the converted commit and the two addresses of `origin` differ | `origin pushes to another address than it fetches from; refs/tasks/main at the fetch address is unchanged` |
+| the push succeeded and the head cannot be read, or is gone | `the tombstone was pushed, but refs/tasks/main could not be read again; run: yman retire` |
+| the push failed and the head cannot be read | `push failed, and refs/tasks/main could not be read again; run: yman retire` |
+| `ls-remote` or the fetch failed | `fetch failed`, with git's stderr printed above |
+| the push failed and the head is unchanged | `push failed`, with git's stderr printed above |
+| `config.toml` of the converted commit cannot be marked (no `version` line of its own; a multi-line string or array above that line with a line that starts `version =`, `moved_to =` or `[`; a multi-line old `moved_to`; a top-level file name that is not UTF-8, so that the new commit would change more than `config.toml`) | `cannot mark config.toml as moved; nothing pushed` |
+| warning: commits never pushed | `warning: commits of this clone that were never pushed; they are not on the server:` and one line per commit |
+| warning: uncommitted changes | `warning: .yman has uncommitted changes; they are not on the server` |
+
+No token and no user part of a URL is printed.
 
 ### Exit-code-3 messages
 
