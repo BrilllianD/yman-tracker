@@ -442,6 +442,14 @@ pub(super) fn actor_name(
         .or_else(|| raw.clone())
 }
 
+/// `GET /api/projects/conversion/get?project=<KEY>`; other fields are ignored.
+#[derive(Deserialize)]
+pub(super) struct Conversion {
+    pub(super) project: String,
+    pub(super) converted_head: String,
+    pub(super) moved_to: String,
+}
+
 /// `GET /api/projects/get?project=<KEY>&counts=true`.
 #[derive(Deserialize)]
 pub(super) struct Project {

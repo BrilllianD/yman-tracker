@@ -517,7 +517,8 @@ else the one `yman login` stored — pipe it, because on a terminal `login`
 prompts without echo: `printf %s "$TOKEN" | yman login`; `login --logout`
 forgets it. In a new repository, `yman init --cloud <URL> --project <KEY>`
 checks the server and writes the file to commit; plain `init` only checks and
-prints a summary. `yman inbox` lists your notifications and `inbox read` marks
+prints a summary. After a server converted a repository's git tracker, `yman
+retire` points the old clones to it. `yman inbox` lists your notifications and `inbox read` marks
 them read. There is no `.yman`, no merge and no exit 3; `sync` prints and
 exits 0. `path`, `git` and `hooks install|remove`
 refuse, exit 1. `yman guide` and [docs/commands.md](docs/commands.md) carry the

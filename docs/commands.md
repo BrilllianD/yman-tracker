@@ -84,6 +84,10 @@ is looked for, so they work from any directory. `merge-driver` skips all
 of them as well: git calls it from inside a merge with three temp files, and
 preflight would refuse on the `MERGE_HEAD` that is always present then.
 
+`retire` is answered before backend detection. It runs step 1 only: no lock, no
+preflight, no refresh and no autosync, because it changes nothing in `.yman`
+(see [`retire`](#retire)).
+
 ### Backend selection: .yman.toml
 
 Before discovery, `main` picks the backend from a `.yman.toml` at the root of the repository,
@@ -752,6 +756,56 @@ into its own root. `YMAN_URL` and `YMAN_PROJECT` are not consulted. `--cloud` co
 git-only flags at the clap level (usage error, exit 2), and the server errors are those of plain
 cloud `init`. Even a converted clone that still has a left-over `.yman` is refused; plain
 `yman init` serves that clone (and warns about the left-over `.yman`).
+
+### `retire`
+
+`yman retire [--cloud <URL> --project <KEY>]` is run once after a server converted a repository's
+tracker. It publishes a tombstone `config.toml` ([storage.md](storage.md#tombstone)) to
+`refs/tasks/main` of `origin`, so that every old clone stops at `sync` with the `moved to` line. It
+needs a server that answers `GET /api/projects/conversion/get`, and a token.
+
+The target is the two flags, which go together and take no empty value (usage error, exit 2), or
+else `.yman.toml` with `backend = "cloud"`. `YMAN_URL` and `YMAN_PROJECT` are not read. With
+neither: `no .yman.toml here; name the server: yman retire --cloud <URL> --project <KEY>`, exit 1.
+A `.yman` work tree is not needed, and one left over prints no warning.
+
+In order, stopping at the first failure:
+
+1. the repository and its `origin`; without one, `no "origin" remote; retire publishes to origin`;
+2. the token;
+3. the server's answer: the converted commit (40 hex digits) and `moved_to` for this project.
+   Anything else is `unexpected answer from <url>; …`. A project that was not converted is
+   `project <KEY> was not converted from git; nothing to retire`;
+4. `git ls-remote origin refs/tasks/main`, then a fetch of it that moves no ref and does not write
+   `FETCH_HEAD`;
+5. the comparison. The head is the converted commit: go on. It is the tombstone already (one parent,
+   the converted commit, and a `config.toml` that names this `moved_to`):
+   `<KEY> is retired already: refs/tasks/main points clones to <URL>`, exit 0, nothing pushed.
+   Anything else, a tombstone with another address included, is refused with the commits the server
+   does not have, and nothing is pushed;
+6. a commit whose only parent is the converted commit and whose only change is `config.toml`:
+   `version = 0` with `moved_to` below it, the rest byte for byte;
+7. a plain `git push` of it. It is never forced and runs no hooks, so origin accepts it only while
+   `refs/tasks/main` is the converted commit or an older one. Success prints
+   `retired <KEY>: refs/tasks/main now points clones to <URL>` and moves `refs/yman/remote`;
+8. after a failed push only, the head is read and compared again, because a push may land and the
+   connection still drop.
+
+`.yman`, `refs/yman/local`, the index, `FETCH_HEAD` and an open sync merge are left as they are.
+Commits of this clone that were never pushed, and uncommitted changes in `.yman`, are not on the
+server: `retire` names them in a warning and exits 0.
+
+**When the head is not the converted commit.** An old clone pushed after the conversion. `retire`
+has no switch to override this; a person does the following, in order:
+
+1. enter the changes of the listed commits on the server by hand;
+2. keep the extra commits: `git push origin <head>:refs/heads/yman-before-retire`;
+3. put the ref back:
+   `git push --force-with-lease=refs/tasks/main:<head> origin <converted>:refs/tasks/main`;
+4. run `yman retire` again.
+
+`<head>` and `<converted>` are the two hashes of the refusal. Step 3 removes the listed commits
+from `refs/tasks/main`, which is why it is done by a person and never by `yman`.
 
 ### `add`
 

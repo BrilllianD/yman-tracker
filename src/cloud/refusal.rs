@@ -101,6 +101,9 @@ fn sentence(
             ),
             reason => anyhow!("forbidden: {reason}"),
         },
+        "projects.conversion_not_found" => {
+            anyhow!("project {project} was not converted from git; nothing to retire")
+        }
         "request.csrf_failed" => anyhow!("CSRF check failed"),
         "request.payload_too_large" => {
             anyhow!("payload too large, at most {} bytes", number("max_bytes")?)
@@ -428,6 +431,12 @@ mod tests {
                 "projects.git_project",
                 r#"{"key":"LGT","git_url":"g"}"#,
                 "project LGT is mirrored from git; use git mode in its repository".into(),
+            ),
+            (
+                404,
+                "projects.conversion_not_found",
+                r#"{"key":"LGT"}"#,
+                "project LGT was not converted from git; nothing to retire".into(),
             ),
             (
                 409,

@@ -206,7 +206,7 @@ commit.
 | `.yman.toml` that is not valid TOML | `invalid <path>: <first line of the TOML error>: <message>` — the parser's message trimmed and folded into one line with `; ` |
 | `.yman.toml` that cannot be read | `cannot read <path>: <io error>` |
 | both `YMAN_URL` and `YMAN_PROJECT` set, no `.yman.toml`, in a repository with `.yman` | `YMAN_URL and YMAN_PROJECT select the cloud backend, but this repository keeps its tasks in git (.yman); unset them, or add a .yman.toml` — exit 1 |
-| a cloud configuration in a build without the `cloud` feature (`--no-default-features`) | `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `init --cloud` refuses with the same line, built from its flags |
+| a cloud configuration in a build without the `cloud` feature (`--no-default-features`) | `this repository keeps its tasks at <url> (project <KEY>), and this yman was built without cloud support; reinstall without --no-default-features: cargo install yman-tracker` — exit 1, every command except `guide`, `completions`, `man`, `merge-driver` and `refresh --quiet`; `init --cloud` and `retire` refuse with the same line, built from their flags |
 | cloud `init --cloud` cannot determine the working directory | `cannot read the current directory: <why>` — exit 1, before any local check |
 | cloud `init --cloud` in a repository with a `.yman` entry | `.yman holds a git-mode tracker; it is converted on the server, not by init --cloud` — exit 1; any `.yman` entry counts, a plain file or one with no tasks included, and a linked work tree's main checkout is checked too |
 | cloud `init --cloud` with a different existing `.yman.toml` | `<path> already exists and selects another backend, url or project; edit or remove it first` — exit 1; `backend`, `url` and `project` must match exactly, and a file with other keys is fine |
@@ -283,9 +283,37 @@ its exit code. Exit 1 unless the row says otherwise.
 | `projects.status_in_use` | `status <status> is used by <tasks> tasks` |
 | `projects.unsupported_in_git_project` | `<field> is not supported in a git project` |
 | `projects.git_project` | `project <KEY> is mirrored from git; use git mode in its repository` |
+| `projects.conversion_not_found` (`retire`) | `project <KEY> was not converted from git; nothing to retire` |
 | `actors.last_admin` | `the change would leave no enabled admin` |
 | `repositories.read_only` | `repository is read-only` |
 | any other code, or a row above missing its parameter | `<url> refused the request (<code>)`, then a line `  <detail> (request_id: <rid>)` with what the answer carries |
+
+### `retire`
+
+`retire` ([commands.md](commands.md#retire)) exits 0 with one line on stdout, or 1 with its reason on
+stderr. Server refusals are the rows above; an unreachable server exits 5. `<head>` and
+`<converted>` are full 40-digit hashes, `<URL>` the URL part of `moved_to`.
+
+| Situation | Message |
+|---|---|
+| the tombstone was pushed (stdout) | `retired <KEY>: refs/tasks/main now points clones to <URL>` |
+| the tombstone is there already (stdout, exit 0) | `<KEY> is retired already: refs/tasks/main points clones to <URL>` |
+| neither the flags nor a cloud `.yman.toml` | `no .yman.toml here; name the server: yman retire --cloud <URL> --project <KEY>` |
+| no `origin` | `no "origin" remote; retire publishes to origin` |
+| `origin` has no tracker ref | `origin has no refs/tasks/main; nothing to retire` |
+| the head is neither the converted commit nor its tombstone | `refs/tasks/main is at <head>, but the server converted <converted>; nothing pushed` |
+| … and the converted commit is in its history | then `these commits are not on the server; enter their changes there by hand:` and one line `  <short hash> <author>, <date>: <subject>` per commit, oldest first |
+| … and it is not | then `the converted commit is not in the history of refs/tasks/main; its changes may be missing on the server` |
+| the ref changed between `ls-remote` and the fetch | `refs/tasks/main moved while it was read; run: yman retire` |
+| the push was rejected and the head is the converted commit again | `refs/tasks/main moved during the push; run: yman retire` |
+| the push failed and the head cannot be read | `push failed, and refs/tasks/main could not be read again; run: yman retire` |
+| `ls-remote` or the fetch failed | `fetch failed`, with git's stderr printed above |
+| the push failed and the head is unchanged | `push failed`, with git's stderr printed above |
+| `config.toml` of the converted commit cannot be marked (no `version` line of its own) | `cannot mark config.toml as moved; nothing pushed` |
+| warning: commits never pushed | `warning: commits of this clone that were never pushed; they are not on the server:` and one line per commit |
+| warning: uncommitted changes | `warning: .yman has uncommitted changes; they are not on the server` |
+
+No token and no user part of a URL is printed.
 
 ### Exit-code-3 messages
 

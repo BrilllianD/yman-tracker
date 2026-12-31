@@ -41,6 +41,8 @@ mod plan;
 #[cfg(feature = "cloud")]
 mod refusal;
 #[cfg(feature = "cloud")]
+mod retire;
+#[cfg(feature = "cloud")]
 mod rm;
 #[cfg(feature = "cloud")]
 mod set;
@@ -376,6 +378,36 @@ pub fn init_cloud(url: &str, project: &str) -> Result<()> {
     ))
 }
 
+/// `retire`: the flags, else `.yman.toml`, never `YMAN_URL` or
+/// `YMAN_PROJECT`. `main` answers it before detection, as `init --cloud`.
+pub fn retire(cloud: Option<&str>, project: Option<&str>) -> Result<()> {
+    let target = retire_target(cloud, project)?;
+    #[cfg(feature = "cloud")]
+    return retire::run(&target);
+    #[cfg(not(feature = "cloud"))]
+    Err(refuse(&target, "retire"))
+}
+
+fn retire_target(cloud: Option<&str>, project: Option<&str>) -> Result<Target> {
+    // `check_url` repeats the value it refuses, user information included.
+    let hidden = |e: anyhow::Error| anyhow::Error::msg(crate::transport::redact(&format!("{e:#}")));
+    if let (Some(url), Some(project)) = (cloud, project) {
+        check_url("--cloud", url).map_err(hidden)?;
+        return Ok(Target {
+            url: url.to_string(),
+            project: project.to_string(),
+            leftover: false,
+        });
+    }
+    let resolved = resolve(&std::env::current_dir()?, &|_| None).map_err(hidden)?;
+    for warning in &resolved.warnings {
+        eprintln!("{warning}");
+    }
+    resolved.target.ok_or_else(|| {
+        anyhow!("no .yman.toml here; name the server: yman retire --cloud <URL> --project <KEY>")
+    })
+}
+
 /// Answer every cloud command. The table is exhaustive on purpose: a new
 /// command must decide what cloud mode does with it (cloud §9.2 rule 4).
 pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
@@ -385,6 +417,7 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
     }
     match cmd {
         Cmd::Refresh(a) if a.quiet => Ok(()),
+        Cmd::Retire(_) => unreachable!("main answers retire before detection"),
         Cmd::Guide | Cmd::Completions(_) | Cmd::Man(_) | Cmd::MergeDriver(_) => {
             unreachable!("main answers documentation commands and merge-driver before detection")
         }
@@ -1061,6 +1094,16 @@ mod tests {
     }
 
     #[cfg(not(feature = "cloud"))]
+    #[test]
+    fn retire_without_the_feature_refuses() {
+        let err = retire(Some("https://t.example.test"), Some("LGT")).unwrap_err();
+        assert_eq!(
+            format!("error: {err:#}"),
+            format!("error: {}", refusal_line("retire"))
+        );
+    }
+
+    #[cfg(not(feature = "cloud"))]
     fn refusal_line(_cmd: &str) -> String {
         "this repository keeps its tasks at https://t.example.test (project LGT), and this yman \
          was built without cloud support; reinstall without --no-default-features: cargo install \
@@ -1201,7 +1244,7 @@ mod tests {
         let names: BTreeSet<&str> = command
             .get_subcommands()
             .map(|c| c.get_name())
-            .filter(|n| !["guide", "completions", "man", "merge-driver"].contains(n))
+            .filter(|n| !["guide", "completions", "man", "merge-driver", "retire"].contains(n))
             .collect();
         let table_names: BTreeSet<&str> = TABLE.iter().map(|(name, _)| *name).collect();
         assert_eq!(table_names, names);

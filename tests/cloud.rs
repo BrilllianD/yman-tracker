@@ -10017,6 +10017,8 @@ fn cloud_key_check_every_command_is_served() {
         ),
         ("decisions", &["decisions"], Want::Reach),
         ("path", &["path", "1"], Want::Local(1)),
+        // No `.yman.toml` in `plain`, and `YMAN_*` are not read.
+        ("retire", &["retire"], Want::Local(1)),
         ("git", &["git", "status"], Want::Local(1)),
         ("hooks", &["hooks", "status"], Want::Local(0)),
         ("hooks install", &["hooks", "install"], Want::Local(1)),
@@ -11042,4 +11044,761 @@ fn cloud_key_check_decide_answers_as_git_mode() {
     let mut unknown = decide_argv("m", "w", "guess: g");
     unknown[1] = "99";
     compare(&unknown, vec![decision_post(not_found("99"))], 4);
+}
+
+// `retire`: the scenarios run it against two real clones and a stub server.
+
+const MOVED_TO: &str = "https://ymc.example.test#LGT";
+const HINT: &str =
+    "error: no .yman.toml here; name the server: yman retire --cloud <URL> --project <KEY>\n";
+const RETIRED: &str =
+    "retired LGT: refs/tasks/main now points clones to https://ymc.example.test\n";
+const ALREADY: &str =
+    "LGT is retired already: refs/tasks/main points clones to https://ymc.example.test\n";
+const NEVER_PUSHED: &str =
+    "warning: commits of this clone that were never pushed; they are not on the server:";
+const DIRTY: &str = "warning: .yman has uncommitted changes; they are not on the server";
+const CONVERSION: &str = "/api/projects/conversion/get?project=LGT";
+
+fn tasks_head(fx: &common::Fx) -> String {
+    fx.git(&fx.remote, &["rev-parse", "refs/tasks/main"])
+}
+
+/// `a` and `b` share a tracker with one task; returns the head the server
+/// converted.
+fn converted() -> (common::Fx, String) {
+    let fx = common::Fx::new();
+    fx.shared_titles(&["T"]);
+    let head = tasks_head(&fx);
+    (fx, head)
+}
+
+fn conversion_answer(project: &str, head: &str, moved_to: &str) -> Exchange {
+    let body = serde_json::json!({
+        "project": project,
+        "converted_head": head,
+        "moved_to": moved_to,
+        "converted_at": "2026-12-31T10:00:00Z",
+    });
+    json_get(CONVERSION, 200, &body.to_string())
+}
+
+fn json_get(path: &str, status: u16, body: &str) -> Exchange {
+    Exchange::new(
+        "GET",
+        path,
+        Reply::Json {
+            status,
+            headers: vec![],
+            body: body.to_string(),
+        },
+    )
+}
+
+/// A stub that answers the conversion of `head` `times` times.
+fn conversion_stub(head: &str, times: usize) -> Stub {
+    Stub::start(vec![conversion_answer("LGT", head, MOVED_TO); times])
+}
+
+fn retire_flags<'c>(cmd: &'c mut assert_cmd::Command, url: &str) -> &'c mut assert_cmd::Command {
+    cmd.env("YMAN_TOKEN", "yms_test")
+        .args(["retire", "--cloud", url, "--project", "LGT"])
+}
+
+/// `retire` with flags in `dir`, every git call appended to the returned log
+/// after `body` ran.
+fn retire_logged(
+    fx: &common::Fx,
+    dir: &Path,
+    url: &str,
+    body: &str,
+) -> (std::process::Output, Vec<String>) {
+    let log = fx.tmp.path().join("retire-git.log");
+    std::fs::write(&log, "").unwrap();
+    let body = format!(
+        "printf '%s %s\\n' \"$sub\" \"$*\" >> '{}'\n{body}",
+        log.display()
+    );
+    let mut cmd = fx.yman_shimmed(dir, &body);
+    let out = retire_flags(&mut cmd, url).output().unwrap();
+    let calls = std::fs::read_to_string(&log).unwrap();
+    (out, calls.lines().map(str::to_string).collect())
+}
+
+fn pushes(calls: &[String]) -> usize {
+    calls.iter().filter(|c| c.starts_with("push ")).count()
+}
+
+/// Retire with `conversion` naming `head`, run in `a` with flags.
+fn retire_in_a(fx: &common::Fx, head: &str) -> std::process::Output {
+    let stub = conversion_stub(head, 1);
+    retire_flags(&mut fx.yman(&fx.a), &stub.url())
+        .output()
+        .unwrap()
+}
+
+fn assert_out(out: &std::process::Output, code: i32, want_out: &str, want_err: &str) {
+    assert_eq!(out.status.code(), Some(code), "{}", stderr(out));
+    assert_eq!(stdout(out), want_out);
+    assert_eq!(stderr(out), want_err);
+}
+
+#[test]
+fn retire_wants_both_flags_with_values() {
+    let fx = common::Fx::new();
+    let stub = Stub::start(vec![]);
+    let url = stub.url();
+    for args in [
+        &["retire", "--cloud", &url][..],
+        &["retire", "--project", "LGT"],
+        &["retire", "--cloud", "", "--project", "LGT"],
+        &["retire", "--cloud", &url, "--project", ""],
+    ] {
+        let out = fx.yman(&fx.a).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));
+        assert_eq!(stdout(&out), "", "{args:?}");
+    }
+    assert!(stub.seen().is_empty());
+}
+
+#[test]
+fn retire_without_a_target_hints_at_the_flags() {
+    let fx = common::Fx::new();
+    let stub = Stub::start(vec![]);
+    let run = |dir: &Path| {
+        let out = fx
+            .yman(dir)
+            .env("YMAN_URL", stub.url())
+            .env("YMAN_PROJECT", "LGT")
+            .env("YMAN_TOKEN", "yms_test")
+            .arg("retire")
+            .output()
+            .unwrap();
+        assert_out(&out, 1, "", HINT);
+    };
+    run(&fx.a);
+    fx.yman(&fx.a).arg("init").assert().success();
+    run(&fx.a);
+    std::fs::write(fx.a.join(".yman.toml"), "backend = \"git\"\n").unwrap();
+    run(&fx.a);
+    assert!(stub.seen().is_empty());
+}
+
+#[test]
+fn retire_publishes_the_tombstone_once() {
+    let (fx, head) = converted();
+    let config = fx.read(&fx.a.join(".yman/config.toml"));
+    let stub = conversion_stub(&head, 2);
+
+    let (out, calls) = retire_logged(&fx, &fx.a, &stub.url(), "");
+    assert_out(&out, 0, RETIRED, "");
+    assert_eq!(pushes(&calls), 1, "{calls:?}");
+    for call in &calls {
+        let words: Vec<&str> = call.split(' ').collect();
+        assert!(
+            !words
+                .iter()
+                .any(|w| *w == "-f" || w.starts_with("--force") || w.starts_with('+')),
+            "{call}"
+        );
+    }
+
+    let tombstone = tasks_head(&fx);
+    let parents = fx.git(
+        &fx.remote,
+        &["rev-list", "--parents", "-n", "1", &tombstone],
+    );
+    assert_eq!(parents, format!("{tombstone} {head}"));
+    assert_eq!(
+        fx.git(
+            &fx.remote,
+            &["diff-tree", "-r", "--name-only", &head, &tombstone]
+        ),
+        "config.toml"
+    );
+    let want = config.replacen(
+        "version = 2\n",
+        &format!("version = 0\nmoved_to = \"{MOVED_TO}\"\n"),
+        1,
+    );
+    assert_eq!(
+        fx.git(
+            &fx.remote,
+            &["cat-file", "blob", &format!("{tombstone}:config.toml")]
+        ),
+        want.trim_end()
+    );
+    assert_eq!(
+        fx.git(&fx.remote, &["log", "-1", "--format=%s", &tombstone]),
+        "yman: moved to https://ymc.example.test (project LGT)"
+    );
+    // Git itself mirrors the push through the refspec of `init`.
+    assert_eq!(fx.git(&fx.a, &["rev-parse", "refs/yman/remote"]), tombstone);
+    assert_eq!(fx.git(&fx.a, &["rev-parse", "refs/yman/local"]), head);
+
+    let (out, calls) = retire_logged(&fx, &fx.a, &stub.url(), "");
+    assert_out(&out, 0, ALREADY, "");
+    assert_eq!(pushes(&calls), 0, "{calls:?}");
+    assert_eq!(tasks_head(&fx), tombstone);
+
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert_out(
+        &out,
+        1,
+        "",
+        "error: this tracker moved to https://ymc.example.test (project LGT); pull the repository to get .yman.toml\n",
+    );
+}
+
+#[test]
+fn retire_takes_its_target_from_the_file_or_the_flags() {
+    let toml = |url: &str, project: &str| {
+        format!("backend = \"cloud\"\nurl = \"{url}\"\nproject = \"{project}\"\n")
+    };
+    let by_file = |fx: &common::Fx, root: &Path, dir: &Path, head: &str| {
+        let stub = conversion_stub(head, 1);
+        std::fs::write(root.join(".yman.toml"), toml(&stub.url(), "LGT")).unwrap();
+        let out = fx
+            .yman(dir)
+            .env("YMAN_TOKEN", "yms_test")
+            // Not read: they would name a server that refuses.
+            .env("YMAN_URL", common::stub::refused_url())
+            .env("YMAN_PROJECT", "XYZ")
+            .arg("retire")
+            .output()
+            .unwrap();
+        assert_out(&out, 0, RETIRED, "");
+        assert_eq!(stub.seen().len(), 1);
+    };
+
+    // Only the file, no `.yman`.
+    let (fx, head) = converted();
+    let c = fx.tmp.path().join("c");
+    fx.git(fx.tmp.path(), &["clone", fx.remote.to_str().unwrap(), "c"]);
+    by_file(&fx, &c, &c, &head);
+    assert!(!c.join(".yman").exists());
+
+    // Both: the file is the target, and no "left over" warning.
+    let (fx, head) = converted();
+    by_file(&fx, &fx.a, &fx.a, &head);
+
+    // From a subdirectory and from inside `.yman`.
+    let (fx, head) = converted();
+    let sub = fx.a.join("sub/dir");
+    std::fs::create_dir_all(&sub).unwrap();
+    by_file(&fx, &fx.a, &sub, &head);
+    let (fx, head) = converted();
+    by_file(&fx, &fx.a, &fx.a.join(".yman"), &head);
+
+    // The flags win over a file that names another target.
+    let (fx, head) = converted();
+    std::fs::write(
+        fx.a.join(".yman.toml"),
+        toml(&common::stub::refused_url(), "XYZ"),
+    )
+    .unwrap();
+    assert_out(&retire_in_a(&fx, &head), 0, RETIRED, "");
+}
+
+#[test]
+fn retire_needs_a_repository_an_origin_and_a_token() {
+    let fx = common::Fx::new();
+    let stub = Stub::start(vec![]);
+    let url = stub.url();
+
+    let plain = fx.tmp.path().join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+    let out = retire_flags(&mut fx.yman(&plain), &url).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).starts_with("error: not inside a git repository"),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(stderr(&out).matches("error: ").count(), 1);
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["retire", "--cloud", &url, "--project", "LGT"])
+        .output()
+        .unwrap();
+    assert_out(
+        &out,
+        1,
+        "",
+        &format!("error: no token for {url}; set YMAN_TOKEN or run: yman login\n"),
+    );
+
+    fx.git(&fx.a, &["remote", "remove", "origin"]);
+    let out = retire_flags(&mut fx.yman(&fx.a), &url).output().unwrap();
+    assert_out(
+        &out,
+        1,
+        "",
+        "error: no \"origin\" remote; retire publishes to origin\n",
+    );
+    assert!(stub.seen().is_empty());
+}
+
+#[test]
+fn retire_reports_what_the_server_says_and_pushes_nothing() {
+    let (fx, head) = converted();
+    let coded = |status, code: &str, params: &str| {
+        json_get(
+            CONVERSION,
+            status,
+            &format!(r#"{{"code":"{code}","params":{params},"detail":"d"}}"#),
+        )
+    };
+    for (exchange, want) in [
+        (
+            coded(404, "projects.conversion_not_found", r#"{"key":"LGT"}"#),
+            "error: project LGT was not converted from git; nothing to retire\n",
+        ),
+        (
+            coded(
+                409,
+                "projects.git_project",
+                r#"{"key":"LGT","git_url":"g"}"#,
+            ),
+            "error: project LGT is mirrored from git; use git mode in its repository\n",
+        ),
+        (
+            coded(
+                404,
+                "request.route_not_found",
+                r#"{"kind":"route","id":"/api/projects/conversion/get"}"#,
+            ),
+            "error: route /api/projects/conversion/get not found\n",
+        ),
+    ] {
+        let stub = Stub::start(vec![exchange]);
+        let (out, calls) = retire_logged(&fx, &fx.a, &stub.url(), "");
+        assert_out(&out, 1, "", want);
+        assert_eq!(pushes(&calls), 0, "{calls:?}");
+    }
+
+    let url = common::stub::refused_url();
+    let (out, calls) = retire_logged(&fx, &fx.a, &url, "");
+    assert_eq!(out.status.code(), Some(5), "{}", stderr(&out));
+    assert!(
+        stderr(&out).starts_with(&format!("error: cannot reach {url}: ")),
+        "{}",
+        stderr(&out)
+    );
+    assert_eq!(pushes(&calls), 0, "{calls:?}");
+    assert_eq!(tasks_head(&fx), head);
+}
+
+#[test]
+fn retire_checks_the_answer_before_it_touches_git() {
+    let (fx, head) = converted();
+    let short = &head[1..];
+    let not_hex = format!("z{short}");
+    for (project, converted_head, moved_to) in [
+        ("XYZ", head.as_str(), MOVED_TO),
+        ("LGT", short, MOVED_TO),
+        ("LGT", not_hex.as_str(), MOVED_TO),
+        ("LGT", head.as_str(), "https://ymc.example.test"),
+        ("LGT", head.as_str(), "ftp://ymc.example.test#LGT"),
+        (
+            "LGT",
+            head.as_str(),
+            "https://user:secret@ymc.example.test#LGT",
+        ),
+        ("LGT", head.as_str(), "https://ymc.example.test#XYZ"),
+    ] {
+        let stub = Stub::start(vec![conversion_answer(project, converted_head, moved_to)]);
+        let url = stub.url();
+        let (out, calls) = retire_logged(&fx, &fx.a, &url, "");
+        assert_out(
+            &out,
+            1,
+            "",
+            &format!(
+                "error: unexpected answer from {url}; the server may be newer than this yman\n"
+            ),
+        );
+        assert_eq!(pushes(&calls), 0, "{project} {converted_head} {moved_to}");
+        assert!(
+            !calls.iter().any(|c| c.starts_with("ls-remote ")),
+            "{calls:?}"
+        );
+    }
+}
+
+#[test]
+fn retire_without_a_tasks_ref_on_origin_has_nothing_to_retire() {
+    let (fx, head) = converted();
+    let gone = "error: origin has no refs/tasks/main; nothing to retire\n";
+    fx.git(&fx.remote, &["update-ref", "-d", "refs/tasks/main"]);
+    assert_out(&retire_in_a(&fx, &head), 1, "", gone);
+
+    // `ls-remote` matches the tail of a longer name too.
+    fx.git(&fx.remote, &["update-ref", "refs/x/refs/tasks/main", &head]);
+    assert_out(&retire_in_a(&fx, &head), 1, "", gone);
+}
+
+/// The first line of the refusal of a head other than the converted one.
+fn other_head_line(head: &str, converted: &str) -> String {
+    format!(
+        "error: refs/tasks/main is at {head}, but the server converted {converted}; nothing pushed\n"
+    )
+}
+
+const BY_HAND: &str = "these commits are not on the server; enter their changes there by hand:\n";
+const NOT_IN_HISTORY: &str = "the converted commit is not in the history of refs/tasks/main; its changes may be missing on the server\n";
+
+/// `  <short hash> <author>, <date>: <subject>` of the commit at `rev`.
+fn commit_line(fx: &common::Fx, dir: &Path, rev: &str) -> String {
+    let format = "--format=  %h %an, %ad: %s";
+    fx.git(dir, &["log", "-1", "--date=short", format, rev]) + "\n"
+}
+
+#[test]
+fn retire_refuses_a_head_the_server_did_not_convert() {
+    // Ahead of the converted head.
+    let (fx, converted_head) = converted();
+    for title in ["U", "V"] {
+        fx.yman(&fx.b).args(["add", title]).assert().success();
+    }
+    fx.yman(&fx.b).arg("sync").assert().success();
+    let head = tasks_head(&fx);
+    let lines =
+        commit_line(&fx, &fx.remote, &format!("{head}~1")) + &commit_line(&fx, &fx.remote, &head);
+    let want = other_head_line(&head, &converted_head) + BY_HAND + &lines;
+    let stub = conversion_stub(&converted_head, 1);
+    let (out, calls) = retire_logged(&fx, &fx.a, &stub.url(), "");
+    assert_out(&out, 1, "", &want);
+    assert_eq!(pushes(&calls), 0, "{calls:?}");
+    assert_eq!(tasks_head(&fx), head);
+
+    // Another history.
+    let (fx, converted_head) = converted();
+    let tree = format!("{converted_head}^{{tree}}");
+    let other = fx.git(&fx.a, &["commit-tree", &tree, "-m", "other"]);
+    fx.git(
+        &fx.a,
+        &["push", "-f", "origin", &format!("{other}:refs/tasks/main")],
+    );
+    let want = other_head_line(&other, &converted_head) + NOT_IN_HISTORY;
+    assert_out(&retire_in_a(&fx, &converted_head), 1, "", &want);
+    assert_eq!(tasks_head(&fx), other);
+}
+
+#[test]
+fn retire_refuses_another_tombstone() {
+    // A tombstone with another address is not replaced.
+    let (fx, converted_head) = converted();
+    let stub = Stub::start(vec![conversion_answer(
+        "LGT",
+        &converted_head,
+        "https://old.example.test#LGT",
+    )]);
+    retire_flags(&mut fx.yman(&fx.a), &stub.url())
+        .assert()
+        .success();
+    let old = tasks_head(&fx);
+    let want =
+        other_head_line(&old, &converted_head) + BY_HAND + &commit_line(&fx, &fx.remote, &old);
+    assert_out(&retire_in_a(&fx, &converted_head), 1, "", &want);
+    assert_eq!(tasks_head(&fx), old);
+
+    // Our address on another parent: the tombstone of `converted_head`, asked
+    // about its parent's parent.
+    let (fx, first) = converted();
+    fx.yman(&fx.a).args(["add", "U"]).assert().success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+    let second = tasks_head(&fx);
+    assert_out(&retire_in_a(&fx, &second), 0, RETIRED, "");
+    let tombstone = tasks_head(&fx);
+    let want = other_head_line(&tombstone, &first)
+        + BY_HAND
+        + &commit_line(&fx, &fx.remote, &second)
+        + &commit_line(&fx, &fx.remote, &tombstone);
+    assert_out(&retire_in_a(&fx, &first), 1, "", &want);
+    assert_eq!(tasks_head(&fx), tombstone);
+}
+
+#[test]
+fn retire_keeps_the_rest_of_config_toml() {
+    let fx = common::Fx::new();
+    let text = "# kept\r\nmoved_to = \"https://old.example.test#OLD\"\r\nversion = 2\r\n\r\n\
+                [ids]\r\nscheme = \"seq\" # kept too\r\nrandom_len = 4\r\n\r\n\
+                [statuses]\r\nlist = [\"todo\", \"doing\", \"done\"]\r\ndefault = \"todo\"\r\n\r\n\
+                [extra]\r\nversion = 7\r\n";
+    fx.shared(|| fx.set_config(&fx.a, text));
+    let head = tasks_head(&fx);
+    let out = retire_in_a(&fx, &head);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let want = text
+        .replace("moved_to = \"https://old.example.test#OLD\"\r\n", "")
+        .replacen(
+            "version = 2\r\n",
+            &format!("version = 0\r\nmoved_to = \"{MOVED_TO}\"\r\n"),
+            1,
+        );
+    let blob = fx.git(
+        &fx.remote,
+        &["cat-file", "blob", "refs/tasks/main:config.toml"],
+    );
+    assert_eq!(blob, want.trim_end());
+}
+
+/// What `retire` must leave alone in clone `a`.
+fn snapshot(fx: &common::Fx) -> Vec<String> {
+    let a = &fx.a;
+    let ydir = a.join(".yman");
+    let gitdir = a.join(".git/worktrees/-yman");
+    let file = |path: std::path::PathBuf| format!("{:?}", std::fs::read(path).ok());
+    let mut state = vec![
+        fx.git_try(a, &["rev-parse", "refs/yman/local"]).1,
+        fx.git(a, &["for-each-ref", "refs/heads"]),
+        file(a.join(".git/FETCH_HEAD")),
+        file(a.join(".git/index")),
+        file(gitdir.join("MERGE_HEAD")),
+    ];
+    if ydir.exists() {
+        state.push(fx.git(&ydir, &["status", "--porcelain"]));
+        state.push(fx.git(&ydir, &["ls-files", "--stage"]));
+    }
+    state
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Ydir {
+    Missing,
+    Clean,
+    Dirty,
+    Unsynced,
+    Merging,
+}
+
+#[test]
+fn retire_leaves_the_clone_as_it_was() {
+    use Ydir::*;
+    for state in [Missing, Clean, Dirty, Unsynced, Merging] {
+        for refused in [false, true] {
+            let (fx, first) = converted();
+            fx.git(&fx.a, &["fetch", "origin"]);
+            match state {
+                Clean => {}
+                Missing => {
+                    fx.git(&fx.a, &["worktree", "remove", "--force", ".yman"]);
+                }
+                Dirty => std::fs::write(fx.a.join(".yman/notes"), "x\n").unwrap(),
+                Unsynced => {
+                    fx.yman(&fx.a).args(["add", "Mine"]).assert().success();
+                }
+                Merging => {
+                    for (clone, text) in [(&fx.b, "from B"), (&fx.a, "from A")] {
+                        fx.yman(clone)
+                            .args(["state", "set", "-m", text])
+                            .assert()
+                            .success();
+                    }
+                    fx.yman(&fx.b).arg("sync").assert().success();
+                    fx.yman(&fx.a).arg("sync").assert().code(3);
+                }
+            }
+            // A head `a` has not seen, so that a moved `refs/yman/remote`
+            // shows.
+            if refused && state != Merging {
+                fx.yman(&fx.b).args(["add", "Theirs"]).assert().success();
+                fx.yman(&fx.b).arg("sync").assert().success();
+            }
+            let head = tasks_head(&fx);
+            let converted_head = if refused { &first } else { &head };
+            let seen = fx.git(&fx.a, &["rev-parse", "refs/yman/remote"]);
+            let before = snapshot(&fx);
+
+            let out = retire_in_a(&fx, converted_head);
+            let context = format!("{state:?} refused={refused}: {}", stderr(&out));
+            assert_eq!(snapshot(&fx), before, "{context}");
+            if refused {
+                assert_eq!(out.status.code(), Some(1), "{context}");
+                assert_eq!(tasks_head(&fx), head, "{context}");
+                assert_eq!(
+                    fx.git(&fx.a, &["rev-parse", "refs/yman/remote"]),
+                    seen,
+                    "{context}"
+                );
+                continue;
+            }
+            assert_eq!(out.status.code(), Some(0), "{context}");
+            assert_eq!(stdout(&out), RETIRED, "{context}");
+            assert_eq!(
+                fx.git(&fx.a, &["rev-parse", "refs/yman/remote"]),
+                tasks_head(&fx)
+            );
+            let dirty = matches!(state, Dirty | Merging);
+            let unpushed = matches!(state, Unsynced | Merging);
+            let mut want = String::new();
+            if unpushed {
+                let local = commit_line(&fx, &fx.a, "refs/yman/local");
+                want = format!("{NEVER_PUSHED}\n{local}");
+            }
+            if dirty {
+                want += &format!("{DIRTY}\n");
+            }
+            assert_eq!(stderr(&out), want, "{context}");
+
+            // The repeat names them again.
+            let out = retire_in_a(&fx, converted_head);
+            assert_out(&out, 0, ALREADY, &want);
+        }
+    }
+}
+
+/// A shim body that runs the real push and then fails as a lost connection.
+const LOST: &str = "if [ \"$sub\" = push ]; then PATH=\"$YMAN_REAL_PATH\" git \"$@\"; exit 128; fi";
+
+#[test]
+fn retire_succeeds_when_the_connection_is_lost_after_the_push() {
+    let (fx, head) = converted();
+    let stub = conversion_stub(&head, 2);
+    let (out, _) = retire_logged(&fx, &fx.a, &stub.url(), LOST);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(stdout(&out), RETIRED);
+    assert_ne!(tasks_head(&fx), head);
+    let out = retire_flags(&mut fx.yman(&fx.a), &stub.url())
+        .output()
+        .unwrap();
+    assert_out(&out, 0, ALREADY, "");
+}
+
+#[test]
+fn retire_says_when_the_outcome_is_unknown() {
+    let (fx, head) = converted();
+    let stub = conversion_stub(&head, 1);
+    let mark = fx.tmp.path().join("pushed");
+    let body = format!(
+        "if [ \"$sub\" = push ]; then : > '{0}'; exit 128; fi\n\
+         if [ \"$sub\" = ls-remote ] && [ -e '{0}' ]; then exit 128; fi",
+        mark.display()
+    );
+    let (out, _) = retire_logged(&fx, &fx.a, &stub.url(), &body);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert!(
+        stderr(&out).ends_with(
+            "error: push failed, and refs/tasks/main could not be read again; run: yman retire\n"
+        ),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn retire_says_when_the_ref_moved_and_moved_back() {
+    let (fx, head) = converted();
+    let stub = conversion_stub(&head, 1);
+    let body = "if [ \"$sub\" = push ]; then\n\
+                printf '!\\tx:refs/tasks/main\\t[rejected] (fetch first)\\n'; exit 1; fi";
+    let (out, _) = retire_logged(&fx, &fx.a, &stub.url(), body);
+    assert_out(
+        &out,
+        1,
+        "",
+        "error: refs/tasks/main moved during the push; run: yman retire\n",
+    );
+}
+
+#[test]
+fn retire_stops_when_origin_declines_the_push() {
+    let (fx, head) = converted();
+    fx.pre_receive_hook("echo 'no tombstones here' >&2; exit 1");
+    let out = retire_in_a(&fx, &head);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    for part in [
+        "no tombstones here",
+        "  ! [remote rejected] tombstone -> refs/tasks/main (pre-receive hook declined)\n",
+        "error: push failed\n",
+    ] {
+        assert!(stderr(&out).contains(part), "{}", stderr(&out));
+    }
+    assert_eq!(tasks_head(&fx), head);
+}
+
+#[test]
+fn retire_without_a_git_identity_pushes_nothing() {
+    let (fx, head) = converted();
+    fx.git(&fx.a, &["config", "--unset", "user.name"]);
+    fx.git(&fx.a, &["config", "--unset", "user.email"]);
+    let global = fx.tmp.path().join("no-identity");
+    std::fs::write(&global, "[user]\n\tuseConfigOnly = true\n").unwrap();
+    let stub = conversion_stub(&head, 1);
+    let mut cmd = fx.yman(&fx.a);
+    cmd.env("GIT_CONFIG_GLOBAL", &global);
+    let out = retire_flags(&mut cmd, &stub.url()).output().unwrap();
+    assert_out(
+        &out,
+        1,
+        "",
+        "error: git identity missing; run: git config --global user.name \"…\" && git config --global user.email \"…\"\n",
+    );
+    assert_eq!(tasks_head(&fx), head);
+}
+
+#[test]
+fn retire_with_a_push_url_leaves_that_repository_to_its_own_rule() {
+    let (fx, head) = converted();
+    let other = fx.tmp.path().join("other.git");
+    fx.git(
+        fx.tmp.path(),
+        &[
+            "clone",
+            "--mirror",
+            fx.remote.to_str().unwrap(),
+            "other.git",
+        ],
+    );
+    let tree = format!("{head}^{{tree}}");
+    let ahead = fx.git(&other, &["commit-tree", &tree, "-p", &head, "-m", "ahead"]);
+    fx.git(&other, &["update-ref", "refs/tasks/main", &ahead]);
+    fx.git(
+        &fx.a,
+        &["config", "remote.origin.pushurl", other.to_str().unwrap()],
+    );
+    let out = retire_in_a(&fx, &head);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert_eq!(fx.git(&other, &["rev-parse", "refs/tasks/main"]), ahead);
+    assert_eq!(tasks_head(&fx), head);
+}
+
+#[test]
+fn retire_prints_no_token_and_no_password() {
+    let fx = common::Fx::new();
+    let head = "0".repeat(40);
+    let clean = |out: &std::process::Output| {
+        for text in [stdout(out), stderr(out)] {
+            assert!(!text.contains("secret"), "{text}");
+            assert!(!text.contains("yms_test"), "{text}");
+        }
+    };
+
+    let closed = common::stub::refused_url();
+    let address = closed.strip_prefix("http://").unwrap();
+    let origin = format!("http://user:secret@{address}/x");
+    fx.git(&fx.a, &["remote", "set-url", "origin", &origin]);
+    let out = retire_in_a(&fx, &head);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).ends_with("error: fetch failed\n"),
+        "{}",
+        stderr(&out)
+    );
+    clean(&out);
+
+    let out = retire_flags(&mut fx.yman(&fx.a), "https://user:secret@host")
+        .output()
+        .unwrap();
+    assert_out(
+        &out,
+        1,
+        "",
+        "error: invalid --cloud: url \"https://host\" is not https://<host>[:<port>] (http is allowed only for localhost and 127.0.0.1)\n",
+    );
+    clean(&out);
 }

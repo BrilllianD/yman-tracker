@@ -7,7 +7,7 @@
 //! *primary* path of the spec applies: plain `git commit`, and preflight
 //! asserts `symbolic-ref HEAD == refs/yman/local`. No `update-ref` dance.
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, anyhow};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -348,13 +348,28 @@ impl Git {
         if nothing_staged(&out) {
             return Ok(());
         }
-        if out.stderr.contains("Please tell me who you are") {
-            bail!(
-                "git identity missing; run: git config --global user.name \"…\" && git config --global user.email \"…\""
-            );
-        }
-        Err(git_failure(&["commit"], &out))
+        Err(commit_failure("commit", &out))
     }
+
+    /// `git commit-tree` with one parent: the new commit's hash. Fails with
+    /// the same identity hint as `commit`.
+    #[cfg(feature = "cloud")]
+    pub fn commit_tree(&self, tree: &str, parent: &str, msg: &str) -> Result<String> {
+        let out = self.run(&["commit-tree", tree, "-p", parent, "-m", msg])?;
+        if out.ok() {
+            return Ok(out.stdout.trim().to_string());
+        }
+        Err(commit_failure("commit-tree", &out))
+    }
+}
+
+fn commit_failure(sub: &str, out: &Output) -> anyhow::Error {
+    if out.stderr.contains("Please tell me who you are") {
+        return anyhow!(
+            "git identity missing; run: git config --global user.name \"…\" && git config --global user.email \"…\""
+        );
+    }
+    git_failure(&[sub], out)
 }
 
 /// Git found nothing staged. It says so three ways, depending on what else
