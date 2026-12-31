@@ -17,8 +17,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Fixed
 
-- A failed push of `sync` no longer prints the user part (`user:password@`) of an address.
-- The push of `sync` no longer publishes tags when `push.followTags` is set.
+- A failed push of the tracker (`sync`, `init`, `claim`, autosync) no longer prints the user part (`user:password@`) of an address.
+- A push of the tracker no longer publishes tags when `push.followTags` is set.
 
 ## [0.15.0] - 2026-12-28
 

@@ -22,6 +22,8 @@ const NO_REF: &str = "origin has no refs/tasks/main; nothing to retire";
 const UNMARKED: &str = "cannot mark config.toml as moved; nothing pushed";
 const PUSHED_ELSEWHERE: &str = "the tombstone was pushed to the push address, but origin pushes to another address than it fetches from; refs/tasks/main at the fetch address is unchanged";
 const PUSHES_ELSEWHERE: &str = "origin pushes to another address than it fetches from; refs/tasks/main at the fetch address is unchanged";
+const PUSHED_BACK: &str =
+    "the tombstone was pushed, but refs/tasks/main is still the converted commit; run: yman retire";
 const PUSHED_UNREAD: &str =
     "the tombstone was pushed, but refs/tasks/main could not be read again; run: yman retire";
 
@@ -65,9 +67,13 @@ impl Addresses {
             .iter()
             .chain(&self.push)
             .filter_map(|address| {
-                let (_, rest) = address.split_once("://")?;
-                rest.rfind('@').map(|at| &rest[..=at])
+                let (scheme, rest) = address.split_once("://")?;
+                // The `@` of a path on this machine is no user part.
+                let at = rest.rfind('@').filter(|_| scheme != "file")?;
+                Some(&rest[..=at])
             })
+            // An empty user part would take every `@` of the text away.
+            .filter(|user| *user != "@")
             .collect();
         // The longest first: one user part may end with another.
         users.sort_by_key(|user| std::cmp::Reverse(user.len()));
@@ -125,7 +131,7 @@ fn retire(ctx: &Context, addresses: &Addresses, target: &Target) -> Result<()> {
             report(addresses, already(&conv), &warnings);
             return Ok(());
         }
-        Head::Other => return Err(other_head(&ctx.main, &head, &conv)?),
+        Head::Other => return Err(other_head(&ctx.main, &head, &conv, None)?),
         Head::Converted => {}
     }
 
@@ -152,6 +158,7 @@ fn retire(ctx: &Context, addresses: &Addresses, target: &Target) -> Result<()> {
         bail!("push failed, and {REMOTE_REF} could not be read again; run: yman retire");
     };
     match reread {
+        None if pushed => Err(anyhow!(PUSHED_UNREAD)),
         None => Err(anyhow!(NO_REF)),
         Some((Head::Retired, head)) => {
             let line = if head == tombstone {
@@ -162,10 +169,15 @@ fn retire(ctx: &Context, addresses: &Addresses, target: &Target) -> Result<()> {
             report(addresses, line, &warnings);
             Ok(())
         }
-        Some((Head::Other, head)) => Err(other_head(&ctx.main, &head, &conv)?),
+        Some((Head::Other, head)) => {
+            let landed = pushed || ctx.main.is_ancestor(&tombstone, &head)?;
+            let pushed = landed.then_some(tombstone.as_str());
+            Err(other_head(&ctx.main, &head, &conv, pushed)?)
+        }
         Some((Head::Converted, _)) => match push {
             Err(err) => Err(err),
-            _ if pushed => Err(anyhow!(PUSHED_ELSEWHERE)),
+            _ if pushed && addresses.differ() => Err(anyhow!(PUSHED_ELSEWHERE)),
+            _ if pushed => Err(anyhow!(PUSHED_BACK)),
             _ if addresses.differ() => Err(anyhow!(PUSHES_ELSEWHERE)),
             _ => Err(anyhow!(
                 "{REMOTE_REF} moved during the push; run: yman retire"
@@ -368,13 +380,21 @@ fn commit_lines(git: &Git, range: &[&str]) -> Result<Vec<String>> {
 }
 
 /// The refusal of a head that is neither the converted commit nor its
-/// tombstone.
-fn other_head(git: &Git, head: &str, conv: &Converted) -> Result<anyhow::Error> {
+/// tombstone. `pushed` is the tombstone of this run once it left the clone; it
+/// is no change to enter by hand.
+fn other_head(
+    git: &Git,
+    head: &str,
+    conv: &Converted,
+    pushed: Option<&str>,
+) -> Result<anyhow::Error> {
     let mut detail = String::new();
     if git.is_ancestor(&conv.head, head)? {
         detail
             .push_str("\nthese commits are not on the server; enter their changes there by hand:");
-        for line in commit_lines(git, &[&format!("{}..{head}", conv.head)])? {
+        let mut range = vec![head, "--not", conv.head.as_str()];
+        range.extend(pushed);
+        for line in commit_lines(git, &range)? {
             detail.push('\n');
             detail.push_str(&line);
         }
@@ -383,8 +403,12 @@ fn other_head(git: &Git, head: &str, conv: &Converted) -> Result<anyhow::Error> 
             "\nthe converted commit is not in the history of refs/tasks/main; its changes may be missing on the server",
         );
     }
+    let done = match pushed {
+        Some(_) => "the tombstone was pushed",
+        None => "nothing pushed",
+    };
     Ok(anyhow!(
-        "{REMOTE_REF} is at {head}, but the server converted {}; nothing pushed{detail}",
+        "{REMOTE_REF} is at {head}, but the server converted {}; {done}{detail}",
         conv.head
     ))
 }
@@ -455,6 +479,16 @@ mod tests {
                 "fatal: unable to access 'http://host/x/'\nother: Permission denied\n"
             );
         }
+    }
+
+    #[test]
+    fn retire_keeps_an_at_sign_that_ends_no_user_part() {
+        let addresses = Addresses {
+            fetch: vec!["file:///srv/a@b/x.git".to_string()],
+            push: vec!["https://@host/x".to_string()],
+        };
+        let text = "fatal: '/srv/a@b/x.git' does not appear to be a git repository\n";
+        assert_eq!(addresses.hide(text), text);
     }
 
     #[test]

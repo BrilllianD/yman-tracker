@@ -421,7 +421,15 @@ fn hide_refused(message: &str) -> String {
     };
     let value = match value.rfind('@') {
         Some(at) => {
-            let scheme = value.find("://").map_or("", |end| &value[..end + 3]);
+            // A `://` after the user part would bring that part back.
+            let is_name = |s: &str| {
+                s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"+-.".contains(&b))
+            };
+            let scheme = match value[..at].find("://") {
+                Some(end) if is_name(&value[..end]) => &value[..end + 3],
+                _ => "",
+            };
             format!("{scheme}{}", &value[at + 1..])
         }
         None => value.to_string(),

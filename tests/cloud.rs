@@ -11590,7 +11590,8 @@ fn retire_keeps_modes_and_a_name_with_a_tab() {
     assert_same_tree_but_config(&fx, &head, &tasks_head(&fx));
 }
 
-#[cfg(unix)]
+// macOS file systems refuse such a name.
+#[cfg(target_os = "linux")]
 #[test]
 fn retire_refuses_a_name_it_cannot_copy() {
     use std::os::unix::ffi::OsStrExt;
@@ -11710,7 +11711,9 @@ fn retire_leaves_the_clone_as_it_was() {
                 Missing => {
                     fx.git(&fx.a, &["worktree", "remove", "--force", ".yman"]);
                 }
-                Dirty => std::fs::write(fx.a.join(".yman/notes"), "x\n").unwrap(),
+                Dirty => {
+                    std::fs::write(fx.a.join(".yman/notes"), "x\n").unwrap();
+                }
                 Unsynced => {
                     fx.yman(&fx.a).args(["add", "Mine"]).assert().success();
                 }
@@ -11911,6 +11914,50 @@ fn retire_with_a_push_url_that_accepts_says_where_the_tombstone_went() {
     assert_ne!(fx.git(&other, &["rev-parse", "refs/tasks/main"]), head);
 }
 
+/// A shim body that runs the real push and then moves origin's ref to `to`.
+fn moved_after_the_push(fx: &common::Fx, to: &str) -> String {
+    format!(
+        "if [ \"$sub\" = push ]; then PATH=\"$YMAN_REAL_PATH\" git \"$@\" || exit; \
+         PATH=\"$YMAN_REAL_PATH\" git --git-dir='{}' update-ref refs/tasks/main {to}; exit; fi",
+        fx.remote.display()
+    )
+}
+
+#[test]
+fn retire_says_when_the_ref_was_put_back_after_the_push() {
+    let (fx, head) = converted();
+    let stub = conversion_stub(&head, 1);
+    let body = moved_after_the_push(&fx, &head);
+    let (out, calls) = retire_logged(&fx, &fx.a, &stub.url(), &body);
+    assert_out(
+        &out,
+        1,
+        "",
+        "error: the tombstone was pushed, but refs/tasks/main is still the converted commit; run: yman retire\n",
+    );
+    assert_eq!(pushes(&calls), 1, "{calls:?}");
+}
+
+/// The tombstone is no change to enter by hand; the commit on top of it is.
+#[test]
+fn retire_lists_only_what_came_on_top_of_its_tombstone() {
+    let (fx, head) = converted();
+    let stub = conversion_stub(&head, 1);
+    let on_top = "$(PATH=\"$YMAN_REAL_PATH\" git --git-dir=\"$R\" commit-tree -p refs/tasks/main \
+                  -m on-top 'refs/tasks/main^{tree}')";
+    let body = format!(
+        "R='{}'\n{}",
+        fx.remote.display(),
+        moved_after_the_push(&fx, on_top)
+    );
+    let (out, _) = retire_logged(&fx, &fx.a, &stub.url(), &body);
+    let top = tasks_head(&fx);
+    let want = other_head_line(&top, &head).replace("nothing pushed", "the tombstone was pushed")
+        + BY_HAND
+        + &commit_line(&fx, &fx.remote, &top);
+    assert_out(&out, 1, "", &want);
+}
+
 #[test]
 fn retire_with_a_push_url_that_refuses_says_it_is_another_address() {
     let (fx, head) = converted();
@@ -11950,6 +11997,17 @@ fn retire_prints_no_token_and_no_password() {
             assert!(!text.contains("yms_test"), "{text}");
         }
     };
+
+    // The user part before the scheme.
+    let url = "user:secret@https://host";
+    let out = retire_flags(&mut fx.yman(&fx.a), url).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("url \"https://host\" is not https://"),
+        "{}",
+        stderr(&out)
+    );
+    clean(&out);
 
     let closed = common::stub::refused_url();
     let address = closed.strip_prefix("http://").unwrap();

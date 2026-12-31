@@ -792,8 +792,8 @@ In order, stopping at the first failure:
    go to another address than the fetch reads (`pushurl`, `pushInsteadOf`), and a push may land and
    the connection still drop. The tombstone there prints
    `retired <KEY>: refs/tasks/main now points clones to <URL>`, exit 0. The converted commit still
-   there is exit 1: after a successful push, or a rejected one when the two addresses of `origin`
-   differ, the line says that `origin` pushes to another address than it fetches from.
+   there is exit 1: when the two addresses of `origin` differ, the line says that `origin` pushes to
+   another address than it fetches from; when they are equal, it says to run `yman retire` again.
 
 Every git call of `retire` ignores replacement objects (`git replace`), so the tombstone is built on
 the commit itself.
