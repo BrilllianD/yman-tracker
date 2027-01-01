@@ -6,12 +6,20 @@
 //! heading inside a fenced code block (``` or ~~~) is body text, so a shell
 //! comment in an example does not split a task in two. Fences follow
 //! CommonMark: three or more of one character open one, and only a run of the
-//! same character, at least as long and with nothing after it, closes it. The
-//! one deviation is that a fence line may be indented any amount (CommonMark
-//! makes four or more spaces indented code); that simplification is
-//! deliberate. An unclosed fence is refused rather than swallowing every later heading.
-//! `##` and deeper are body text too — a step's body can have its own
-//! structure.
+//! same character, at least as long and with nothing after it, closes it. A
+//! fence can be opened on a list item: any number of list markers at any
+//! indentation, where a marker is `-`, `+`, `*`, or one to nine digits and `.`
+//! or `)`, each followed by a space or tab (a task box `- [ ] ` and a quote
+//! `> ` are not markers), count before the fence. A block opened on a list
+//! item ends at the first line that is not blank, is indented no deeper than
+//! the item's first marker, and is not the closing fence; a tab reaches the
+//! next multiple of four. Two deviations from CommonMark are on purpose: a
+//! line between the marker and the text of the item still belongs to the
+//! block, and the closing fence may have any indentation. The fence line may
+//! also be indented any amount (CommonMark makes four or more spaces indented
+//! code), as before. An unclosed fence is refused rather than swallowing
+//! every later heading. `##` and deeper are body text too — a step's body can
+//! have its own structure.
 
 use anyhow::{Result, bail};
 
@@ -20,28 +28,23 @@ use anyhow::{Result, bail};
 pub fn parse(text: &str, source: &str) -> Result<Vec<(String, String)>> {
     let source = if source == "-" { "stdin" } else { source };
     let mut out: Vec<(String, Vec<&str>)> = Vec::new();
-    // The open fence: its character, its length, and the line it opened on.
-    let mut fence: Option<(char, usize, usize)> = None;
+    let mut fence: Option<Fence> = None;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     for (n, line) in text.lines().enumerate() {
         let n = n + 1;
-        let heading = crate::task::h1_text(line);
-        match (fence, fence_of(line)) {
-            (Some((c, len, _)), Some((m, mlen, info)))
-                if m == c && mlen >= len && info.is_empty() =>
-            {
-                fence = None
+        fence.take_if(|f| f.left_by(line));
+        if let Some(f) = &fence {
+            if f.closed_by(line) {
+                fence = None;
             }
-            (None, Some((m, mlen, _))) => fence = Some((m, mlen, n)),
-            (None, None) if heading.is_some() => {
-                let title = heading.unwrap_or_default();
-                if title.is_empty() {
-                    bail!("{source}: line {n}: empty title");
-                }
-                out.push((title.to_string(), Vec::new()));
-                continue;
+        } else if let Some(f) = Fence::opened_by(line, n) {
+            fence = Some(f);
+        } else if let Some(title) = crate::task::h1_text(line) {
+            if title.is_empty() {
+                bail!("{source}: line {n}: empty title");
             }
-            _ => {}
+            out.push((title.to_string(), Vec::new()));
+            continue;
         }
         match out.last_mut() {
             Some((_, body)) => body.push(line),
@@ -49,8 +52,8 @@ pub fn parse(text: &str, source: &str) -> Result<Vec<(String, String)>> {
             None => bail!("{source}: line {n}: text before the first \"# \" heading"),
         }
     }
-    if let Some((_, _, n)) = fence {
-        bail!("{source}: line {n}: unclosed code fence");
+    if let Some(f) = fence {
+        bail!("{source}: line {}: unclosed code fence", f.line);
     }
     if out.is_empty() {
         bail!("{source}: no \"# \" heading, so no tasks");
@@ -59,6 +62,96 @@ pub fn parse(text: &str, source: &str) -> Result<Vec<(String, String)>> {
         .into_iter()
         .map(|(title, body)| (title, trim_blank_lines(&body)))
         .collect())
+}
+
+/// One open fence: its character, run length, the line it opened on, and the
+/// indentation of the list item it sits on (`None` for a plain fence).
+struct Fence {
+    mark: char,
+    len: usize,
+    line: usize,
+    item: Option<usize>,
+}
+
+impl Fence {
+    /// A fence opened on `line` (line number `n`), after any list markers.
+    fn opened_by(line: &str, n: usize) -> Option<Fence> {
+        let rest = after_list_markers(line);
+        let (mark, len, _) = fence_of(rest)?;
+        let item = (rest.len() != line.len()).then(|| indent(line));
+        Some(Fence {
+            mark,
+            len,
+            line: n,
+            item,
+        })
+    }
+
+    /// A closing fence: same character, at least as long, nothing after it.
+    /// List markers before it do not count.
+    fn closed_by(&self, line: &str) -> bool {
+        fence_of(line).is_some_and(|(mark, len, info)| {
+            mark == self.mark && len >= self.len && info.is_empty()
+        })
+    }
+
+    /// A fence on a list item ends at the first non-blank line indented no
+    /// deeper than the item's first marker that is not the closing fence.
+    fn left_by(&self, line: &str) -> bool {
+        self.item.is_some_and(|item| {
+            !line.trim().is_empty() && indent(line) <= item && !self.closed_by(line)
+        })
+    }
+}
+
+/// Leading indentation in columns; a tab reaches the next multiple of four.
+fn indent(line: &str) -> usize {
+    let mut col = 0;
+    for b in line.bytes() {
+        match b {
+            b' ' => col += 1,
+            b'\t' => col += 4 - col % 4,
+            _ => break,
+        }
+    }
+    col
+}
+
+/// Skip any list markers at the start of `line`: `-`, `+`, `*`, or one to
+/// nine digits and `.` or `)`, each followed by a space or a tab. Nested
+/// markers on one line each count. Returns `line` unchanged when there is
+/// none.
+fn after_list_markers(line: &str) -> &str {
+    let mut rest = line;
+    loop {
+        let trimmed = rest.trim_start_matches([' ', '\t']);
+        match list_marker(trimmed) {
+            Some(after) => rest = after,
+            None => return rest,
+        }
+    }
+}
+
+/// One list marker at the start of `s`, plus its following space or tab.
+fn list_marker(s: &str) -> Option<&str> {
+    let first = s.chars().next()?;
+    let end = match first {
+        '-' | '+' | '*' => 1,
+        '0'..='9' => {
+            let digits = s.bytes().take_while(|b| b.is_ascii_digit()).count();
+            if digits > 9 {
+                return None;
+            }
+            let next = s[digits..].chars().next()?;
+            if !matches!(next, '.' | ')') {
+                return None;
+            }
+            digits + 1
+        }
+        _ => return None,
+    };
+    let sep = s[end..].chars().next()?;
+    matches!(sep, ' ' | '\t').then(|| &s[end + sep.len_utf8()..])
 }
 
 /// A fence line: its character, run length, and what follows the run (the
@@ -182,5 +275,100 @@ mod tests {
         // And a different character does not close it either.
         let got = titles("# One\n~~~\n```\n# inside\n~~~~\n# Two\n");
         assert_eq!(got.len(), 2, "{got:?}");
+    }
+
+    #[test]
+    fn a_fence_opened_on_a_list_item_is_a_fence() {
+        let body = "- ```sh\n  # comment\n  ```";
+        let got =
+            titles("# One\n- ```sh\n  # comment\n  ```\n# Two\n- ```sh\n  # comment\n  ```\n");
+        assert_eq!(
+            got,
+            [("One".into(), body.into()), ("Two".into(), body.into())]
+        );
+    }
+
+    #[test]
+    fn every_list_marker_opens_a_fence() {
+        for marker in [
+            "- ",
+            "* ",
+            "+ ",
+            "1. ",
+            "12) ",
+            "123456789. ",
+            "- - ",
+            "1. - ",
+            "  - ",
+            "\t- ",
+            "-\t",
+        ] {
+            let got = titles(&format!(
+                "# A\n{marker}~~~\n        # x\n        ~~~\n# B\n"
+            ));
+            assert_eq!(got.len(), 2, "{marker:?}: {got:?}");
+            assert_eq!(got[0].0, "A");
+            assert_eq!(got[1].0, "B");
+        }
+        for line in [
+            "-```",
+            "a ```",
+            "1 ```",
+            "1234567890. ```",
+            "- [ ] ```",
+            "> ```",
+        ] {
+            let got = titles(&format!("# A\n{line}\n  # B\n"));
+            assert_eq!(got.len(), 2, "{line:?}: {got:?}");
+            assert_eq!(got[0].0, "A");
+            assert_eq!(got[1].0, "B");
+        }
+    }
+
+    #[test]
+    fn a_list_marker_does_not_close_a_fence() {
+        let got = titles("# A\n```\n- ```\n# x\n```\n# B\n");
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0], ("A".into(), "```\n- ```\n# x\n```".into()));
+        assert_eq!(got[1], ("B".into(), String::new()));
+    }
+
+    #[test]
+    fn a_block_ends_with_its_list_item() {
+        // Never closed, then a heading, a plain block on its own line and another heading.
+        let got = titles("# A\n- ```sh\n# B\n```\nx\n```\n# C\n");
+        assert_eq!(got.len(), 3, "{got:?}");
+        assert_eq!(got[0], ("A".into(), "- ```sh".into()));
+        assert_eq!(got[1], ("B".into(), "```\nx\n```".into()));
+        assert_eq!(got[2], ("C".into(), String::new()));
+
+        // The next item opens its own block.
+        let got = titles("# A\n- ```sh\n- ```sh\n  x\n  ```\n# B\n");
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].1, "- ```sh\n- ```sh\n  x\n  ```");
+        assert_eq!(got[1].0, "B");
+
+        // A closing fence at column 0 closes an indented item's block.
+        let got = titles("# A\n  - ```sh\n   body\n```\n# B\n");
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].1, "  - ```sh\n   body\n```");
+        assert_eq!(got[1].0, "B");
+
+        // A tab reaches the next multiple of four: 4 is deeper than item 3.
+        let got = titles("# A\n   - ```\n\t# x\n\t```\n# B\n");
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].1, "   - ```\n\t# x\n\t```");
+        assert_eq!(got[1].0, "B");
+
+        // A blank line does not end the item.
+        let got = titles("# A\n- ```sh\n\n  # y\n  ```\n# B\n");
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0].0, "A");
+        assert_eq!(got[0].1, "- ```sh\n\n  # y\n  ```");
+        assert_eq!(got[1].0, "B");
+
+        // Never closed at the end of the file, the error names the opening line.
+        let err = parse("# One\n- ```sh\n  body\n", "plan.md").unwrap_err();
+        assert_eq!(err.to_string(), "plan.md: line 2: unclosed code fence");
     }
 }

@@ -882,11 +882,19 @@ everything up to the next such line, with blank lines at either end dropped.
 Inside a fenced block — opened by a line starting, after any indentation, with
 three or more backticks or `~` (a backtick run whose info string holds a
 backtick is text, as in CommonMark; unlike CommonMark, four or more spaces of
-indentation do not make it indented code, a deliberate simplification), closed only by a run of the same character at
-least as long with nothing after it — a `# ` line is body text, and
-`##` and deeper headings are always body text. CRLF reads like LF. The whole
-file is read and parsed before the first id is minted, and these refuse it,
-`<source>` being the path or `stdin`:
+indentation do not make it indented code, a deliberate simplification), or by
+such a line after one or more list markers, closed only by a run of the same
+character at least as long with nothing after it — a `# ` line is body text,
+and `##` and deeper headings are always body text. A list marker is `-`, `+`,
+`*`, or one to nine digits and `.` or `)`, each followed by a space or tab;
+markers may be nested and indented any amount, so a task box `- [ ] `, a quote
+`> `, ten digits, or a marker with no space after it do not count. A block
+opened on a list item ends at the first non-blank line indented no deeper than
+the item's first marker that is not the closing fence (a tab reaches the next
+multiple of four); a line between the marker and the text of the item still
+belongs to the block, and the closing fence may have any indentation. CRLF
+reads like LF. The whole file is read and parsed before the first id is
+minted, and these refuse it, `<source>` being the path or `stdin`:
 
 - `<source>: line <n>: text before the first "# " heading` — anything but
   blank lines above the first heading;
@@ -909,7 +917,9 @@ In cloud mode `add` sends one `POST /api/tasks/create` with `project` and the ta
 `POST /api/tasks/create-from-sections` with `project` and `sections` among them, and prints one
 `added <id>  <dir>` line per created task from the answer, so the id is final at
 once; a `--sections` file creates all of its tasks in that one request or none of
-them. The checks that need no project config — title, tags, links,
+them. The server splits a `--sections` file by its own rules; a server that
+predates the list-item fence fix does not know a code block opened on a list
+item. The checks that need no project config — title, tags, links,
 assignee, related ids and the whole `--sections` file — run before the
 request, with the messages above; the status, whether `--waits-on` has a
 blocked role, and the ids `--relate`/`--waits-on` name the server answers.
