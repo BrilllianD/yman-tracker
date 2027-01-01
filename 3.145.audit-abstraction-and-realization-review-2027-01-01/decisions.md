@@ -14,3 +14,11 @@ why: Its fixes break consumers and belong to the 1.0 decision
 evidence: measured: owner's answer on 2027-01-01
 result: keep
 
+## 2027-01-01T18:17:04Z — Bronnikov Aleksandr
+
+phase: -
+decision: edit keeps the clone lock while its editor is open; every other command reads its input before locking
+why: edit changes t.md in place inside .yman, so releasing the lock would let a refresh move the file under the editor
+evidence: inferred: src/commands/edit.rs opens t.md itself, while comment -e uses a temp file
+result: open
+
