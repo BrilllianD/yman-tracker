@@ -850,6 +850,49 @@ fn stub_checks_an_upload() {
         broken_rules("POST", path, &[key, &content_type], &lower_case),
         ""
     );
+
+    for head in [
+        "Content-Disposition: attachment; name=\"file\"\r\n\r\nhello\r\n",
+        "Content-Disposition: form-data; name=\"file\r\n\r\nhello\r\n",
+        "Content-Disposition: form-data; name=file\r\n\r\nhello\r\n",
+        "\r\nplain\r\n",
+        "\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nhello\r\n",
+    ] {
+        let body = finish(vec![
+            file("a.txt", "hello"),
+            format!("--{boundary}\r\n{head}"),
+        ]);
+        assert_eq!(
+            broken_rules("POST", path, &[key, &content_type], &body),
+            "a part has no name",
+            "{head:?}"
+        );
+    }
+
+    let after = format!("{}other text\r\n", finish(vec![file("a.txt", "hello")]));
+    assert_eq!(
+        broken_rules("POST", path, &[key, &content_type], &after),
+        "the body goes on after its closing delimiter"
+    );
+    let two_messages = format!(
+        "{}{}",
+        finish(vec![field("name", "report.txt")]),
+        finish(vec![file("a.txt", "hello")])
+    );
+    assert_eq!(
+        broken_rules("POST", path, &[key, &content_type], &two_messages),
+        "the body goes on after its closing delimiter"
+    );
+    let no_line_end = &good[..good.len() - 2];
+    assert_eq!(
+        broken_rules("POST", path, &[key, &content_type], no_line_end),
+        "the body is not multipart with the boundary of its Content-Type"
+    );
+    let no_closing = good.strip_suffix(&format!("--{boundary}--\r\n")).unwrap();
+    assert_eq!(
+        broken_rules("POST", path, &[key, &content_type], no_closing),
+        "the body is not multipart with the boundary of its Content-Type"
+    );
 }
 
 #[test]

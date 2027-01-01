@@ -595,34 +595,63 @@ fn check_upload(request: &Seen, errors: &mut Vec<String>) {
     };
     let text: String = request.body.iter().map(|&byte| byte as char).collect();
     let opening = format!("--{boundary}\r\n");
-    let closing = format!("\r\n--{boundary}--\r\n");
-    let Some(inner) = text
+    let closing = format!("\r\n--{boundary}--");
+    let Some((inner, tail)) = text
         .strip_prefix(&opening)
-        .and_then(|rest| rest.strip_suffix(&closing))
+        .and_then(|rest| rest.split_once(&closing))
     else {
         errors.push("the body is not multipart with the boundary of its Content-Type".to_string());
         return;
     };
+    match tail {
+        "\r\n" => {}
+        "" => {
+            errors.push(
+                "the body is not multipart with the boundary of its Content-Type".to_string(),
+            );
+            return;
+        }
+        _ => {
+            errors.push("the body goes on after its closing delimiter".to_string());
+            return;
+        }
+    }
     let separator = format!("\r\n--{boundary}\r\n");
     let mut names: Vec<String> = Vec::new();
     for part in inner.split(&separator) {
-        let Some((head, _)) = part.split_once("\r\n\r\n") else {
-            errors.push("a part has no empty line after its headers".to_string());
-            continue;
+        let head = match part.strip_prefix("\r\n") {
+            Some(_) => "",
+            None => match part.split_once("\r\n\r\n") {
+                Some((head, _)) => head,
+                None => {
+                    errors.push("a part has no empty line after its headers".to_string());
+                    continue;
+                }
+            },
         };
-        let name = head.split("\r\n").find_map(|line| {
-            let (header, value) = line.split_once(':')?;
-            if !header.trim().eq_ignore_ascii_case("content-disposition") {
-                return None;
-            }
-            value.split(';').skip(1).find_map(|param| {
-                let (key, value) = param.split_once('=')?;
-                if !key.trim().eq_ignore_ascii_case("name") {
+        let name = head
+            .split("\r\n")
+            .find_map(|line| {
+                let (header, value) = line.split_once(':')?;
+                header
+                    .trim()
+                    .eq_ignore_ascii_case("content-disposition")
+                    .then_some(value)
+            })
+            .and_then(|value| {
+                let mut params = value.split(';');
+                if !params.next()?.trim().eq_ignore_ascii_case("form-data") {
                     return None;
                 }
-                value.trim().strip_prefix('"')?.split('"').next()
-            })
-        });
+                params.find_map(|param| {
+                    let (key, value) = param.split_once('=')?;
+                    if !key.trim().eq_ignore_ascii_case("name") {
+                        return None;
+                    }
+                    let quoted = value.trim().strip_prefix('"')?;
+                    quoted.strip_suffix('"')
+                })
+            });
         match name {
             Some("file") => names.push("file".to_string()),
             Some("name") => names.push("name".to_string()),
