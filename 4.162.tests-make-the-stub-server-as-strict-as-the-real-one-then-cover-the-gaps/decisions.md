@@ -30,3 +30,11 @@ why: Without it the test has no end to check; #175 item 12 asks for the same. A 
 evidence: measured: prototype; the new test fails on 5884624 and passes with the guard
 result: open
 
+## 2027-01-01T21:11:44Z — Bronnikov Aleksandr
+
+phase: -
+decision: Tests of #162 do not pin stdout after a failed second get-many, nor the words for a 429 without an error object
+why: #176 item 1 and #175 item 7 will change exactly these
+evidence: inferred: text of #175 and #176
+result: open
+
