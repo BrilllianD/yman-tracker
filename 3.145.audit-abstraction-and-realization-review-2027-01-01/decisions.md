@@ -30,3 +30,11 @@ why: one naming rule serves both the unrelated-history recipe and the recovery o
 evidence: inferred: both cases need a ref that keeps an unpublished commit reachable
 result: open
 
+## 2027-01-01T18:17:04Z — Bronnikov Aleksandr
+
+phase: -
+decision: Recovery of an unfinished renumber, merge or fast-forward runs in every writer, not only in sync
+why: git commit takes the whole index, so any writer could commit a half-staged git mv
+evidence: inferred: read from the renumber code in src/commands/sync.rs and Git::commit
+result: open
+
