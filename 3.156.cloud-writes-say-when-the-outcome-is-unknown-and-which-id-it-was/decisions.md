@@ -14,3 +14,11 @@ why: the server gives those before the key lookup, or they are not its answers; 
 evidence: inferred: server api.md section 4 and idempotency.rs
 result: open
 
+## 2027-01-01T20:54:57Z — Bronnikov Aleksandr
+
+phase: -
+decision: A 2xx of another shape on a write exits 5 instead of 1
+why: the write was applied; exit 1 invites a rerun
+evidence: inferred: done-when of #156 and constraint C10
+result: open
+
