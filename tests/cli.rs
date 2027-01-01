@@ -1443,6 +1443,41 @@ fn a_renumbered_id_is_not_reused_after_rm() {
     assert!(stdout(&out).starts_with("added 4 "), "{}", stdout(&out));
 }
 
+/// An id added and removed on one side of a sync merge must not be handed out
+/// again after the merge: the scan follows the whole history, not one parent.
+#[test]
+fn an_id_removed_on_a_merged_side_is_not_reused() {
+    let fx = Fx::new();
+    fx.shared_titles(&["One"]);
+
+    // B mints id 2 and removes it offline; A changes task 1 and syncs.
+    fx.yman(&fx.b).args(["add", "Two"]).assert().success();
+    fx.yman(&fx.b).args(["rm", "2", "-f"]).assert().success();
+    fx.yman(&fx.a)
+        .args(["comment", "1", "-m", "x"])
+        .assert()
+        .success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+    fx.yman(&fx.b).arg("sync").assert().success();
+
+    let parents = fx.git(
+        &fx.b,
+        &["rev-list", "--parents", "-n", "1", "refs/yman/local"],
+    );
+    assert_eq!(
+        parents.split_whitespace().count(),
+        3,
+        "not a merge commit: {parents}"
+    );
+
+    for clone in [&fx.b, &fx.a] {
+        fx.yman(clone).arg("sync").assert().success();
+        let out = fx.yman(clone).args(["add", "Next"]).output().unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert!(stdout(&out).starts_with("added 3 "), "{}", stdout(&out));
+    }
+}
+
 /// A colliding task that was closed offline is renumbered inside its status
 /// directory, not lifted back to the top of `.yman`.
 #[test]

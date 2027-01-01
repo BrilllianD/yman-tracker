@@ -97,6 +97,9 @@ pub fn assigned_in(ctx: &Context, revs: &[&str]) -> Result<HashSet<String>> {
     // `--no-renames`: the `git mv` of a sync renumber would otherwise read as
     // a rename, and the id it lands on would never be seen as added. `-z`:
     // NUL-separated paths are never quoted, whatever characters they hold.
+    // No path after `--`: with one, git follows only one parent of a merge
+    // that equals it, and never sees an id that was added and removed on the
+    // other side.
     let mut args: Vec<&str> = vec![
         "log",
         "--no-renames",
@@ -106,7 +109,7 @@ pub fn assigned_in(ctx: &Context, revs: &[&str]) -> Result<HashSet<String>> {
         "-z",
     ];
     args.extend_from_slice(revs);
-    args.extend_from_slice(&["--", "."]);
+    args.push("--");
     let out = ctx.wt.out(&args)?;
     let mut ids = HashSet::new();
     for line in out.split('\0') {
