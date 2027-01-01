@@ -38,3 +38,11 @@ why: git commit takes the whole index, so any writer could commit a half-staged 
 evidence: inferred: read from the renumber code in src/commands/sync.rs and Git::commit
 result: open
 
+## 2027-01-01T18:17:04Z — Bronnikov Aleksandr
+
+phase: -
+decision: transport::push counts and pokes the mirror for sync, claim, autosync and init
+why: one place decides, and the mirror learns about ordinary changes under yman.autosync = push; the price is up to 10 s of waiting when the mirror is down
+evidence: inferred: POKE_TIMEOUT in src/cloud/client.rs is 10 s, autosync never pokes today
+result: open
+
