@@ -291,6 +291,8 @@ fn stub_opt_outs_cover_only_their_own_rule() {
     let bad = "stub: unexpected GET /api/server/meta";
     let unused = "stub: never requested: GET /api/auth/me";
     let run = |bad_opt_out: bool, unused_opt_out: bool| -> String {
+        // The test sends an unexpected request and leaves an exchange
+        // unused on purpose: each opt-out must silence only its own rule.
         let mut stub = Stub::start(vec![ok("GET", "/api/auth/me")]);
         if bad_opt_out {
             stub = stub.allow_bad_requests();
@@ -329,14 +331,16 @@ fn stub_keeps_the_first_panic_of_a_failing_test() {
 
 #[test]
 fn stub_reports_a_panic_of_its_serving_thread() {
+    // Both opt-outs are on to show that neither silences the report of a
+    // panic in the serving thread.
     let stub = Stub::start(vec![Exchange::new("GET", "/api/server/meta", Reply::Panic)])
         .allow_bad_requests()
         .allow_unused();
     let answer = raw(&stub.url(), b"GET /api/server/meta HTTP/1.1\r\n\r\n");
     assert!(answer.is_empty(), "{answer:?}");
-    // Let the serving thread finish unwinding, so the drop finds the port
-    // closed and has to join the dead thread.
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    // Wait for the serving thread to finish unwinding, so the drop finds the
+    // port closed and has to join the dead thread.
+    stub.wait_for_serving_thread();
     assert_eq!(
         drop_report(stub),
         "stub: the serving thread panicked: reply panicked on purpose"
@@ -529,6 +533,17 @@ fn stub_refuses_a_field_its_route_does_not_know() {
     );
     assert_eq!(
         write("/api/tasks/bulk", r#"{"tasks":["1"],"op":"set"}"#),
+        "set goes with op set, and only with it"
+    );
+    assert_eq!(
+        write(
+            "/api/tasks/bulk",
+            r#"{"tasks":["1"],"op":"set","set":null}"#
+        ),
+        "set goes with op set, and only with it"
+    );
+    assert_eq!(
+        write("/api/tasks/bulk", r#"{"tasks":["1"],"op":"set","set":[]}"#),
         "set goes with op set, and only with it"
     );
     assert_eq!(
@@ -801,6 +816,39 @@ fn stub_checks_an_upload() {
     assert_eq!(
         broken_rules("POST", path, &[key, &content_type], &two_names),
         "needs a file part and at most one name part, got [\"file\", \"name\", \"name\"]"
+    );
+    let unnamed = finish(vec![
+        file("a.txt", "hello"),
+        format!("--{boundary}\r\nContent-Type: text/plain\r\n\r\nno name\r\n"),
+    ]);
+    assert_eq!(
+        broken_rules("POST", path, &[key, &content_type], &unnamed),
+        "a part has no name"
+    );
+    let other_header = finish(vec![
+        file("a.txt", "hello"),
+        format!("--{boundary}\r\nX-Note: form-data; name=\"file\"\r\n\r\nnot a part name\r\n"),
+    ]);
+    assert_eq!(
+        broken_rules("POST", path, &[key, &content_type], &other_header),
+        "a part has no name"
+    );
+    let no_blank_line = finish(vec![
+        file("a.txt", "hello"),
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"b.txt\"\r\nno blank line\r\n"
+        ),
+    ]);
+    assert_eq!(
+        broken_rules("POST", path, &[key, &content_type], &no_blank_line),
+        "a part has no empty line after its headers"
+    );
+    let lower_case = finish(vec![format!(
+        "--{boundary}\r\ncontent-disposition: form-data; name=\"file\"; filename=\"c.txt\"\r\n\r\nhello\r\n"
+    )]);
+    assert_eq!(
+        broken_rules("POST", path, &[key, &content_type], &lower_case),
+        ""
     );
 }
 

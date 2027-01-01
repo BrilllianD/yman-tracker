@@ -14,7 +14,7 @@ use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// One request as the stub read it. Header names are ASCII-lowercased and
 /// values trimmed, in the order sent.
@@ -147,6 +147,24 @@ impl Stub {
         lock(&self.state).allow_unused = true;
         self
     }
+
+    /// Wait until the serving thread has exited, for at most 10 s, and panic
+    /// if it has not. Only for the stub's own tests: a drop joins the thread
+    /// itself.
+    pub fn wait_for_serving_thread(&self) {
+        let handle = self
+            .handle
+            .as_ref()
+            .expect("the serving thread is not joined yet");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !handle.is_finished() {
+            assert!(
+                Instant::now() < deadline,
+                "the serving thread did not stop within 10 s"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
 }
 
 impl Drop for Stub {
@@ -258,6 +276,8 @@ enum Rule {
 struct Fields {
     required: &'static [&'static str],
     optional: &'static [&'static str],
+    /// The row also accepts every field of `DEFAULTS`.
+    defaults: bool,
 }
 
 struct Route {
@@ -281,11 +301,32 @@ const fn write(
     required: &'static [&'static str],
     optional: &'static [&'static str],
 ) -> Route {
+    post(path, required, optional, false)
+}
+
+const fn write_defaults(
+    path: &'static str,
+    required: &'static [&'static str],
+    optional: &'static [&'static str],
+) -> Route {
+    post(path, required, optional, true)
+}
+
+const fn post(
+    path: &'static str,
+    required: &'static [&'static str],
+    optional: &'static [&'static str],
+    defaults: bool,
+) -> Route {
     Route {
         method: "POST",
         path,
         query: &[],
-        rule: Rule::Write(Fields { required, optional }),
+        rule: Rule::Write(Fields {
+            required,
+            optional,
+            defaults,
+        }),
     }
 }
 
@@ -340,32 +381,18 @@ const ROUTES: &[Route] = &[
                 "statuses", "tags", "types", "assignee", "priority", "related", "q", "all",
                 "limit", "long",
             ],
+            defaults: false,
         }),
     },
-    write(
+    write_defaults(
         "/api/tasks/create",
         &["project"],
-        &[
-            "id",
-            "title",
-            "body_md",
-            "status",
-            "priority",
-            "type",
-            "assignee",
-            "due",
-            "estimate_minutes",
-            "tags",
-            "links",
-            "relations",
-            "relate",
-            "waits_on",
-        ],
+        &["id", "title", "body_md"],
     ),
-    write(
+    write_defaults(
         "/api/tasks/create-from-sections",
         &["project", "sections"],
-        DEFAULTS,
+        &[],
     ),
     write(
         "/api/tasks/update",
@@ -474,13 +501,7 @@ fn check_content_type(request: &Seen, wanted: &str, errors: &mut Vec<String>) {
 }
 
 #[cfg(feature = "cloud")]
-fn check_json_body(
-    body: &[u8],
-    required: &[&str],
-    optional: &[&str],
-    bulk: bool,
-    errors: &mut Vec<String>,
-) {
+fn check_json_body(body: &[u8], fields: &Fields, bulk: bool, errors: &mut Vec<String>) {
     let Ok(text) = std::str::from_utf8(body) else {
         errors.push("the body is not a JSON object".to_string());
         return;
@@ -494,11 +515,14 @@ fn check_json_body(
         return;
     };
     for name in object.keys() {
-        if !required.contains(&name.as_str()) && !optional.contains(&name.as_str()) {
+        let known = fields.required.contains(&name.as_str())
+            || fields.optional.contains(&name.as_str())
+            || (fields.defaults && DEFAULTS.contains(&name.as_str()));
+        if !known {
             errors.push(format!("unknown field {name}"));
         }
     }
-    for name in required {
+    for name in fields.required {
         if object.get(*name).is_none_or(|value| value.is_null()) {
             errors.push(format!("missing field {name}"));
         }
@@ -506,9 +530,11 @@ fn check_json_body(
     if bulk {
         let op_is_set = object.get("op").and_then(|value| value.as_str()) == Some("set");
         let set = object.get("set");
-        if op_is_set != set.is_some() {
-            errors.push("set goes with op set, and only with it".to_string());
-        } else if op_is_set && let Some(set) = set.and_then(|value| value.as_object()) {
+        if op_is_set {
+            let Some(set) = set.and_then(|value| value.as_object()) else {
+                errors.push("set goes with op set, and only with it".to_string());
+                return;
+            };
             const SET_FIELDS: &[&str] = &[
                 "title",
                 "status",
@@ -527,18 +553,14 @@ fn check_json_body(
                     errors.push(format!("unknown field set.{name}"));
                 }
             }
+        } else if set.is_some() {
+            errors.push("set goes with op set, and only with it".to_string());
         }
     }
 }
 
 #[cfg(not(feature = "cloud"))]
-fn check_json_body(
-    _body: &[u8],
-    _required: &[&str],
-    _optional: &[&str],
-    _bulk: bool,
-    errors: &mut Vec<String>,
-) {
+fn check_json_body(_body: &[u8], _fields: &Fields, _bulk: bool, errors: &mut Vec<String>) {
     errors.push("a JSON body cannot be checked without the cloud feature".to_string());
 }
 
@@ -584,15 +606,28 @@ fn check_upload(request: &Seen, errors: &mut Vec<String>) {
     let separator = format!("\r\n--{boundary}\r\n");
     let mut names: Vec<String> = Vec::new();
     for part in inner.split(&separator) {
-        let head = part.split("\r\n\r\n").next().unwrap_or("");
-        let name = head.lines().find_map(|line| {
-            line.split_once("form-data; name=\"")
-                .map(|(_, rest)| rest.split('"').next().unwrap_or(""))
+        let Some((head, _)) = part.split_once("\r\n\r\n") else {
+            errors.push("a part has no empty line after its headers".to_string());
+            continue;
+        };
+        let name = head.split("\r\n").find_map(|line| {
+            let (header, value) = line.split_once(':')?;
+            if !header.trim().eq_ignore_ascii_case("content-disposition") {
+                return None;
+            }
+            value.split(';').skip(1).find_map(|param| {
+                let (key, value) = param.split_once('=')?;
+                if !key.trim().eq_ignore_ascii_case("name") {
+                    return None;
+                }
+                value.trim().strip_prefix('"')?.split('"').next()
+            })
         });
         match name {
-            Some(name) if name == "file" || name == "name" => names.push(name.to_string()),
+            Some("file") => names.push("file".to_string()),
+            Some("name") => names.push("name".to_string()),
             Some(name) => errors.push(format!("unknown part {name:?}")),
-            None => errors.push("unknown part <name:?>".to_string()),
+            None => errors.push("a part has no name".to_string()),
         }
     }
     let files = names.iter().filter(|name| *name == "file").count();
@@ -639,21 +674,14 @@ fn check(request: &Seen) -> Vec<String> {
         }
         Rule::Read(fields) => {
             check_content_type(request, "application/json", &mut errors);
-            check_json_body(
-                &request.body,
-                fields.required,
-                fields.optional,
-                false,
-                &mut errors,
-            );
+            check_json_body(&request.body, fields, false, &mut errors);
         }
         Rule::Write(fields) => {
             check_key(request, &mut errors);
             check_content_type(request, "application/json", &mut errors);
             check_json_body(
                 &request.body,
-                fields.required,
-                fields.optional,
+                fields,
                 route.path == "/api/tasks/bulk",
                 &mut errors,
             );
@@ -741,7 +769,7 @@ fn serve(listener: &TcpListener, state: &Mutex<State>, stop: &AtomicBool) {
 }
 
 /// Read one request. `None` means a malformed request or a read error: the
-/// caller drops the connection and records nothing.
+/// caller drops the connection and records an unreadable request.
 fn read_request(stream: &TcpStream) -> Option<Seen> {
     let mut reader = BufReader::new(stream);
 
