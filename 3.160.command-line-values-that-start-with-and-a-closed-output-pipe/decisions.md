@@ -14,3 +14,11 @@ why: no call site changes, and lines added by other slices are covered by themse
 evidence: measured: std::eprintln! in set.rs turns clippy and the closed-pipe tests red
 result: open
 
+## 2027-01-01T20:41:25Z — Bronnikov Aleksandr
+
+phase: -
+decision: A writer whose output cannot be written finishes and exits 0; a full disk adds one warning on stderr
+why: an error code after the commit would invite a retry that repeats the change
+evidence: inferred: autosync failures after the commit already keep exit 0
+result: open
+
