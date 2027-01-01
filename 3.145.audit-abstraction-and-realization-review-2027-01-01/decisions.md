@@ -46,3 +46,11 @@ why: one place decides, and the mirror learns about ordinary changes under yman.
 evidence: inferred: POKE_TIMEOUT in src/cloud/client.rs is 10 s, autosync never pokes today
 result: open
 
+## 2027-01-01T18:17:04Z — Bronnikov Aleksandr
+
+phase: -
+decision: Every cloud write with an unknown outcome exits 5; the may-have-been-applied text appears only if an attempt could have reached the server
+why: a refused connection cannot have applied anything, so the text would be false there
+evidence: inferred: failure paths in src/cloud/client.rs and docs/api.md section 4 of the server
+result: open
+
