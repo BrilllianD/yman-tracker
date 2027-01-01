@@ -60,9 +60,10 @@ fn short(commit: &str) -> String {
 }
 
 pub(super) fn run(target: &Target, a: LogArgs) -> Result<()> {
-    match &a.id {
-        Some(id) => task_log(target, id, a.number),
-        None => feed(target, a.number),
+    let LogArgs { id, number } = a;
+    match &id {
+        Some(id) => task_log(target, id, number),
+        None => feed(target, number),
     }
 }
 

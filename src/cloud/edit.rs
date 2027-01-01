@@ -42,23 +42,23 @@ struct EditPatch {
 }
 
 pub(super) fn run(target: &Target, a: IdArgs) -> Result<()> {
+    let IdArgs { id } = a;
     // An empty id names no task; git mode reports it not found without a
     // lookup, and no editor is needed to say so.
-    if a.id.is_empty() {
-        return Err(NotFound::new(format!("task {} not found", a.id)).into());
+    if id.is_empty() {
+        return Err(NotFound::new(format!("task {} not found", id)).into());
     }
-    let instead = format!("yman set {} --body / --body-file", a.id);
+    let instead = format!("yman set {} --body / --body-file", id);
     // Resolve first: a refused editor must cost no request and create no file.
     editor::resolve_editor(&instead)?;
     let client = Client::new(target)?;
-    let read: Editable = client.read_task("/tasks/get", &a.id, &[])?;
-    if let Some(note) = wire::moved_note(&a.id, &target.project, &read.project_key, &read.local_id)
-    {
+    let read: Editable = client.read_task("/tasks/get", &id, &[])?;
+    if let Some(note) = wire::moved_note(&id, &target.project, &read.project_key, &read.local_id) {
         eprintln!("{note}");
     }
 
     let tmp = TempFile::create(
-        &format!("edit-{}", safe_label(&a.id)),
+        &format!("edit-{}", safe_label(&id)),
         &task::render_md(&read.title, &read.body_md),
     )?;
     if let Err(e) = editor::run_editor(tmp.path(), "file left as is", &instead) {
@@ -94,7 +94,7 @@ pub(super) fn run(target: &Target, a: IdArgs) -> Result<()> {
     };
 
     let body = wire::OnTask {
-        task: &a.id,
+        task: &id,
         project: &target.project,
         body: &patch,
     };
@@ -102,7 +102,7 @@ pub(super) fn run(target: &Target, a: IdArgs) -> Result<()> {
         Ok(answer) => answer,
         Err(e) => {
             let e = if e.downcast_ref::<BodyConflict>().is_some() {
-                anyhow!("{} changed on the server while you were editing", a.id)
+                anyhow!("{} changed on the server while you were editing", id)
             } else {
                 e
             };
@@ -115,7 +115,7 @@ pub(super) fn run(target: &Target, a: IdArgs) -> Result<()> {
         let id = answer
             .task
             .shown_id(&target.project)
-            .unwrap_or_else(|| a.id.clone());
+            .unwrap_or_else(|| id.clone());
         match &answer.task.dir {
             Some(dir) => println!("edited {id}  {dir}"),
             None => println!("edited {id}"),

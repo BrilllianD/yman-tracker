@@ -10,6 +10,7 @@
 //! creates `.yman.toml` with `create_new`. An identical file is left alone and
 //! prints no note.
 
+use crate::cli::InitArgs;
 use crate::cloud::status::{self, Snapshot};
 use crate::cloud::wire::Project;
 use crate::cloud::{FILE, Target, check_url, invalid_toml, string_key, walk};
@@ -19,7 +20,19 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-pub fn run(target: &Target) -> Result<()> {
+pub fn run(target: &Target, a: InitArgs) -> Result<()> {
+    // Accepted and ignored, docs/commands.md §4; `main` answers `--cloud`.
+    let InitArgs {
+        id_scheme: _,
+        author: _,
+        remote: _,
+        offline: _,
+        hooks: _,
+        refresh: _,
+        autosync: _,
+        cloud: _,
+        project: _,
+    } = a;
     let s = status::snapshot(target)?;
     print!("{}", summary(&target.url, &s));
     Ok(())

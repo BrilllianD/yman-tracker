@@ -27,17 +27,23 @@ const LIMIT_CHECK_ABOVE: usize = 1_048_576;
 const BODY_SLACK: u64 = 65_536;
 
 pub(super) fn run(target: &Target, a: AttachArgs) -> Result<()> {
-    if a.name.is_some() && a.files.len() > 1 {
+    let AttachArgs {
+        id,
+        files: sources,
+        name,
+        force,
+    } = a;
+    if name.is_some() && sources.len() > 1 {
         bail!("--name only works with a single file");
     }
-    if a.id.is_empty() {
-        return Err(NotFound::new(format!("task {} not found", a.id)).into());
+    if id.is_empty() {
+        return Err(NotFound::new(format!("task {} not found", id)).into());
     }
     // Every source is checked and read before the client exists: a refusal or
     // an unreadable file costs no request.
     let mut files: Vec<(PathBuf, String, Vec<u8>)> = Vec::new();
-    for src in &a.files {
-        let (name, _len) = crate::commands::attach::source(src, a.name.as_deref())?;
+    for src in &sources {
+        let (name, _len) = crate::commands::attach::source(src, name.as_deref())?;
         if files
             .iter()
             .any(|(_, n, _)| task::fold_name(n) == task::fold_name(&name))
@@ -50,17 +56,14 @@ pub(super) fn run(target: &Target, a: AttachArgs) -> Result<()> {
     }
 
     let client = Client::new(target)?;
-    let detail: wire::Detail = client.read_task("/tasks/get", &a.id, &[])?;
+    let detail: wire::Detail = client.read_task("/tasks/get", &id, &[])?;
     let shown = wire::display_id(&target.project, &detail.project_key, &detail.local_id);
-    if let Some(note) = wire::moved_note(
-        &a.id,
-        &target.project,
-        &detail.project_key,
-        &detail.local_id,
-    ) {
+    if let Some(note) =
+        wire::moved_note(&id, &target.project, &detail.project_key, &detail.local_id)
+    {
         eprintln!("{note}");
     }
-    if !a.force {
+    if !force {
         for (_, name, _) in &files {
             if detail
                 .attachments
@@ -100,8 +103,8 @@ pub(super) fn run(target: &Target, a: AttachArgs) -> Result<()> {
         }
     }
 
-    let mut query = vec![("task", a.id.clone()), ("project", target.project.clone())];
-    if a.force {
+    let mut query = vec![("task", id.clone()), ("project", target.project.clone())];
+    if force {
         query.push(("replace", "true".to_string()));
     }
     let answer: wire::Uploaded =
@@ -120,29 +123,27 @@ pub(super) fn run(target: &Target, a: AttachArgs) -> Result<()> {
 }
 
 pub(super) fn run_detach(target: &Target, a: DetachArgs) -> Result<()> {
-    if a.id.is_empty() {
-        return Err(NotFound::new(format!("task {} not found", a.id)).into());
+    let DetachArgs { id, name } = a;
+    if id.is_empty() {
+        return Err(NotFound::new(format!("task {} not found", id)).into());
     }
     let client = Client::new(target)?;
-    let detail: wire::Detail = client.read_task("/tasks/get", &a.id, &[])?;
+    let detail: wire::Detail = client.read_task("/tasks/get", &id, &[])?;
     let shown = wire::display_id(&target.project, &detail.project_key, &detail.local_id);
-    if let Some(note) = wire::moved_note(
-        &a.id,
-        &target.project,
-        &detail.project_key,
-        &detail.local_id,
-    ) {
+    if let Some(note) =
+        wire::moved_note(&id, &target.project, &detail.project_key, &detail.local_id)
+    {
         eprintln!("{note}");
     }
-    let Some(i) = find(&detail.attachments, &a.name) else {
-        bail!("no attachment \"{}\" on task {shown}", a.name);
+    let Some(i) = find(&detail.attachments, &name) else {
+        bail!("no attachment \"{}\" on task {shown}", name);
     };
     // The stored spelling is what the server matches and what git tracks.
     let stored = &detail.attachments[i].name;
     let _: IgnoredAny = client.send(
         "/tasks/attachments/delete",
         &wire::OnTask {
-            task: &a.id,
+            task: &id,
             project: &target.project,
             body: wire::AttachmentName { name: stored },
         },

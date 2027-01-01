@@ -20,25 +20,36 @@ use crate::task::{self, TaskType};
 use anyhow::{Result, anyhow};
 
 pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
-    let title = a.title.as_deref().map(task::clean_title).transpose()?;
-    let tags = tags::normalize_all(&a.tags)?;
-    commands::check_links(&a.links)?;
-    let assignee = a
-        .assignee
-        .map(commands::assignee_arg)
-        .transpose()?
-        .flatten();
-    let relate = commands::related_args(a.related, None)?;
-    let waits_on = commands::related_args(a.waits_on, None)?;
-    let links = commands::dedupe(a.links);
-    let kind = a.kind.map(|k| TaskType::from(k).as_str());
+    let AddArgs {
+        title,
+        priority,
+        status,
+        tags,
+        kind,
+        message,
+        body_file,
+        edit,
+        assignee,
+        links,
+        related,
+        waits_on,
+        sections,
+    } = a;
+    let title = title.as_deref().map(task::clean_title).transpose()?;
+    let tags = tags::normalize_all(&tags)?;
+    commands::check_links(&links)?;
+    let assignee = assignee.map(commands::assignee_arg).transpose()?.flatten();
+    let relate = commands::related_args(related, None)?;
+    let waits_on = commands::related_args(waits_on, None)?;
+    let links = commands::dedupe(links);
+    let kind = kind.map(|k| TaskType::from(k).as_str());
     // The whole input is read and checked before the first request, so a bad
     // file or heading costs no write.
-    let (title, body_md, sections) = match (title, a.sections) {
+    let (title, body_md, sections) = match (title, sections) {
         (Some(title), _) => {
-            let body = match a.body_file {
+            let body = match body_file {
                 Some(src) => Some(commands::read_text_source(&src)?),
-                None => a.message,
+                None => message,
             };
             (Some(title), body, None)
         }
@@ -56,8 +67,8 @@ pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
         title,
         body_md,
         sections,
-        status: a.status,
-        priority: a.priority,
+        status,
+        priority,
         kind,
         assignee,
         tags,
@@ -69,12 +80,12 @@ pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
     // Resolve before the client is built: a refused editor must cost no
     // request and create no file. The editor itself runs after the client,
     // like git mode, so a missing token fails before the user types.
-    if a.edit {
+    if edit {
         editor::resolve_editor("-m / --body-file")?;
     }
     let client = Client::new(target)?;
     let mut tmp = None;
-    if a.edit {
+    if edit {
         let title = new
             .title
             .as_deref()

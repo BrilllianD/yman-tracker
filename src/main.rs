@@ -25,7 +25,7 @@ mod transport;
 mod yml;
 
 use clap::Parser;
-use cli::{Cli, Cmd};
+use cli::{Cli, Cmd, InitArgs, RetireArgs};
 use repo::LOCAL;
 
 fn main() {
@@ -68,16 +68,26 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     // `init --cloud` names its own target (cloud §6.5): no detection, no git
     // process, and the file is written only after the local checks and the
     // server reads pass.
-    if let Cmd::Init(a) = &cli.cmd
-        && let (Some(url), Some(project)) = (&a.cloud, &a.project)
+    if let Cmd::Init(InitArgs {
+        cloud: Some(url),
+        project: Some(project),
+        // clap refuses these next to `--cloud`.
+        id_scheme: _,
+        author: _,
+        remote: _,
+        offline: _,
+        hooks: _,
+        refresh: _,
+        autosync: _,
+    }) = &cli.cmd
     {
         return cloud::init_cloud(url, project);
     }
 
     // `retire` takes its target from the flags or `.yman.toml` alone: the
     // clone it runs in usually still keeps its tasks in git.
-    if let Cmd::Retire(a) = &cli.cmd {
-        return cloud::retire(a.cloud.as_deref(), a.project.as_deref());
+    if let Cmd::Retire(RetireArgs { cloud, project }) = &cli.cmd {
+        return cloud::retire(cloud.as_deref(), project.as_deref());
     }
 
     // The hooks run `refresh --quiet` in every checkout, including repos with

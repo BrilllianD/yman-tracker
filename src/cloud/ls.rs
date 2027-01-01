@@ -46,22 +46,31 @@ struct Filters {
 
 /// The flags as the body; `assignee` goes trimmed, `-` and empty as given.
 fn filters(project: &str, a: &LsArgs) -> Result<Filters> {
+    let LsArgs {
+        statuses,
+        tags,
+        types,
+        all,
+        grep,
+        assignee,
+        priority,
+        related,
+        limit,
+        long,
+        json: _,
+    } = a;
     Ok(Filters {
         project: project.to_string(),
-        statuses: a.statuses.clone(),
-        tags: tags::normalize_all(&a.tags)?,
-        types: a
-            .types
-            .iter()
-            .map(|t| TaskType::from(*t).as_str())
-            .collect(),
-        assignee: a.assignee.as_ref().map(|who| who.trim().to_string()),
-        priority: a.priority,
-        related: a.related.clone(),
-        q: a.grep.clone(),
-        all: a.all,
-        limit: a.limit,
-        long: a.long,
+        statuses: statuses.clone(),
+        tags: tags::normalize_all(tags)?,
+        types: types.iter().map(|t| TaskType::from(*t).as_str()).collect(),
+        assignee: assignee.as_ref().map(|who| who.trim().to_string()),
+        priority: *priority,
+        related: related.clone(),
+        q: grep.clone(),
+        all: *all,
+        limit: *limit,
+        long: *long,
     })
 }
 

@@ -20,30 +20,49 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 pub(super) fn run(target: &Target, a: SetArgs) -> Result<()> {
+    let SetArgs {
+        id,
+        status,
+        priority,
+        title,
+        kind,
+        assignee,
+        no_assignee,
+        tag,
+        untag,
+        link,
+        unlink,
+        relate,
+        unrelate,
+        waits_on,
+        message,
+        body,
+        body_file,
+    } = a;
     // An empty id names no folder either; git's `find` reports it through the
     // same line and exit 4, before anything is looked up.
-    if a.id.is_empty() {
-        return Err(NotFound::new(format!("task {} not found", a.id)).into());
+    if id.is_empty() {
+        return Err(NotFound::new(format!("task {} not found", id)).into());
     }
-    let title = a.title.as_deref().map(task::clean_title).transpose()?;
-    let assignee_given = a.assignee.is_some() || a.no_assignee;
-    let assignee = match a.assignee {
+    let title = title.as_deref().map(task::clean_title).transpose()?;
+    let assignee_given = assignee.is_some() || no_assignee;
+    let assignee = match assignee {
         // `-a ""` and `-a -` clear the assignee, as `--no-assignee` does.
         Some(value) => Some(commands::assignee_arg(value)?),
-        None => a.no_assignee.then_some(None),
+        None => no_assignee.then_some(None),
     };
-    let tags_add = tags::normalize_all(&a.tag)?;
-    let tags_remove = tags::normalize_all(&a.untag)?;
-    commands::check_links(&a.link)?;
-    let links_add = commands::dedupe(a.link);
-    let relate = commands::related_args(a.relate, Some(&a.id))?;
-    let waits_on = commands::related_args(a.waits_on, Some(&a.id))?;
-    let body_md = match (a.body, a.body_file) {
+    let tags_add = tags::normalize_all(&tag)?;
+    let tags_remove = tags::normalize_all(&untag)?;
+    commands::check_links(&link)?;
+    let links_add = commands::dedupe(link);
+    let relate = commands::related_args(relate, Some(&id))?;
+    let waits_on = commands::related_args(waits_on, Some(&id))?;
+    let body_md = match (body, body_file) {
         (Some(body), _) => Some(body),
         (None, Some(src)) => Some(commands::read_text_source(&src)?),
         (None, None) => None,
     };
-    let comment = match a.message {
+    let comment = match message {
         Some(message) => {
             let text = message.trim();
             if text.is_empty() {
@@ -56,16 +75,16 @@ pub(super) fn run(target: &Target, a: SetArgs) -> Result<()> {
     let patch = wire::TaskPatch {
         title,
         body_md,
-        status: a.status,
-        priority: a.priority,
-        kind: a.kind.map(|kind| TaskType::from(kind).as_str()),
+        status,
+        priority,
+        kind: kind.map(|kind| TaskType::from(kind).as_str()),
         assignee,
         tags_add,
         tags_remove,
         links_add,
-        links_remove: a.unlink,
+        links_remove: unlink,
         relate,
-        unrelate: a.unrelate,
+        unrelate,
         waits_on,
         comment,
     };
@@ -87,12 +106,12 @@ pub(super) fn run(target: &Target, a: SetArgs) -> Result<()> {
     let answer: wire::Patched = client.send(
         "/tasks/update",
         &wire::OnTask {
-            task: &a.id,
+            task: &id,
             project: &target.project,
             body: patch,
         },
     )?;
-    print_patched(target, &a.id, &answer, &actors);
+    print_patched(target, &id, &answer, &actors);
     Ok(())
 }
 

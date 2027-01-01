@@ -12880,3 +12880,116 @@ fn retire_key_check_commit_after_the_push_saw_the_refs() {
     assert_eq!(fx.runs(&hooks), 1, "refused after one push");
     assert_never_forced(&calls);
 }
+
+/// Every `*Args` struct that cloud mode answers is taken apart by a pattern
+/// that names each field, so a new flag does not compile until cloud mode
+/// decides about it. `..` would undo that, and a field dropped with `_` is
+/// listed here with its reason.
+#[test]
+fn cloud_decides_about_every_flag() {
+    use std::collections::BTreeSet;
+
+    /// The text before the unit tests.
+    fn code(path: &Path) -> String {
+        let text = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        let end = text.find("\n#[cfg(test)]\nmod tests").unwrap_or(text.len());
+        text[..end].to_string()
+    }
+
+    /// Each `<name> { ... }` in `text`, without the braces. Comments are cut.
+    fn patterns(text: &str, name: &str) -> Vec<String> {
+        text.match_indices(&format!("{name} {{"))
+            .filter(|(i, _)| !text[..*i].ends_with(|c: char| c.is_alphanumeric()))
+            .map(|(i, _)| {
+                let open = i + name.len() + 2;
+                let close = open + text[open..].find('}').expect("a closed pattern");
+                text[open..close]
+                    .lines()
+                    .map(|line| line.split("//").next().unwrap())
+                    .collect()
+            })
+            .collect()
+    }
+
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let cli = code(&src.join("cli.rs"));
+    let names: BTreeSet<&str> = cli
+        .lines()
+        .filter_map(|line| line.strip_prefix("pub struct ")?.strip_suffix(" {"))
+        .filter(|name| name.ends_with("Args"))
+        // `main` answers the first three in both modes, and cloud mode refuses
+        // `git` whatever its arguments are.
+        .filter(|name| !["CompletionsArgs", "ManArgs", "MergeDriverArgs", "GitArgs"].contains(name))
+        .collect();
+    assert!(
+        names.contains("SetArgs") && names.contains("InboxReadArgs"),
+        "{names:?}"
+    );
+
+    let mut files = vec![src.join("main.rs")];
+    files.extend(
+        std::fs::read_dir(src.join("cloud"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path()),
+    );
+    let mut matched = BTreeSet::new();
+    let mut dropped = BTreeSet::new();
+    for path in &files {
+        let text = code(path);
+        for name in &names {
+            let found = patterns(&text, name);
+            let taken = [
+                format!(": {name})"),
+                format!(": &{name})"),
+                format!("::{name})"),
+            ]
+            .iter()
+            .any(|param| text.contains(param));
+            assert!(
+                !taken || !found.is_empty(),
+                "{} reads {name} without a pattern that names every field",
+                path.display()
+            );
+            for pattern in found {
+                assert!(
+                    !pattern.contains(".."),
+                    "{}: {name} {{{pattern}}}",
+                    path.display()
+                );
+                matched.insert(*name);
+                for field in pattern.split(',') {
+                    if let Some(field) = field.trim().strip_suffix(": _") {
+                        dropped.insert(format!("{name}.{field}"));
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(matched, names, "cloud mode never takes these apart");
+
+    let expected = [
+        // `commands::decide::checked` reads them.
+        "DecideArgs.evidence",
+        "DecideArgs.message",
+        "DecideArgs.phase",
+        "DecideArgs.result",
+        "DecideArgs.why",
+        // Accepted and ignored: docs/commands.md, `init`. `main` answers
+        // `--cloud` with `--project`, where clap refuses the other flags.
+        "InitArgs.author",
+        "InitArgs.autosync",
+        "InitArgs.cloud",
+        "InitArgs.hooks",
+        "InitArgs.id_scheme",
+        "InitArgs.offline",
+        "InitArgs.project",
+        "InitArgs.refresh",
+        "InitArgs.remote",
+        // `filters` leaves it to `run`, which picks the output.
+        "LsArgs.json",
+        // Cloud mode never pushes: docs/commands.md, `sync`.
+        "SyncArgs.no_push",
+    ];
+    assert_eq!(dropped, expected.iter().map(|s| s.to_string()).collect());
+}
