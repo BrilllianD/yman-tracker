@@ -4,6 +4,7 @@ use crate::cli::{AutosyncPolicy, RefreshPolicy};
 use crate::config::{CONFIG_FILE, Config};
 use crate::errors::MergePending;
 use crate::git::{Git, indent_detail};
+use crate::lock::Lock;
 use anyhow::{Result, bail};
 use std::path::{Path, PathBuf};
 
@@ -59,6 +60,9 @@ pub struct Context {
     pub wt: Git,
     /// Loaded by `preflight`.
     pub config: Option<Config>,
+    /// The per-clone lock, while this process holds it. Set by `main` only.
+    /// `None` in a reader, and in a writer on a filesystem that cannot lock.
+    pub lock: Option<Lock>,
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -150,6 +154,7 @@ pub fn discover() -> Result<Context> {
         ydir,
         wt_gitdir,
         config: None,
+        lock: None,
     })
 }
 

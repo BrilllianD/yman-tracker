@@ -14279,6 +14279,13 @@ fn parallel_adds_get_distinct_ids_and_commits() {
     assert_eq!(fx.git(&fx.a, &["-C", ".yman", "status", "--porcelain"]), "");
 }
 
+/// Path of the clone lock file in `clone`.
+fn lock_file(clone: &Path) -> std::path::PathBuf {
+    let gitfile = std::fs::read_to_string(clone.join(".yman/.git")).unwrap();
+    let dir = std::path::PathBuf::from(gitfile.trim().strip_prefix("gitdir:").unwrap().trim());
+    clone.join(".yman").join(dir).join("yman.lock")
+}
+
 /// A writer that finds the lock held says so once and waits; a reader never
 /// waits.
 #[test]
@@ -14291,14 +14298,11 @@ fn a_waiting_writer_says_so_and_readers_do_not_wait() {
         let out = fx.yman(&fx.a).args(args).output().unwrap();
         assert!(out.status.success(), "{}", stderr(&out));
     }
-    let gitfile = std::fs::read_to_string(fx.a.join(".yman/.git")).unwrap();
-    let dir = std::path::PathBuf::from(gitfile.trim().strip_prefix("gitdir:").unwrap().trim());
-    let dir = fx.a.join(".yman").join(dir);
     let held = std::fs::OpenOptions::new()
         .create(true)
         .write(true)
         .truncate(false)
-        .open(dir.join("yman.lock"))
+        .open(lock_file(&fx.a))
         .unwrap();
     held.lock().unwrap();
 
@@ -14368,10 +14372,7 @@ fn an_unopenable_lock_file_stops_a_writer() {
     let fx = Fx::new();
     let out = fx.yman(&fx.a).arg("init").output().unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
-    let gitfile = std::fs::read_to_string(fx.a.join(".yman/.git")).unwrap();
-    let dir = std::path::PathBuf::from(gitfile.trim().strip_prefix("gitdir:").unwrap().trim());
-    let dir = fx.a.join(".yman").join(dir);
-    let lock = dir.join("yman.lock");
+    let lock = lock_file(&fx.a);
     let _ = std::fs::remove_file(&lock);
     std::fs::create_dir(&lock).unwrap();
 
@@ -14381,6 +14382,221 @@ fn an_unopenable_lock_file_stops_a_writer() {
     let want = format!("error: cannot lock {}: ", lock.display());
     assert!(err.starts_with(&want), "{err}");
     assert_eq!(stdout(&out), "");
+}
+
+/// With another process holding the clone lock, a reader and `yman refresh`
+/// skip the fast-forward: `refs/yman/local` and `.yman` stay where they are.
+/// Once the lock is free the next read picks the fetched commits up.
+#[test]
+fn a_reader_leaves_local_alone_while_the_lock_is_held() {
+    use std::time::Duration;
+    let fx = Fx::new();
+    fx.shared_titles(&["A one"]);
+    fx.yman(&fx.b).args(["add", "B two"]).assert().success();
+    fx.yman(&fx.b).arg("sync").assert().success();
+
+    let held = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(lock_file(&fx.a))
+        .unwrap();
+    held.lock().unwrap();
+
+    // Nothing fetched yet: triage answers before the lock is tried.
+    let out = fx
+        .yman(&fx.a)
+        .arg("refresh")
+        .timeout(Duration::from_secs(20))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "up to date\n");
+    assert_eq!(stderr(&out), "");
+
+    fx.git(&fx.a, &["fetch", "origin"]);
+    let local = fx.git(&fx.a, &["rev-parse", "refs/yman/local"]);
+    let remote = fx.git(&fx.a, &["rev-parse", "refs/yman/remote"]);
+    assert_ne!(local, remote);
+
+    let busy = "note: another yman command in this clone is running, refresh skipped\n";
+    let out = fx
+        .yman(&fx.a)
+        .arg("ls")
+        .timeout(Duration::from_secs(20))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "5  1  todo  A one\n");
+    assert_eq!(stderr(&out), "");
+    assert_eq!(fx.git(&fx.a, &["rev-parse", "refs/yman/local"]), local);
+    assert!(!fx.has_task(&fx.a, "2"));
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["refresh", "--quiet"])
+        .timeout(Duration::from_secs(20))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "");
+    assert_eq!(fx.git(&fx.a, &["rev-parse", "refs/yman/local"]), local);
+    assert!(!fx.has_task(&fx.a, "2"));
+
+    let out = fx
+        .yman(&fx.a)
+        .arg("refresh")
+        .timeout(Duration::from_secs(20))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), busy);
+    assert_eq!(fx.git(&fx.a, &["rev-parse", "refs/yman/local"]), local);
+    assert!(!fx.has_task(&fx.a, "2"));
+
+    drop(held);
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("B two"), "{}", stdout(&out));
+    assert_eq!(fx.git(&fx.a, &["rev-parse", "refs/yman/local"]), remote);
+}
+
+/// The refs and the dirty state are decided after the lock was taken: a
+/// commit that arrives in between makes the refresh skip instead of failing
+/// the merge, and a hand edit that arrives makes it skip too.
+#[cfg(unix)]
+#[test]
+fn a_refresh_looks_again_after_it_took_the_lock() {
+    // (a) LOCAL gets a commit between the first triage and the lock.
+    let fx = Fx::new();
+    fx.shared_titles(&["A one"]);
+    fx.yman(&fx.b).args(["add", "B two"]).assert().success();
+    fx.yman(&fx.b).arg("sync").assert().success();
+    fx.git(&fx.a, &["fetch", "origin"]);
+
+    let ydir = fx.a.join(".yman");
+    let body = format!(
+        "[ \"$sub\" = config ] && case \" $* \" in\n\
+         *\" config --get yman.refresh \"*)\n\
+         \t(PATH=\"$YMAN_REAL_PATH\"; export PATH; git -C '{}' commit -q --allow-empty -m race) ;;\n\
+         esac",
+        ydir.display()
+    );
+    let out = fx.yman_shimmed(&fx.a, &body).arg("ls").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    assert_eq!(
+        fx.git(&fx.a, &["log", "-1", "--format=%s", "refs/yman/local"]),
+        "race"
+    );
+
+    // (b) a hand edit arrives after the lock is taken but before the dirty
+    // check.
+    let fx = Fx::new();
+    fx.shared_titles(&["A one"]);
+    fx.yman(&fx.b).args(["add", "B two"]).assert().success();
+    fx.yman(&fx.b).arg("sync").assert().success();
+    fx.git(&fx.a, &["fetch", "origin"]);
+    let local = fx.git(&fx.a, &["rev-parse", "refs/yman/local"]);
+    let log = fx.tmp.path().join("merge-base.log");
+    let t_md = fx.task_dir(&fx.a, "1").join("t.md");
+    let body = format!(
+        "if [ \"$sub\" = merge-base ]; then\n\
+         \tprintf 'call\\n' >> '{}'\n\
+         \tif [ \"$(wc -l < '{}')\" -eq 2 ]; then\n\
+         \t\tprintf 'hand edit\\n' >> '{}'\n\
+         \tfi\n\
+         fi",
+        log.display(),
+        log.display(),
+        t_md.display()
+    );
+    let out = fx.yman_shimmed(&fx.a, &body).arg("ls").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(fx.git(&fx.a, &["rev-parse", "refs/yman/local"]), local);
+    assert!(fx.read(&t_md).contains("hand edit"));
+    assert_eq!(fx.read(&log).lines().count(), 2);
+}
+
+/// A reader keeps the clone lock for its whole fast-forward.
+#[cfg(unix)]
+#[test]
+fn a_reader_holds_the_lock_while_it_fast_forwards() {
+    let fx = Fx::new();
+    fx.shared_titles(&["A one"]);
+    fx.yman(&fx.b).args(["add", "B two"]).assert().success();
+    fx.yman(&fx.b).arg("sync").assert().success();
+    fx.git(&fx.a, &["fetch", "origin"]);
+
+    let out_file = fx.tmp.path().join("nested-refresh");
+    let body = format!(
+        "if [ \"$sub\" = merge ] && [ -z \"$NESTED\" ]; then\n\
+         \t(cd '{}' && NESTED=1 '{}' refresh) > '{}' 2>&1\n\
+         fi",
+        fx.a.display(),
+        env!("CARGO_BIN_EXE_yman"),
+        out_file.display()
+    );
+    let out = fx.yman_shimmed(&fx.a, &body).arg("ls").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        fx.read(&out_file),
+        "note: another yman command in this clone is running, refresh skipped\n"
+    );
+    assert_eq!(
+        fx.git(&fx.a, &["rev-parse", "refs/yman/local"]),
+        fx.git(&fx.a, &["rev-parse", "refs/yman/remote"])
+    );
+}
+
+/// A writer still refreshes under its own lock instead of finding it busy.
+#[test]
+fn a_writer_refreshes_under_its_own_lock() {
+    let fx = Fx::new();
+    fx.shared_titles(&["A one"]);
+    fx.yman(&fx.b).args(["add", "B two"]).assert().success();
+    fx.yman(&fx.b).arg("sync").assert().success();
+    fx.git(&fx.a, &["fetch", "origin"]);
+
+    let out = fx.yman(&fx.a).args(["add", "A three"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stderr(&out), "");
+    assert_eq!(fx.title(&fx.a, "2"), "B two");
+    assert_eq!(fx.title(&fx.a, "3"), "A three");
+}
+
+/// A lock file that cannot be opened fails a refresh: a reader's lazy refresh
+/// downgrades it to a warning, `yman refresh` exits 1.
+#[test]
+fn an_unopenable_lock_file_stops_a_refresh() {
+    let fx = Fx::new();
+    fx.shared_titles(&["A one"]);
+    fx.yman(&fx.b).args(["add", "B two"]).assert().success();
+    fx.yman(&fx.b).arg("sync").assert().success();
+    fx.git(&fx.a, &["fetch", "origin"]);
+    let lock = lock_file(&fx.a);
+    let _ = std::fs::remove_file(&lock);
+    std::fs::create_dir(&lock).unwrap();
+    let local = fx.git(&fx.a, &["rev-parse", "refs/yman/local"]);
+
+    let out = fx.yman(&fx.a).arg("ls").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    let want = format!("warning: refresh failed: cannot lock {}: ", lock.display());
+    assert!(err.starts_with(&want), "want {want:?}, got {err:?}");
+    assert_eq!(fx.git(&fx.a, &["rev-parse", "refs/yman/local"]), local);
+
+    for args in [&["refresh"][..], &["refresh", "--quiet"]] {
+        let out = fx.yman(&fx.a).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        let err = stderr(&out);
+        let want = format!("error: cannot lock {}: ", lock.display());
+        assert!(err.starts_with(&want), "want {want:?}, got {err:?}");
+        assert_eq!(stdout(&out), "");
+        assert_eq!(fx.git(&fx.a, &["rev-parse", "refs/yman/local"]), local);
+    }
 }
 
 /// Makes every commit in clone `a` fail: git is told to sign and the signing

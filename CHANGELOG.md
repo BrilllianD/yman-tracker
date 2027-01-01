@@ -15,6 +15,9 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Fixed
 
+- A read command or `yman refresh` no longer moves `.yman` while another yman
+  command in the same clone is writing, which could revert a change from
+  another clone; `yman refresh` says that it skipped.
 - A comment after `null` or an empty value in a hand-edited `m.yml`, and `null`
   in a list, are no longer read as text.
 - A config with an integer `version` other than 1 and 2 is reported as an

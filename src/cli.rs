@@ -794,10 +794,9 @@ impl Cmd {
         }
     }
 
-    /// Commands that take the per-clone lock: the writers, plus `sync`, which
-    /// merges and commits. Readers and `refresh` stay unlocked so they never
-    /// block; git's own `index.lock` still arbitrates a reader's lazy
-    /// fast-forward.
+    /// Commands that take the per-clone lock in `main`: the writers, plus
+    /// `sync`, which merges and commits. Readers and `refresh` do not take the
+    /// waiting lock; `refresh::fast_forward` tries it without waiting.
     pub fn takes_lock(&self) -> bool {
         self.is_mutating() || matches!(self, Cmd::Sync(_))
     }

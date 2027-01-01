@@ -15,11 +15,13 @@ step 1, it selects the backend; in cloud mode none of the steps in this section 
    lock on `yman.lock` in the `.yman` worktree's private git dir, held until
    the command exits, autosync included. A command that finds it held prints
    `note: waiting for another yman command in this clone to finish` and
-   waits, with no timeout. Readers never take it, so they never wait (an open
+   waits, with no timeout. Readers and `refresh` never wait for it; they take
+   it only for a fast-forward (step 4), and only when it is free (an open
    editor under `edit`, `add -e` or `comment -e` keeps other writers waiting).
-   A crashed process releases it with the process. A filesystem that cannot
-   lock prints `warning: cannot lock <path>: <why>; not serialising with other
-   yman commands` and the command runs unserialised.
+   A crashed process releases it with the process. The commands that wait for
+   the lock print `warning: cannot lock <path>: <why>; not serialising with
+   other yman commands` on a filesystem that cannot lock, and run
+   unserialised.
 3. **Preflight**, for every command except `init`, `hooks` and `git`:
    `.yman` must be a linked worktree of this repo; its HEAD must be the
    symbolic ref `refs/yman/local`; for *mutating* commands, an unresolved
@@ -39,6 +41,9 @@ step 1, it selects the backend; in cloud mode none of the steps in this section 
 4. **Lazy refresh**, when `yman.refresh` is unset or `lazy`, for every command
    except `init`, `sync`, `refresh`, `status`, `hooks` and `git`. A failure here
    is downgraded to a `warning:` on stderr and the real command still runs.
+   While another yman command holds the lock, the fast-forward is skipped
+   without a message, `refs/yman/local` stays where it is, and the command
+   runs on the tasks as they are.
    Any other `yman.refresh` value acts as `manual`, and wherever the policy
    is read yman prints `warning: git config yman.refresh "<v>" is not lazy or
    manual; using manual`.
@@ -1402,10 +1407,15 @@ route answers `route /api/tasks/decisions/create not found`, exit 1.
    reports it, as `note: local has unpushed commits; run: yman sync`; the lazy
    path stays silent. `yman status` shows the same situation as
    `ahead N, behind M` with `→ run: yman sync`.
-3. The worktree is dirty → skip. Only `yman refresh` reports it, as
+3. Take the clone lock unless this command holds it, without waiting. Busy:
+   skip; only `yman refresh` reports it, as
+   `note: another yman command in this clone is running, refresh skipped`.
+   Taken: steps 1 and 2 are asked again. A filesystem that cannot lock: go
+   on. A lock file that cannot be opened is a failure.
+4. The worktree is dirty → skip. Only `yman refresh` reports it, as
    `note: .yman has uncommitted changes, refresh skipped`; the lazy path
    stays silent.
-4. Otherwise fast-forward (`merge --ff-only`) and report
+5. Otherwise fast-forward (`merge --ff-only`) and report
    `note: refreshed N new commit(s)` unless quiet.
 
 `yman refresh` additionally prints `up to date` when there was nothing to do.

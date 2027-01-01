@@ -122,11 +122,9 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     // Before preflight, so the MERGE_HEAD check and the config load see a
     // state no other yman is changing. Held until `run` returns, which
     // covers autosync.
-    let _lock = if cli.cmd.takes_lock() {
-        lock::acquire(&ctx)?
-    } else {
-        None
-    };
+    if cli.cmd.takes_lock() {
+        ctx.lock = lock::acquire(&ctx)?;
+    }
 
     if !cli.cmd.skips_preflight() {
         ctx.preflight(cli.cmd.is_mutating(), cli.cmd.merge_config())?;
