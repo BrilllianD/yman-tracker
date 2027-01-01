@@ -8,10 +8,19 @@
 //! to keep the cheap ones in front: the two refs are read off disk, and each
 //! question that costs a `git` process is asked only once the answers before
 //! it say it still matters.
+//!
+//! A fast-forward moves `refs/yman/local` and the files of `.yman`, so it
+//! takes the clone lock when this process does not hold it already. The lock
+//! is tried without waiting: a busy lock skips the refresh and leaves the
+//! worktree alone; after taking it, the refs and the dirty state are read
+//! again because a writer may have finished in between.
 
 use crate::cli::RefreshPolicy;
+use crate::lock::{self, TryLock};
 use crate::repo::{Context, LOCAL, REMOTE};
 use anyhow::Result;
+
+const LOCK_BUSY: &str = "another yman command in this clone is running, refresh skipped";
 
 pub struct RefreshReport {
     pub applied: usize,
@@ -92,6 +101,25 @@ pub fn refresh(ctx: &Context, quiet: bool) -> Result<RefreshReport> {
 
 /// Only reached with `REMOTE` known to be strictly ahead of `LOCAL`.
 fn fast_forward(ctx: &Context, quiet: bool) -> Result<RefreshReport> {
+    // Alive until the merge is done. A command that already holds the lock
+    // must not open the file again: its own lock would read as busy.
+    let _guard = if ctx.lock.is_some() {
+        None
+    } else {
+        match lock::try_acquire(ctx)? {
+            TryLock::Busy => return Ok(RefreshReport::skip(LOCK_BUSY)),
+            TryLock::Unavailable => None,
+            TryLock::Taken(guard) => {
+                // A writer may have finished since the refs were read.
+                match triage(ctx)? {
+                    Step::Nothing => return Ok(RefreshReport::nothing()),
+                    Step::Skip(why) => return Ok(RefreshReport::skip(why)),
+                    Step::Behind => Some(guard),
+                }
+            }
+        }
+    };
+
     // The caller prints the reason, once; `quiet` callers print nothing.
     if ctx.wt.is_dirty()? {
         return Ok(RefreshReport::skip(

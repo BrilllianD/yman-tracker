@@ -107,7 +107,7 @@ commit.
 | `.yman` is someone else's directory | `.yman exists and is not a yman worktree; move it aside and rerun` |
 | `.yman` is a standalone repo | `.yman is a standalone git repository, not a worktree; move it aside and rerun` |
 | ref already checked out | `refs/yman/local is already checked out in another worktree of this repo; only one .yman per clone is supported` |
-| the lock file cannot be opened or locked | `cannot lock <path>: <why>` — exit 1 |
+| the lock file cannot be opened or locked | `cannot lock <path>: <why>` — exit 1; the lazy refresh downgrades it to `warning: refresh failed: cannot lock <path>: <why>` and the command runs |
 | unknown task | `task <id> not found` |
 | task present but unloadable | `task <id> is broken: <dir>: <why>` |
 | duplicate folders for one id | `duplicate task id <id>: <relA>, <relB>` — paths relative to `.yman`, so the two may differ only in their status directory |
@@ -395,6 +395,7 @@ Never fatal, always stderr:
 | `note: no "origin" remote; tasks stay local until you run: yman init --remote <url>` | `init` in a repo with no `origin` and no `--remote` |
 | `note: re-attached .yman HEAD to refs/yman/local` | `init` repaired a `.yman` HEAD that had lost its symbolic ref |
 | `note: .yman has uncommitted changes, refresh skipped` | `yman refresh` backed off from a dirty `.yman` |
+| `note: another yman command in this clone is running, refresh skipped` | `yman refresh` backed off while another yman command in the clone holds the lock; exit 0 |
 | `note: pushed N task commit(s)` | `yman.autosync = push` published a change |
 | `note: local has unpushed commits; run: yman sync` | `yman refresh` found local ahead of or diverged from the remote |
 | `note: rewrote N reference(s) to renumbered ids` | a collision renumber moved ids other tasks related to |

@@ -686,8 +686,9 @@ with any ordinary fetch:
 | `manual` | Only `yman refresh` and `yman sync` move `.yman` |
 
 A refresh is always a fast-forward, never touches the network, and backs off
-silently when `.yman` has uncommitted changes or local commits you have not
-pushed. `yman refresh` and `yman status` explain why when it does.
+silently when `.yman` has uncommitted changes, local commits you have not
+pushed, or another yman command in the clone is writing. `yman refresh`
+explains all three reasons; `yman status` the first two.
 
 `yman hooks install` adds `post-merge` and `post-checkout` hooks that run
 `yman refresh --quiet`, so a plain `git pull` updates your tasks as a side
