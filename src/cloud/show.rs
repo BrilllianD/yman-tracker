@@ -24,9 +24,14 @@ use std::collections::HashMap;
 const BATCH: usize = 100;
 
 pub fn run(target: &Target, a: ShowArgs) -> Result<()> {
+    let ShowArgs {
+        ids,
+        comments: last,
+        json,
+    } = a;
     // Several ids print as an array in `--json`; a repeated id counts once.
     let mut distinct: Vec<String> = Vec::new();
-    for id in &a.ids {
+    for id in &ids {
         if !distinct.contains(id) {
             distinct.push(id.clone());
         }
@@ -34,7 +39,7 @@ pub fn run(target: &Target, a: ShowArgs) -> Result<()> {
     let many = distinct.len() > 1;
 
     let client = Client::new(target)?;
-    let comments = a.comments.map(|n| ("comments_last", n.to_string()));
+    let comments = last.map(|n| ("comments_last", n.to_string()));
     let mut found: Vec<(String, wire::Detail)> = Vec::new();
     let mut failure: Option<String> = None;
     if many {
@@ -89,8 +94,8 @@ pub fn run(target: &Target, a: ShowArgs) -> Result<()> {
 
     let mut objects: Vec<String> = Vec::new();
     for (n, (_, detail)) in found.into_iter().enumerate() {
-        let view = view(detail, &target.project, &target.url, &actors, a.comments);
-        if a.json {
+        let view = view(detail, &target.project, &target.url, &actors, last);
+        if json {
             objects.push(json_object(&view));
         } else {
             if n > 0 {
@@ -99,7 +104,7 @@ pub fn run(target: &Target, a: ShowArgs) -> Result<()> {
             print_text(&view);
         }
     }
-    if a.json && !objects.is_empty() {
+    if json && !objects.is_empty() {
         if many {
             println!("[{}]", objects.join(","));
         } else {

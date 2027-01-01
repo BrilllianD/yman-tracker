@@ -19,6 +19,7 @@ use std::io::{IsTerminal, Read, Write};
 use std::path::Path;
 
 pub fn run(target: &Target, a: LoginArgs) -> Result<()> {
+    let LoginArgs { logout } = a;
     let path = credentials_path(&env_var).ok_or_else(|| {
         anyhow!("cannot locate the credentials file; set XDG_CONFIG_HOME or HOME")
     })?;
@@ -26,7 +27,7 @@ pub fn run(target: &Target, a: LoginArgs) -> Result<()> {
     // is read and before any request.
     let mut table = token::load(&path)?.unwrap_or_default();
 
-    if a.logout {
+    if logout {
         if table.remove(&target.url).is_some() {
             store(&path, &table)?;
         }

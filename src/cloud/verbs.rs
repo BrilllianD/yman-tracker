@@ -24,28 +24,34 @@ use serde_json::Value;
 use std::collections::HashMap;
 
 pub(super) fn verb(target: &Target, verb: &'static str, a: VerbArgs) -> Result<()> {
-    let comment = checks(&a.ids, a.message)?;
-    if let [id] = a.ids.as_slice() {
+    let VerbArgs { ids, message } = a;
+    let comment = checks(&ids, message)?;
+    if let [id] = ids.as_slice() {
         single(target, id, Body::Verb(verb, wire::VerbBody { comment }))
     } else {
-        bulk(target, &a.ids, verb, None, comment)
+        bulk(target, &ids, verb, None, comment)
     }
 }
 
 pub(super) fn claim(target: &Target, a: ClaimArgs) -> Result<()> {
-    if a.assignee.is_some() {
+    let ClaimArgs {
+        id,
+        assignee,
+        message,
+    } = a;
+    if assignee.is_some() {
         bail!(
             "claim takes no -a in cloud mode, the task goes to the token's actor; run: yman claim {}",
-            a.id
+            id
         );
     }
-    let comment = checks(std::slice::from_ref(&a.id), a.message)?;
+    let comment = checks(std::slice::from_ref(&id), message)?;
     let client = Client::new(target)?;
     let answer: wire::Claimed = client.send_about(
         "/tasks/claim",
-        &a.id,
+        &id,
         &wire::OnTask {
-            task: &a.id,
+            task: &id,
             project: &target.project,
             body: wire::VerbBody { comment },
         },
@@ -68,33 +74,43 @@ pub(super) fn claim(target: &Target, a: ClaimArgs) -> Result<()> {
             .unwrap_or_else(|| uuid.to_string());
         actors.insert(uuid.to_string(), name);
     }
-    set::print_patched(target, &a.id, &answer.patched, &actors);
+    set::print_patched(target, &id, &answer.patched, &actors);
     Ok(())
 }
 
 pub(super) fn run_move(target: &Target, a: MoveArgs) -> Result<()> {
-    let comment = checks(&a.ids, a.message)?;
-    if let [id] = a.ids.as_slice() {
+    let MoveArgs {
+        ids,
+        status,
+        message,
+    } = a;
+    let comment = checks(&ids, message)?;
+    if let [id] = ids.as_slice() {
         let patch = wire::TaskPatch {
-            status: Some(a.status),
+            status: Some(status),
             comment,
             ..Default::default()
         };
         single(target, id, Body::Patch(&patch))
     } else {
         let fields = wire::BulkSet {
-            status: Some(a.status),
+            status: Some(status),
             priority: None,
         };
-        bulk(target, &a.ids, "set", Some(fields), comment)
+        bulk(target, &ids, "set", Some(fields), comment)
     }
 }
 
 pub(super) fn run_prio(target: &Target, a: PrioArgs) -> Result<()> {
-    let comment = checks(&a.ids, a.message)?;
-    if let [id] = a.ids.as_slice() {
+    let PrioArgs {
+        ids,
+        priority,
+        message,
+    } = a;
+    let comment = checks(&ids, message)?;
+    if let [id] = ids.as_slice() {
         let patch = wire::TaskPatch {
-            priority: Some(a.priority),
+            priority: Some(priority),
             comment,
             ..Default::default()
         };
@@ -102,9 +118,9 @@ pub(super) fn run_prio(target: &Target, a: PrioArgs) -> Result<()> {
     } else {
         let fields = wire::BulkSet {
             status: None,
-            priority: Some(a.priority),
+            priority: Some(priority),
         };
-        bulk(target, &a.ids, "set", Some(fields), comment)
+        bulk(target, &ids, "set", Some(fields), comment)
     }
 }
 

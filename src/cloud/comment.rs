@@ -19,28 +19,29 @@ use serde::de::IgnoredAny;
 use std::io::{ErrorKind, IsTerminal, Read};
 
 pub(super) fn run(target: &Target, a: CommentArgs) -> Result<()> {
-    if a.id.is_empty() {
-        return Err(NotFound::new(format!("task {} not found", a.id)).into());
+    let CommentArgs { id, message, edit } = a;
+    if id.is_empty() {
+        return Err(NotFound::new(format!("task {} not found", id)).into());
     }
-    if a.edit {
+    if edit {
         // Resolve first: a refused editor must cost no request and create no
         // file.
         editor::resolve_editor("-m")?;
         let client = Client::new(target)?;
-        let _: IgnoredAny = client.read_task("/tasks/get", &a.id, &[])?;
-        let (tmp, raw) = from_editor(&a.id)?;
+        let _: IgnoredAny = client.read_task("/tasks/get", &id, &[])?;
+        let (tmp, raw) = from_editor(&id)?;
         let body_md = text(Some(raw))?;
-        if let Err(e) = post(&client, target, &a.id, body_md) {
+        if let Err(e) = post(&client, target, &id, body_md) {
             return Err(edit::kept(tmp, e));
         }
-        println!("commented on {}", a.id);
+        println!("commented on {}", id);
         drop(tmp);
         return Ok(());
     }
-    let body_md = text(a.message)?;
+    let body_md = text(message)?;
     let client = Client::new(target)?;
-    post(&client, target, &a.id, body_md)?;
-    println!("commented on {}", a.id);
+    post(&client, target, &id, body_md)?;
+    println!("commented on {}", id);
     Ok(())
 }
 

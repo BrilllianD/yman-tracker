@@ -15,7 +15,8 @@ use anyhow::{Result, bail};
 use serde::de::IgnoredAny;
 
 pub fn run(target: &Target, a: StateArgs) -> Result<()> {
-    match a.action {
+    let StateArgs { action } = a;
+    match action {
         Some(StateAction::Set(s)) => set(target, s),
         None => show(target),
     }
@@ -39,7 +40,8 @@ fn show(target: &Target) -> Result<()> {
 }
 
 fn set(target: &Target, a: StateSetArgs) -> Result<()> {
-    let text = match (a.message, a.body_file) {
+    let StateSetArgs { message, body_file } = a;
+    let text = match (message, body_file) {
         (Some(m), _) => m,
         (None, Some(path)) => commands::read_text_source(&path)?,
         (None, None) => bail!("empty state"),

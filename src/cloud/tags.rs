@@ -16,10 +16,11 @@ use crate::tags as values;
 use anyhow::Result;
 
 pub fn run(target: &Target, a: TagsArgs) -> Result<()> {
-    match a.action {
+    let TagsArgs { action, json } = a;
+    match action {
         Some(TagsAction::Rename(r)) => rename(target, r),
         Some(TagsAction::Rm(r)) => remove(target, r),
-        None => list(target, a.json),
+        None => list(target, json),
     }
 }
 
@@ -39,8 +40,9 @@ fn list(target: &Target, json: bool) -> Result<()> {
 }
 
 fn rename(target: &Target, a: TagRenameArgs) -> Result<()> {
-    let old = values::normalize(&a.old)?;
-    let new = values::normalize(&a.new)?;
+    let TagRenameArgs { old, new } = a;
+    let old = values::normalize(&old)?;
+    let new = values::normalize(&new)?;
     if old == new {
         println!("no changes");
         return Ok(());
@@ -72,9 +74,10 @@ fn rename(target: &Target, a: TagRenameArgs) -> Result<()> {
 }
 
 fn remove(target: &Target, a: TagRmArgs) -> Result<()> {
-    let tag = values::normalize(&a.tag)?;
+    let TagRmArgs { tag, force } = a;
+    let tag = values::normalize(&tag)?;
     let client = Client::new(target)?;
-    if !a.force {
+    if !force {
         // Asked only once the count is known, as git mode does: confirming a
         // removal without knowing it touches forty tasks is not consent.
         let counts: wire::Items<wire::TagCount> = client.read(

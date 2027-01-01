@@ -15,15 +15,16 @@ use anyhow::Result;
 use std::collections::HashMap;
 
 pub(super) fn run(target: &Target, a: DecisionsArgs) -> Result<()> {
+    let DecisionsArgs { task, tail, json } = a;
     const PATH: &str = "/tasks/decisions/list";
-    let tail = a.tail.map(|n| ("tail", n.to_string()));
-    if let Some(id) = &a.task
+    let tail = tail.map(|n| ("tail", n.to_string()));
+    if let Some(id) = &task
         && id.is_empty()
     {
         return Err(NotFound::new(format!("task {id} not found")).into());
     }
     let client = Client::new(target)?;
-    let list: wire::Items<wire::Decision> = match &a.task {
+    let list: wire::Items<wire::Decision> = match &task {
         Some(id) => client.read_task(PATH, id, tail.as_slice())?,
         None => {
             let mut query = vec![("project", target.project.clone())];
@@ -44,7 +45,7 @@ pub(super) fn run(target: &Target, a: DecisionsArgs) -> Result<()> {
         HashMap::new()
     };
 
-    if let (Some(given), Some(first)) = (&a.task, list.items.first())
+    if let (Some(given), Some(first)) = (&task, list.items.first())
         && let Some(note) =
             wire::moved_note(given, &target.project, &first.project_key, &first.local_id)
     {
@@ -70,6 +71,6 @@ pub(super) fn run(target: &Target, a: DecisionsArgs) -> Result<()> {
             (id, row)
         })
         .collect();
-    print(&rows, a.json);
+    print(&rows, json);
     Ok(())
 }
