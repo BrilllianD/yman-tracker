@@ -97,7 +97,7 @@ runlog=$report/run.log
 # Same isolation the spike and tests/common/mod.rs each set up for themselves:
 # nothing here touches the network or the developer's real git configuration
 # (XDG_CONFIG_HOME and the system attributes file included), and the
-# variables the fixture scrubs (SCRUBBED_ENV plus the two YMAN_ ones) are
+# variables the fixture scrubs (SCRUBBED_ENV plus YMAN_ENV) are
 # unset here too.
 home=$out/home
 mkdir -p "$home"
@@ -123,7 +123,7 @@ GIT_CEILING_DIRECTORIES=$(dirname -- "$out")
 export HOME GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM XDG_CONFIG_HOME \
 	GIT_ATTR_NOSYSTEM EDITOR VISUAL TERM LC_ALL \
 	GIT_CEILING_DIRECTORIES
-unset YMAN_AUTHOR YMAN_ACTOR
+unset YMAN_AUTHOR YMAN_ACTOR YMAN_URL YMAN_PROJECT YMAN_TOKEN
 unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS \
 	GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE \
 	GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS \

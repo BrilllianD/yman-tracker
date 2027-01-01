@@ -7,6 +7,20 @@ under [Releasing](README.md#releasing) in the README.
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** a version 2 `config.toml` without `statuses.terminal` is
+  refused when its done status is not letters, digits, `_` and `-`; name usable
+  statuses in `statuses.done` and `statuses.terminal`, or rename it.
+
+### Fixed
+
+- A comment after `null` or an empty value in a hand-edited `m.yml`, and `null`
+  in a list, are no longer read as text.
+- A config with an integer `version` other than 1 and 2 is reported as an
+  unsupported version, even if its other keys no longer match this yman's
+  schema.
+
 ## [0.16.0] - 2026-12-31
 
 ### Added

@@ -69,6 +69,25 @@ pub(crate) fn tombstone(text: &str) -> Option<TrackerMoved> {
     })
 }
 
+/// Refuse an integer `version` this yman does not understand, read off the raw
+/// TOML before the typed parse so that a future version is named even when its
+/// schema omits or retypes a key. A missing or non-integer version, or text
+/// that is not TOML, falls through to the typed parse.
+fn check_version(text: &str) -> Result<()> {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Ok(());
+    };
+    let Some(version) = table.get("version").and_then(|value| value.as_integer()) else {
+        return Ok(());
+    };
+    if version != 1 && version != 2 {
+        bail!(
+            "invalid .yman/config.toml: unsupported version {version} (this yman understands 1 and 2)"
+        );
+    }
+    Ok(())
+}
+
 /// Hard upper bound on `slug.max_bytes`, independent of what the file says.
 pub const SLUG_MAX_BYTES_CAP: usize = 240;
 
@@ -327,12 +346,6 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
-        if self.version != 1 && self.version != 2 {
-            bail!(
-                "invalid .yman/config.toml: unsupported version {} (this yman understands 1 and 2)",
-                self.version
-            );
-        }
         if self.statuses.list.len() < 2 {
             bail!("invalid .yman/config.toml: statuses.list needs at least 2 entries");
         }
@@ -421,12 +434,7 @@ impl Config {
                          is not in statuses.list"
                     );
                 }
-                if !is_status_dir_name(e) {
-                    bail!(
-                        "invalid .yman/config.toml: statuses.terminal entry \"{e}\" is not a \
-                         usable directory name; use letters, digits, \"_\" and \"-\""
-                    );
-                }
+                check_terminal_dir(e)?;
                 for prev in &terminal[..i] {
                     if prev == e {
                         bail!("invalid .yman/config.toml: statuses.terminal lists \"{e}\" twice");
@@ -458,6 +466,10 @@ impl Config {
                     self.done_status()
                 );
             }
+        } else if self.version >= 2 {
+            // No `statuses.terminal`: the done status is the closed one, and
+            // version 2 archives it under its own name.
+            check_terminal_dir(self.done_status())?;
         }
         if let Some(c) = self.cancel_status()
             && !self.is_terminal(c)
@@ -494,6 +506,7 @@ impl Config {
         if let Some(moved) = tombstone(text) {
             return Err(moved.into());
         }
+        check_version(text)?;
         let mut cfg: Config = match toml::from_str(text) {
             Ok(c) => c,
             Err(e) => bail!("invalid .yman/config.toml: {}", first_line(&e.to_string())),
@@ -596,6 +609,18 @@ impl Config {
         std::fs::write(ydir.join(CONFIG_FILE), self.render())?;
         Ok(())
     }
+}
+
+/// A terminal status doubles as a directory name under `.yman`; refuse one
+/// that cannot be one.
+fn check_terminal_dir(status: &str) -> Result<()> {
+    if !is_status_dir_name(status) {
+        bail!(
+            "invalid .yman/config.toml: statuses.terminal entry \"{status}\" is not a usable \
+             directory name; use letters, digits, \"_\" and \"-\""
+        );
+    }
+    Ok(())
 }
 
 /// A terminal status doubles as a directory name under `.yman`, so it has to
@@ -762,6 +787,41 @@ mod tests {
             &base().replace("version = 1", "version = 3"),
             "unsupported version 3 (this yman understands 1 and 2)",
         );
+    }
+
+    /// An integer version this yman does not understand is named from the raw
+    /// TOML, before the typed parse can complain about a missing or retyped
+    /// key.
+    #[test]
+    fn an_unsupported_version_is_named_before_the_rest_is_read() {
+        for (text, version) in [
+            ("version = 3\n[statuses]\nlist = [\"todo\", \"doing\"]\n", 3),
+            ("version = 3\nstatuses = 5\n", 3),
+            ("version = 3\n", 3),
+            ("version = -1\n", -1),
+            ("version = 4294967296\n", 4294967296_i64),
+        ] {
+            reject(
+                text,
+                &format!("unsupported version {version} (this yman understands 1 and 2)"),
+            );
+        }
+        // A missing or non-integer version, or text that is not TOML, still
+        // goes through the typed parse.
+        reject(
+            "[ids]\nscheme = \"seq\"\n",
+            "TOML parse error at line 1, column 1",
+        );
+        reject("version = \"2\"\n", "TOML parse error at line 1, column 11");
+        reject("version = 2.0\n", "TOML parse error at line 1, column 11");
+        reject(
+            "this is not toml at all {",
+            "TOML parse error at line 1, column 6",
+        );
+        // A tombstone is still reported as a moved tracker, not version 0.
+        let moved = moved("version = 0\nmoved_to = \"https://h#K\"\n");
+        assert_eq!(moved.url, "https://h");
+        assert_eq!(moved.project, "K");
     }
 
     #[test]
@@ -966,6 +1026,58 @@ mod tests {
                 "terminal = [\"done\", \"won't fix\"]",
             );
         reject(&text, "is not a usable directory name");
+    }
+
+    /// With no `statuses.terminal` in version 2, the done status is the
+    /// terminal status, so it must pass the directory-name rule too.
+    #[test]
+    fn rejects_an_implicit_terminal_status_that_is_not_a_directory_name() {
+        reject(
+            "version = 2\n[ids]\nscheme = \"seq\"\n\
+             [statuses]\n\
+             list = [\"todo\", \"doing\", \"готово\"]\n\
+             default = \"todo\"\n",
+            "statuses.terminal entry \"готово\" is not a usable directory name",
+        );
+        reject(
+            "version = 2\n[ids]\nscheme = \"seq\"\n\
+             [statuses]\n\
+             list = [\"todo\", \"doing\", \"won't fix\", \"done\"]\n\
+             default = \"todo\"\n\
+             done = \"won't fix\"\n",
+            "statuses.terminal entry \"won't fix\" is not a usable directory name",
+        );
+        let cfg = Config::parse(
+            "version = 2\n[ids]\nscheme = \"seq\"\n\
+             [statuses]\n\
+             list = [\"todo\", \"doing\", \"готово\", \"done\"]\n\
+             default = \"todo\"\n\
+             done = \"done\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.done_status(), "done");
+        assert!(cfg.is_terminal("done"));
+        assert!(!cfg.is_terminal("готово"));
+
+        let cfg = Config::parse(
+            "version = 2\n[ids]\nscheme = \"seq\"\n\
+             [statuses]\n\
+             list = [\"todo\", \"doing\", \"done\"]\n\
+             default = \"todo\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.done_status(), "done");
+        assert!(cfg.is_terminal("done"));
+
+        let cfg = Config::parse(
+            "version = 1\n[ids]\nscheme = \"seq\"\n\
+             [statuses]\n\
+             list = [\"todo\", \"doing\", \"готово\"]\n\
+             default = \"todo\"\n",
+        )
+        .unwrap();
+        assert_eq!(cfg.done_status(), "готово");
+        assert!(cfg.archive_dir("готово").is_none());
     }
 
     #[test]

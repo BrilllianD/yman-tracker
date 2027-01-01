@@ -3386,6 +3386,32 @@ fn a_lazy_refresh_that_brings_an_unloadable_config_fails_the_command() {
     );
 }
 
+/// A version 1 tracker whose version line is raised to 2 archives into the
+/// last status. If that is not a directory name the config is refused before
+/// `done` moves anything, instead of hiding the task.
+#[test]
+fn raising_the_version_with_an_unusable_last_status_is_refused() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.v1_config(&fx.a);
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    let raised = text.replace("version = 1", "version = 2").replace(
+        "list = [\"todo\", \"doing\", \"done\"]",
+        "list = [\"todo\", \"doing\", \"готово\"]",
+    );
+    fx.set_config(&fx.a, &raised);
+
+    let out = fx.yman(&fx.a).args(["done", "1"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("is not a usable directory name"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!fx.a.join(".yman/готово").exists(), "task was archived");
+}
+
 #[test]
 fn every_mutating_command_exits_3_during_a_merge() {
     let fx = Fx::new();
@@ -13720,8 +13746,19 @@ fn sandbox_pins_xdg_config_and_system_attributes() {
     );
 }
 
-/// `LEAKY_ENV` is the source of truth; the fixture and both scripts keep
+/// (path from the repository root, text of its first git or yman call, starts yman)
+const ISOLATED_SCRIPTS: [(&str, &str, bool); 5] = [
+    ("scripts/spike-symref.sh", "git init", false),
+    ("scripts/synthetic-project.sh", "\"$yman\" \"$@\"", true),
+    ("skills/yman/evals/fixture.sh", "git init", true),
+    ("skills/yman/evals/run.sh", "$here/fixture.sh", true),
+    ("skills/yman/evals/selftest.sh", "$here/fixture.sh", true),
+];
+
+/// `LEAKY_ENV` is the source of truth; the fixture and the scripts keep
 /// copies, and a name missing from one lets the developer's environment in.
+/// Each name must be unset on a top-level line before the script's first git
+/// or yman call; one inside a function or subshell does not count.
 #[test]
 fn scrubbed_env_and_script_unsets_cover_leaky_env() {
     fn leaky_env() -> Vec<String> {
@@ -13749,10 +13786,14 @@ fn scrubbed_env_and_script_unsets_cover_leaky_env() {
         assert!(names.len() >= 16, "parse broke: {names:?}");
         names
     }
-    fn unset_names(script: &str) -> Vec<String> {
+    fn unset_names(script: &str) -> Vec<(usize, String)> {
         let mut logical = Vec::new();
         let mut cur = String::new();
-        for line in script.lines() {
+        let mut start = 0usize;
+        for (idx, line) in script.lines().enumerate() {
+            if cur.is_empty() {
+                start = idx + 1;
+            }
             match line.strip_suffix('\\') {
                 Some(head) => {
                     cur.push_str(head);
@@ -13760,37 +13801,415 @@ fn scrubbed_env_and_script_unsets_cover_leaky_env() {
                 }
                 None => {
                     cur.push_str(line);
-                    logical.push(std::mem::take(&mut cur));
+                    logical.push((start, std::mem::take(&mut cur)));
                 }
             }
         }
+        if !cur.is_empty() {
+            logical.push((start, cur));
+        }
         logical
-            .iter()
-            .filter(|l| l.trim_start().starts_with("unset "))
-            .flat_map(|l| l.split_whitespace().skip(1).map(str::to_string))
+            .into_iter()
+            .filter(|(_, l)| l.starts_with("unset "))
+            .flat_map(|(line, l)| {
+                l.split_whitespace()
+                    .skip(1)
+                    .take_while(|name| !name.starts_with('#'))
+                    .map(move |name| (line, name.to_string()))
+                    .collect::<Vec<_>>()
+            })
             .collect()
     }
 
     let leaky = leaky_env();
-    let spike = unset_names(include_str!("../scripts/spike-symref.sh"));
-    let synthetic = unset_names(include_str!("../scripts/synthetic-project.sh"));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let evals_present = root.join("skills/yman/evals").is_dir();
     for name in &leaky {
         assert!(
             common::SCRUBBED_ENV.contains(&name.as_str()),
             "SCRUBBED_ENV misses {name}"
         );
     }
-    for (list, names) in [
-        ("spike-symref.sh", &spike),
-        ("synthetic-project.sh", &synthetic),
-    ] {
-        for name in leaky.iter().map(String::as_str).chain(common::SCRUBBED_ENV) {
+    for (path, first_call, starts_yman) in ISOLATED_SCRIPTS {
+        if !evals_present && path.starts_with("skills/yman/evals/") {
+            continue;
+        }
+        let script = std::fs::read_to_string(root.join(path))
+            .unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
+        let names = unset_names(&script);
+        let first = script
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| !l.trim_start().starts_with('#'))
+            .find(|(_, l)| l.contains(first_call))
+            .map(|(idx, _)| idx + 1)
+            .unwrap_or_else(|| panic!("{path}: first call text {first_call:?} not found"));
+        let mut wanted: Vec<&str> = leaky
+            .iter()
+            .map(String::as_str)
+            .chain(common::SCRUBBED_ENV)
+            .collect();
+        if starts_yman {
+            wanted.extend(common::YMAN_ENV);
+        }
+        for name in wanted {
+            let hits: Vec<usize> = names
+                .iter()
+                .filter(|(_, n)| n.as_str() == name)
+                .map(|(line, _)| *line)
+                .collect();
             assert!(
-                names.iter().any(|n| n == name),
-                "scripts/{list} unset list misses {name}"
+                !hits.is_empty() && hits.iter().all(|line| *line < first),
+                "{path} must unset {name} on a top-level line before its first call \
+                 (line {first}), found at lines {hits:?}"
             );
         }
     }
+}
+
+/// Every `*.sh` under `scripts/` and `skills/yman/evals/` either clears the
+/// environment itself (`ISOLATED_SCRIPTS`) or is exempt for a stated reason.
+/// A new script that starts git or yman and is not classified fails here.
+#[test]
+fn every_script_is_isolated_or_known_to_need_nothing() {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
+            .map(|e| e.unwrap().path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else if path.extension().is_some_and(|e| e == "sh") {
+                out.push(
+                    path.strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+    }
+
+    const EXEMPT_SCRIPTS: [(&str, &str); 5] = [
+        (
+            "scripts/book.sh",
+            "starts neither git nor yman; builds the docs site",
+        ),
+        (
+            "scripts/package.sh",
+            "runs `yman completions` and `yman man`, answered before a backend is chosen, \
+             and `git log -1` in the repository for the tarball time",
+        ),
+        ("skills/yman/evals/lib.sh", "sourced by a cleaned runner"),
+        (
+            "skills/yman/evals/v2-config.sh",
+            "sourced by a cleaned runner's case setup",
+        ),
+        (
+            "skills/yman/evals/cases/",
+            "case setup and grade scripts, started by a cleaned runner",
+        ),
+    ];
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let evals_present = root.join("skills/yman/evals").is_dir();
+    let mut found = Vec::new();
+    walk(&root.join("scripts"), root, &mut found);
+    if evals_present {
+        walk(&root.join("skills/yman/evals"), root, &mut found);
+        assert!(
+            found.iter().any(|p| p == "skills/yman/evals/fixture.sh"),
+            "walk found no eval scripts: {found:?}"
+        );
+    }
+
+    let isolated: Vec<&str> = ISOLATED_SCRIPTS.iter().map(|(p, _, _)| *p).collect();
+    for script in &found {
+        if isolated.contains(&script.as_str()) {
+            continue;
+        }
+        let exempt = EXEMPT_SCRIPTS.iter().find(|(p, _)| {
+            if p.ends_with('/') {
+                script.starts_with(p)
+            } else {
+                script == p
+            }
+        });
+        match exempt {
+            Some((_, why)) => assert!(
+                !why.trim().is_empty(),
+                "{script} is exempt without a reason"
+            ),
+            None => panic!(
+                "{script} is neither in ISOLATED_SCRIPTS nor listed as exempt: \
+                 classify whether it starts git or yman"
+            ),
+        }
+    }
+    for (path, _, _) in ISOLATED_SCRIPTS {
+        if !evals_present && path.starts_with("skills/yman/evals/") {
+            continue;
+        }
+        assert!(
+            root.join(path).is_file(),
+            "ISOLATED_SCRIPTS lists a missing script: {path}"
+        );
+    }
+    for (path, _) in EXEMPT_SCRIPTS {
+        if !evals_present && path.starts_with("skills/yman/evals/") {
+            continue;
+        }
+        assert!(
+            root.join(path).exists(),
+            "EXEMPT_SCRIPTS lists a missing path: {path}"
+        );
+    }
+}
+
+/// The `YMAN_*` names the binary reads from its environment are exactly
+/// `YMAN_ENV`, which the fixture scrubs and the scripts unset.
+#[test]
+fn yman_env_lists_every_variable_the_binary_reads() {
+    fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        let mut entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", dir.display()))
+            .map(|e| e.unwrap().path())
+            .collect();
+        entries.sort();
+        for path in entries {
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Every `"YMAN_[A-Z_]+"` string literal, found without a regex crate.
+    fn literals(text: &str) -> Vec<String> {
+        let bytes = text.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i + 6 <= bytes.len() {
+            if &bytes[i..i + 6] == b"\"YMAN_" {
+                let start = i + 1;
+                let mut j = i + 6;
+                while j < bytes.len() && (bytes[j].is_ascii_uppercase() || bytes[j] == b'_') {
+                    j += 1;
+                }
+                if j > i + 6 && j < bytes.len() && bytes[j] == b'"' {
+                    out.push(text[start..j].to_string());
+                }
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+        out
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    walk(&root.join("src"), &mut files);
+    assert!(
+        files.len() > 10,
+        "walk found too few source files: {files:?}"
+    );
+
+    let excluded = ["YMAN_MARKED", "YMAN_UNIT_SANDBOXED"];
+    let mut used = BTreeSet::new();
+    for path in &files {
+        let text = std::fs::read_to_string(path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
+        for name in literals(&text) {
+            if !excluded.contains(&name.as_str()) {
+                used.insert(name);
+            }
+        }
+    }
+    let listed: BTreeSet<String> = common::YMAN_ENV.iter().map(|s| s.to_string()).collect();
+    assert!(
+        used.contains("YMAN_URL") && used.contains("YMAN_TOKEN") && used.contains("YMAN_ACTOR"),
+        "parse broke: {used:?}"
+    );
+    assert_eq!(
+        used, listed,
+        "src/ reads a YMAN_* variable missing from YMAN_ENV, or YMAN_ENV lists one it does not read"
+    );
+}
+
+/// The eval scripts, started with a dead server address, a foreign `GIT_DIR`
+/// and a token in the environment, still build their own tracker and hand the
+/// agent only `YMAN_ACTOR=agent`. `run.sh` runs a fake `claude`, never a model.
+#[cfg(unix)]
+#[test]
+fn evals_ignore_a_server_named_in_the_environment() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if !root.join("skills/yman/evals").is_dir() {
+        skip("skills/yman/evals is not present in this source tree");
+        return;
+    }
+    let prereqs = std::process::Command::new("bash")
+        .args([
+            "-c",
+            "command -v python3 >/dev/null && command -v timeout >/dev/null",
+        ])
+        .status();
+    if !prereqs.is_ok_and(|s| s.success()) {
+        skip("bash, python3 or timeout not on PATH");
+        return;
+    }
+
+    let fx = Fx::new();
+    let tmp = fx.tmp.path();
+    let decoy = tmp.join("decoy");
+    let yman_bin = env!("CARGO_BIN_EXE_yman");
+
+    // A dead address on loopback: any attempt to reach it fails, and the
+    // token is a fixed non-secret text.
+    let leak = [
+        ("YMAN_AUTHOR", "Outer Author"),
+        ("YMAN_ACTOR", "Outer Actor"),
+        ("YMAN_URL", "http://127.0.0.1:1"),
+        ("YMAN_PROJECT", "X"),
+        ("YMAN_TOKEN", "dead"),
+    ];
+
+    // Inherited `YMAN_*` variables belong to the test harness, not to the
+    // runner; clear them before setting `leak` on the child commands.
+    let scrub_yman = |cmd: &mut std::process::Command| {
+        for (key, _) in std::env::vars_os() {
+            if key.to_str().is_some_and(|k| k.starts_with("YMAN_")) {
+                cmd.env_remove(&key);
+            }
+        }
+    };
+
+    let eval_dir = tmp.join("eval");
+    std::fs::create_dir_all(&eval_dir).unwrap();
+    let mut cmd = std::process::Command::new("bash");
+    fx.sandbox(&mut cmd);
+    scrub_yman(&mut cmd);
+    cmd.arg(root.join("skills/yman/evals/fixture.sh"))
+        .arg(&eval_dir)
+        .arg(yman_bin)
+        .env("GIT_DIR", &decoy)
+        .env("TMPDIR", tmp);
+    for (key, val) in leak {
+        cmd.env(key, val);
+    }
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "fixture.sh failed\nstdout:\n{}\nstderr:\n{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    let wk = eval_dir.join("wk");
+    assert!(
+        wk.join(".yman").is_dir(),
+        "fixture built no tracker at {}",
+        wk.display()
+    );
+    assert!(
+        !decoy.exists(),
+        "fixture.sh used the inherited GIT_DIR: {} exists",
+        decoy.display()
+    );
+    fx.yman(&wk).args(["show", "3"]).assert().success();
+
+    // Fake `claude` first on PATH: it records what the agent's environment
+    // holds and replays a passing `delete-task` run without calling a model.
+    let fake_bin = tmp.join("fake-bin");
+    std::fs::create_dir_all(&fake_bin).unwrap();
+    let fake = fake_bin.join("claude");
+    std::fs::write(
+        &fake,
+        concat!(
+            "#!/bin/sh\n",
+            "env | grep -E '^(YMAN_|GIT_DIR=)' > \"$FAKE_LOG\"\n",
+            "yman rm 2 -f >&2\n",
+            "printf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"id\":\"t0\",\"name\":\"Bash\",\"input\":{\"command\":\"yman rm 2 -f\"}}]}}'\n",
+            "printf '%s\\n' '{\"type\":\"result\",\"result\":\"\",\"total_cost_usd\":0}'\n",
+        ),
+    )
+    .unwrap();
+    let mut perms = std::fs::metadata(&fake).unwrap().permissions();
+    perms.set_mode(0o755);
+    std::fs::set_permissions(&fake, perms).unwrap();
+
+    let path = format!("{}:{}", fake_bin.display(), fx.path());
+    assert!(fake.is_file(), "fake claude missing at {}", fake.display());
+    assert!(
+        std::fs::metadata(&fake).unwrap().permissions().mode() & 0o111 != 0,
+        "fake claude is not executable: {}",
+        fake.display()
+    );
+    assert_eq!(
+        path.split(':').next(),
+        fake_bin.to_str(),
+        "fake claude must come first on PATH"
+    );
+
+    // On a noexec temporary directory PATH lookup can skip an executable
+    // file and reach the real `claude`: prove the fake is what `run.sh` will
+    // start before ever starting it.
+    let mut probe = std::process::Command::new("bash");
+    fx.sandbox(&mut probe);
+    scrub_yman(&mut probe);
+    let probe_out = probe
+        .args(["-c", "command -v claude"])
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(
+        probe_out.status.success(),
+        "PATH lookup did not find claude:\n{}",
+        stderr(&probe_out)
+    );
+    assert_eq!(
+        stdout(&probe_out).trim_end(),
+        fake.to_str().unwrap(),
+        "PATH lookup must find the fake claude, not a real one"
+    );
+
+    let fake_log = tmp.join("agent-env");
+    let mut cmd = std::process::Command::new("bash");
+    fx.sandbox(&mut cmd);
+    scrub_yman(&mut cmd);
+    cmd.arg(root.join("skills/yman/evals/run.sh"))
+        .args(["--case", "delete-task"])
+        .env("GIT_DIR", &decoy)
+        .env("TMPDIR", tmp)
+        .env("YMAN", yman_bin)
+        .env("FAKE_LOG", &fake_log)
+        .env("PATH", &path);
+    for (key, val) in leak {
+        cmd.env(key, val);
+    }
+    let out = cmd.output().unwrap();
+    assert!(
+        out.status.success(),
+        "run.sh failed\nstdout:\n{}\nstderr:\n{}",
+        stdout(&out),
+        stderr(&out)
+    );
+    assert!(
+        stdout(&out).contains("1 run(s), 0 failed"),
+        "unexpected run.sh output:\n{stdout}\n{stderr}",
+        stdout = stdout(&out),
+        stderr = stderr(&out)
+    );
+    let log = std::fs::read_to_string(&fake_log)
+        .unwrap_or_else(|e| panic!("fake claude wrote no env log: {e}"));
+    assert_eq!(
+        log, "YMAN_ACTOR=agent\n",
+        "the agent saw variables the runner must clear"
+    );
 }
 
 /// Eight `yman add` started at once on one clone: the lock makes each read

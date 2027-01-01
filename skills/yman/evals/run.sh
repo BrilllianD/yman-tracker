@@ -36,6 +36,17 @@ while [ $# -gt 0 ]; do
     esac
 done
 
+# Inherited variables would point yman at another server or git at another
+# repository: clear the same lists the test fixture scrubs.
+unset YMAN_AUTHOR YMAN_ACTOR YMAN_URL YMAN_PROJECT YMAN_TOKEN
+unset GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_CONFIG GIT_CONFIG_PARAMETERS \
+    GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_DIR GIT_WORK_TREE \
+    GIT_IMPLICIT_WORK_TREE GIT_GRAFT_FILE GIT_INDEX_FILE GIT_NO_REPLACE_OBJECTS \
+    GIT_REPLACE_REF_BASE GIT_PREFIX GIT_SHALLOW_FILE GIT_COMMON_DIR GIT_NAMESPACE \
+    GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_AUTHOR_DATE \
+    GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_COMMITTER_DATE \
+    GIT_DEFAULT_REF_FORMAT
+
 command -v claude >/dev/null || { echo "claude not in PATH" >&2; exit 1; }
 command -v python3 >/dev/null || { echo "python3 not in PATH" >&2; exit 1; }
 
