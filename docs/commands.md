@@ -882,11 +882,20 @@ everything up to the next such line, with blank lines at either end dropped.
 Inside a fenced block — opened by a line starting, after any indentation, with
 three or more backticks or `~` (a backtick run whose info string holds a
 backtick is text, as in CommonMark; unlike CommonMark, four or more spaces of
-indentation do not make it indented code, a deliberate simplification), closed only by a run of the same character at
-least as long with nothing after it — a `# ` line is body text, and
-`##` and deeper headings are always body text. CRLF reads like LF. The whole
-file is read and parsed before the first id is minted, and these refuse it,
-`<source>` being the path or `stdin`:
+indentation do not make it indented code, a deliberate simplification), or by
+such a line after one or more list markers, closed only by a run of the same
+character at least as long with nothing after it — a `# ` line is body text,
+and `##` and deeper headings are always body text. A list marker is `-`, `+`,
+`*`, or one to nine digits and `.` or `)`, each followed by a space or tab.
+Markers may be nested and indented any amount. A task box `- [ ] `, a quote
+`> `, ten digits, or a marker with no space after it are not markers. A block
+opened on a list item ends at the first line that is not blank, is indented no
+deeper than the item's first marker, and is not the closing fence (a tab
+reaches the next multiple of four); a line between the marker and the text of
+the item still belongs to the block, and the closing fence may have any
+indentation. CRLF
+reads like LF. The whole file is read and parsed before the first id is
+minted, and these refuse it, `<source>` being the path or `stdin`:
 
 - `<source>: line <n>: text before the first "# " heading` — anything but
   blank lines above the first heading;
@@ -909,7 +918,9 @@ In cloud mode `add` sends one `POST /api/tasks/create` with `project` and the ta
 `POST /api/tasks/create-from-sections` with `project` and `sections` among them, and prints one
 `added <id>  <dir>` line per created task from the answer, so the id is final at
 once; a `--sections` file creates all of its tasks in that one request or none of
-them. The checks that need no project config — title, tags, links,
+them. The server splits a `--sections` file by its own rules; a server that
+predates the list-item fence fix does not know a code block opened on a list
+item. The checks that need no project config — title, tags, links,
 assignee, related ids and the whole `--sections` file — run before the
 request, with the messages above; the status, whether `--waits-on` has a
 blocked role, and the ids `--relate`/`--waits-on` name the server answers.
@@ -1158,7 +1169,13 @@ report and the exit code stays 0: the change is already committed.
 - Otherwise, a task in status `blocked` whose `related` carries a closed id,
   and which now relates to nothing open except epics, gets
   `note: <id> no longer waits on anything open: yman move <id> <default
-  status>`, one per task in id order. Nothing is moved.
+  status>`, one per task in id order. Nothing is moved. A task that also
+  relates to a task folder that does not load and is not under a closed status
+  directory gets no note: the close prints
+  `warning: skipped N unreadable task folder(s): <rels>` naming that folder
+  instead, before the notes, sorted and deduplicated across the call. A broken
+  folder under a closed status directory such as `done/` counts as closed, so
+  it holds nothing back.
 
 A follow-up that relates to an ordinary task is not a step and is never
 reported. A `set` that changes nothing, or that leaves the task closed,
@@ -1235,6 +1252,17 @@ drop. A folder that does not load cannot be rewritten, so it is reported with
 the same `warning: skipped N unreadable task folder(s): …` the listing prints —
 a reference inside one survives the removal.
 
+`git rm` removes only what git tracks, so an ignored file (`.t.md.swp`) or an
+untracked one (a note in `f/`) keeps the task folder on disk after the task is
+gone. yman removes an empty `f/` and the emptied folder, and when anything else
+is left it prints
+`warning: <rel> still holds what git does not track, so yman ls lists it as
+broken; move out what you need and delete <rel> before the next yman sync`.
+The leftover's files are untouched — they can hold unsaved text — and the
+folder is not counted as unreadable in the skipped warning. `ls` lists it as
+broken until the person deletes the folder; a file that is not ignored would be
+committed by the next `sync`.
+
 Removing an open task that is not an epic frees its waiters the way
 closing it would: after `removed <id>`, a task in status `blocked` that lost
 the reference and now relates to nothing open except epics gets
@@ -1242,7 +1270,9 @@ the reference and now relates to nothing open except epics gets
 (see "What a close changed" under `set`). Nothing is moved. Removing a closed
 task or an epic frees nothing, as closing one does not. As with a close, if the
 tasks cannot be read back the same warning replaces the note and the exit code
-stays 0.
+stays 0. A waiter that also relates to a broken folder that may be open gets
+no note: `rm` has already printed its `warning: skipped` line naming every
+broken folder.
 
 In cloud mode `rm` sends one `POST /api/tasks/delete` with `{task, project}`; the answer's
 notes print on stderr as `<level>: <message>`, before `removed <id>`, as in git

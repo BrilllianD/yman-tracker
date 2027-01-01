@@ -20,10 +20,11 @@ pub fn run(ctx: &mut Context, a: RmArgs) -> Result<()> {
     // a reference that still names it must never be two states of the
     // repository anyone can observe.
     ctx.wt.ok(&["rm", "-rq", "--", &t.rel()])?;
-    let (dropped, waiters, skipped) = drop_related(ctx, &id)?;
+    let (dropped, waiters, skipped) = drop_related(ctx, &t)?;
     ctx.wt
         .commit(&format!("task({id}): remove \"{}\"", quote_title(&t.title)))?;
     super::warn_skipped(&skipped);
+    warn_leftover(&t);
     if dropped > 0 {
         eprintln!("note: dropped {dropped} reference(s) to {id}");
     }
@@ -36,26 +37,47 @@ pub fn run(ctx: &mut Context, a: RmArgs) -> Result<()> {
     Ok(())
 }
 
-/// Drop every `related:` entry naming `id`, staged for the caller's commit.
+/// `git rm` deletes only what git tracks, so an ignored `*.swp` or an
+/// untracked file in `f/` keeps the task folder alive after the task is gone.
+/// Remove the empty directories git leaves behind, then name what stays: a
+/// file the person put there can hold unsaved text, so it is not ours to
+/// delete, and the next `ls` shows the folder as broken.
+fn warn_leftover(gone: &task::Task) {
+    for d in [gone.files_dir(), gone.dir()] {
+        let _ = std::fs::remove_dir(d);
+    }
+    if gone.dir().symlink_metadata().is_ok() {
+        let rel = gone.rel();
+        eprintln!(
+            "warning: {rel} still holds what git does not track, so yman ls lists it as broken; \
+             move out what you need and delete {rel} before the next yman sync"
+        );
+    }
+}
+
+/// Drop every `related:` entry naming `gone`, staged for the caller's commit.
 /// Returns how many references went, the tasks that lost one, and the
 /// folders that could not be read — rewriting one would mean parsing what we
-/// already failed to parse.
-fn drop_related(ctx: &Context, id: &str) -> Result<(usize, Vec<String>, Vec<String>)> {
+/// already failed to parse. The removed task's own leftover folder is not
+/// reported: `warn_leftover` names it.
+fn drop_related(ctx: &Context, gone: &task::Task) -> Result<(usize, Vec<String>, Vec<String>)> {
     let mut dropped = 0;
     let mut waiters: Vec<String> = Vec::new();
     let mut skipped: Vec<String> = Vec::new();
     for entry in task::list(&ctx.ydir)? {
         let mut t = match entry {
             task::Entry::Task(t) => t,
+            broken if broken.rel() == gone.rel() => continue,
             broken => {
                 skipped.push(broken.rel());
                 continue;
             }
         };
         // The task on its way out is about to be `git rm`'d wholesale.
-        if t.id() == id {
+        if t.id() == gone.id() {
             continue;
         }
+        let id = gone.id();
         let before = t.meta.related.len();
         t.meta.related.retain(|r| r != id);
         if t.meta.related.len() == before {

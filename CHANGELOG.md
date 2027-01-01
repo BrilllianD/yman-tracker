@@ -15,6 +15,18 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Fixed
 
+- An id that was added and removed on one side of a sync merge is no longer
+  given out again, in either clone; the scan sees the whole history and still
+  runs as one `git log`.
+- `add --sections` reads a code block opened on a list item as a code block,
+  ending it with its item so no later heading is swallowed; git mode gets the
+  full fix, and cloud mode needs a server that has it too.
+- `yman rm` names an ignored or untracked leftover that keeps the task folder
+  on disk instead of counting it as unreadable, and leaves its files alone.
+- A close no longer prints the "no longer waits" note for a waiting task that
+  also relates to a task folder that does not load and is not under a closed
+  status directory; it warns about the broken folder instead, and `rm` frees no
+  such waiter.
 - A read command or `yman refresh` no longer moves `.yman` while another yman
   command in the same clone is writing, which could revert a change from
   another clone; `yman refresh` says that it skipped.
