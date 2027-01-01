@@ -22,3 +22,11 @@ why: a check without the refresh would miss tasks that are fetched but not fast-
 evidence: measured: in a prototype, comment 1 with its folder moved by a lock holder fails without the second check and passes with it
 result: open
 
+## 2027-01-01T19:59:19Z — Bronnikov Aleksandr
+
+phase: -
+decision: Input is read by a function that has no Context and puts the text into the command's own arguments
+why: it cannot touch .yman without the lock, and every body keeps one path: load under the lock, then write
+evidence: measured: the prototype passes the cli and cloud suites with three old add -e tests adjusted
+result: open
+
