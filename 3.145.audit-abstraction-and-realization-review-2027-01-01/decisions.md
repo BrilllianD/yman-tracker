@@ -62,3 +62,11 @@ why: a warning would come too late, because the tombstone sends every old clone 
 evidence: inferred: src/cloud/retire.rs checks only the form of moved_to and the key
 result: open
 
+## 2027-01-01T18:17:04Z — Bronnikov Aleksandr
+
+phase: -
+decision: The stub server is strict by default, with two explicit opt-outs per test
+why: an opt-in check would be forgotten in new tests, which is the finding of #162
+evidence: inferred: tests/common/stub.rs matches by method and path only
+result: open
+
