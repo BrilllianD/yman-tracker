@@ -1,0 +1,6 @@
+# The evals and the synthetic project can write to a real server
+
+🔴 The evals and the synthetic project can write to the user's real server. None of the four scripts unsets `YMAN_URL`, `YMAN_PROJECT` and `YMAN_TOKEN`. When the first two are exported in the shell, `yman init --offline` in `fixture.sh:31` goes to the server target, because the mode is chosen before any repository is looked for and `--offline` conflicts only with `--cloud`. That `init` only reads and prints, so the script goes on and every later command talks to the real project: three `add` calls create tasks there, and the `delete-task` case tells the agent to remove task 2, which is a real task. The evals keep the real HOME, so a stored token is enough; `scripts/synthetic-project.sh` pins HOME and needs `YMAN_TOKEN` too. Inherited `GIT_*` variables are not cleared either. `scrubbed_env_and_script_unsets_cover_leaky_env` (tests/cli.rs:13726) checks two scripts and only `GIT_*` names.
+
+- Where: skills/yman/evals/fixture.sh:31, skills/yman/evals/run.sh:97-118, skills/yman/evals/selftest.sh:27-41, scripts/synthetic-project.sh:126; cause at src/cloud/mod.rs:228-246
+- Done when: that test covers the four scripts and all `YMAN_*` names, and the scripts work with `YMAN_URL=http://127.0.0.1:1 YMAN_PROJECT=X` set.
