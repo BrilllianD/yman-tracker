@@ -54,3 +54,11 @@ why: a refused connection cannot have applied anything, so the text would be fal
 evidence: inferred: failure paths in src/cloud/client.rs and docs/api.md section 4 of the server
 result: open
 
+## 2027-01-01T18:17:04Z — Bronnikov Aleksandr
+
+phase: -
+decision: retire refuses before the push when moved_to names another address than the one given
+why: a warning would come too late, because the tombstone sends every old clone to that address
+evidence: inferred: src/cloud/retire.rs checks only the form of moved_to and the key
+result: open
+
