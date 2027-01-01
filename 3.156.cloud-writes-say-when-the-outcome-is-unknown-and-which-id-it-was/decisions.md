@@ -22,3 +22,11 @@ why: the write was applied; exit 1 invites a rerun
 evidence: inferred: done-when of #156 and constraint C10
 result: open
 
+## 2027-01-01T20:54:57Z — Bronnikov Aleksandr
+
+phase: -
+decision: The failing id of a bulk comes from its position in the request, not from failed.task
+why: works with a server that omits the field; the change lines already rely on the position
+evidence: inferred: api.md section 8.4 and verbs.rs
+result: open
+
