@@ -22,3 +22,11 @@ why: The report then names the rule and not the failures that would follow from 
 evidence: inferred: from the order of a test, its own assertions run before the drop
 result: open
 
+## 2027-01-01T21:11:44Z — Bronnikov Aleksandr
+
+phase: -
+decision: The repeated feed cursor is refused in src/cloud/log.rs in S11: next >= before is an unexpected answer
+why: Without it the test has no end to check; #175 item 12 asks for the same. A cursor that goes down but is not the last seq stays accepted, existing fixtures use one
+evidence: measured: prototype; the new test fails on 5884624 and passes with the guard
+result: open
+
