@@ -9,10 +9,13 @@ release 0.17.0 at the end; each slice merges into `main` on green gates.
   S9 #162 (strict stub) #155; S10 #156; S11 #157 #162; S12 #163; S13 #161; S14 #165 #166; release.
 - The outline splits these into 26 parts (S2a-c, S5a-b, ...); the run index holds the status of each.
 - #167-#179 (minor findings, filed later under #145) are outside this run, so #145 stays open after it.
-- Merged: S1 (`4c474fe`), S2a (`cda3450`), S9a (`2dbc5b9`), S8a (`5884624`, #159 closed).
-- Now: no branch is open. S9b (#155, token bound to an address) and S11 (#157, rest of #162) are being planned.
-- Planned, waiting for the owner's answer on sixteen visible-behaviour points: S1b, S2b, S3, S5a, S7, S8b, S10a.
-  The points: `/mem/projects/yman/runs/2027-01-01-audit145-owner-questions.md`.
+- Merged: S1 (`4c474fe`), S2a (`cda3450`), S9a (`2dbc5b9`), S8a (`5884624`, #159 closed),
+  S12a (`cea7deb`, first part of #163).
+- Now: `fix/audit145-s9b-token` is open. Its task 2 (`6d1be3a`, the stub checks uploads) is done and `main` is merged in;
+  task 1 (#155) waits for the owner, then `implementer-claude` writes it and the whole slice is reviewed.
+- All code waits for the owner's answer on twenty-three visible-behaviour points. Plans ready: S1b, S2b, S3, S5a, S7,
+  S8b, S9b task 1, S10a, S11. The points: `/mem/projects/yman/runs/2027-01-01-audit145-owner-questions.md`.
+- S12b is mapped and planned only after S9b and S10a are merged.
 
 ## Next after the epic
 1. #125 and #126 were the client checks against a local server; then #119 and #122 (wait for the server
