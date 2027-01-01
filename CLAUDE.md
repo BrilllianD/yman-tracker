@@ -65,6 +65,9 @@ past it, bump it in its own `ci:` commit that also fixes any new clippy lints.
   inherited `GIT_*` variable. Add scenarios there rather than reaching for a
   live repo. Cloud scenarios live in `tests/cloud.rs` and talk only to the stub
   in `tests/common/stub.rs`, a `std::net` server bound to `127.0.0.1:0`.
+  The stub fails a test on drop for a request outside the server's
+  `docs/api.md` or an exchange nobody asked for, with `allow_bad_requests()`
+  and `allow_unused()` as the opt-outs.
   `Fx::sandbox` also removes the proxy variables (`PROXY_ENV`), so no request
   can leave the machine.
 
