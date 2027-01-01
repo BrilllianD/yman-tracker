@@ -15,19 +15,17 @@ use crate::errors::NotFound;
 use anyhow::Result;
 
 pub(super) fn run(target: &Target, a: RmArgs) -> Result<()> {
-    if a.id.is_empty() {
-        return Err(NotFound::new(format!("task {} not found", a.id)).into());
+    let RmArgs { id, force } = a;
+    if id.is_empty() {
+        return Err(NotFound::new(format!("task {} not found", id)).into());
     }
     let client = Client::new(target)?;
-    if !a.force {
-        let detail: wire::Detail = client.read_task("/tasks/get", &a.id, &[])?;
+    if !force {
+        let detail: wire::Detail = client.read_task("/tasks/get", &id, &[])?;
         let shown = wire::display_id(&target.project, &detail.project_key, &detail.local_id);
-        if let Some(note) = wire::moved_note(
-            &a.id,
-            &target.project,
-            &detail.project_key,
-            &detail.local_id,
-        ) {
+        if let Some(note) =
+            wire::moved_note(&id, &target.project, &detail.project_key, &detail.local_id)
+        {
             eprintln!("{note}");
         }
         commands::confirm_remove(&prompt(&shown, &detail.title))?;
@@ -35,13 +33,13 @@ pub(super) fn run(target: &Target, a: RmArgs) -> Result<()> {
     let answer: wire::Removed = client.send(
         "/tasks/delete",
         &wire::OnTask {
-            task: &a.id,
+            task: &id,
             project: &target.project,
             body: serde_json::Map::new(),
         },
     )?;
     wire::print_notes(&answer.notes);
-    println!("removed {}", a.id);
+    println!("removed {}", id);
     Ok(())
 }
 

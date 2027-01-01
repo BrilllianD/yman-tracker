@@ -11,15 +11,24 @@ use anyhow::Result;
 use serde::de::IgnoredAny;
 
 pub(super) fn run(target: &Target, a: DecideArgs) -> Result<()> {
-    if a.id.is_empty() {
-        return Err(NotFound::new(format!("task {} not found", a.id)).into());
+    // `checked` reads every field but the id.
+    let DecideArgs {
+        id,
+        message: _,
+        why: _,
+        evidence: _,
+        phase: _,
+        result: _,
+    } = &a;
+    if id.is_empty() {
+        return Err(NotFound::new(format!("task {} not found", id)).into());
     }
     let fields = checked(&a)?;
     let client = Client::new(target)?;
     let _: IgnoredAny = client.send(
         "/tasks/decisions/create",
         &wire::OnTask {
-            task: &a.id,
+            task: id,
             project: &target.project,
             body: wire::NewDecision {
                 decision: fields.decision,
@@ -31,6 +40,6 @@ pub(super) fn run(target: &Target, a: DecideArgs) -> Result<()> {
             },
         },
     )?;
-    println!("decided on {}", a.id);
+    println!("decided on {}", id);
     Ok(())
 }

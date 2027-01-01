@@ -61,7 +61,9 @@ mod verbs;
 #[cfg(feature = "cloud")]
 mod wire;
 
-use crate::cli::Cmd;
+use crate::cli::{Cmd, RefreshArgs};
+#[cfg(feature = "cloud")]
+use crate::cli::{HooksAction, HooksArgs, IdArgs, SyncArgs};
 use anyhow::{Result, anyhow, bail};
 use std::path::{Path, PathBuf};
 
@@ -438,20 +440,22 @@ fn hide_refused(message: &str) -> String {
 }
 
 /// Answer every cloud command. The table is exhaustive on purpose: a new
-/// command must decide what cloud mode does with it (cloud §9.2 rule 4).
+/// command must decide what cloud mode does with it (cloud §9.2 rule 4). Each
+/// command takes its arguments apart with a pattern that names every field;
+/// `cloud_decides_about_every_flag` in `tests/cloud.rs` checks it.
 pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
-    let quiet = matches!(&cmd, Cmd::Refresh(a) if a.quiet);
+    let quiet = matches!(&cmd, Cmd::Refresh(RefreshArgs { quiet: true }));
     if target.leftover && !quiet {
         eprintln!("{LEFTOVER}");
     }
     match cmd {
-        Cmd::Refresh(a) if a.quiet => Ok(()),
+        Cmd::Refresh(RefreshArgs { quiet: true }) => Ok(()),
         Cmd::Retire(_) => unreachable!("main answers retire before detection"),
         Cmd::Guide | Cmd::Completions(_) | Cmd::Man(_) | Cmd::MergeDriver(_) => {
             unreachable!("main answers documentation commands and merge-driver before detection")
         }
         #[cfg(feature = "cloud")]
-        Cmd::Init(_) => init::run(target),
+        Cmd::Init(a) => init::run(target, a),
         #[cfg(not(feature = "cloud"))]
         Cmd::Init(_) => Err(refuse(target, "init")),
         #[cfg(feature = "cloud")]
@@ -535,7 +539,7 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         #[cfg(not(feature = "cloud"))]
         Cmd::Decisions(_) => Err(refuse(target, "decisions")),
         #[cfg(feature = "cloud")]
-        Cmd::Path(a) => Err(path(target, &a.id)),
+        Cmd::Path(IdArgs { id }) => Err(path(target, &id)),
         #[cfg(not(feature = "cloud"))]
         Cmd::Path(_) => Err(refuse(target, "path")),
         #[cfg(feature = "cloud")]
@@ -563,7 +567,7 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
         #[cfg(not(feature = "cloud"))]
         Cmd::Inbox(_) => Err(refuse(target, "inbox")),
         #[cfg(feature = "cloud")]
-        Cmd::Refresh(_) => refresh_note(),
+        Cmd::Refresh(RefreshArgs { quiet: false }) => refresh_note(),
         #[cfg(not(feature = "cloud"))]
         Cmd::Refresh(_) => Err(refuse(target, "refresh")),
         #[cfg(feature = "cloud")]
@@ -585,8 +589,14 @@ pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
 /// nothing to finish; the other syncs report the no-op summary git mode would
 /// print after an empty round.
 #[cfg(feature = "cloud")]
-fn sync(target: &Target, a: crate::cli::SyncArgs) -> Result<()> {
-    if a.cont || a.abort {
+fn sync(target: &Target, a: SyncArgs) -> Result<()> {
+    // Nothing is ever pushed, so `--no-push` asks for what happens anyway.
+    let SyncArgs {
+        cont,
+        abort,
+        no_push: _,
+    } = a;
+    if cont || abort {
         bail!("no merge in progress");
     }
     println!(
@@ -607,13 +617,14 @@ fn refresh_note() -> Result<()> {
 /// `hooks status` reports that git hooks are not used; installing or removing
 /// one is a refusal.
 #[cfg(feature = "cloud")]
-fn hooks(a: crate::cli::HooksArgs) -> Result<()> {
-    match a.action {
-        crate::cli::HooksAction::Status => {
+fn hooks(a: HooksArgs) -> Result<()> {
+    let HooksArgs { action } = a;
+    match action {
+        HooksAction::Status => {
             println!("hooks: not used (cloud mode)");
             Ok(())
         }
-        crate::cli::HooksAction::Install | crate::cli::HooksAction::Remove => {
+        HooksAction::Install | HooksAction::Remove => {
             Err(anyhow!("hooks are not used in cloud mode"))
         }
     }

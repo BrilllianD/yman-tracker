@@ -15,13 +15,20 @@ use crate::commands::plan;
 use anyhow::Result;
 
 pub fn run(target: &Target, a: PlanArgs) -> Result<()> {
-    let query = wire::common_query(a.all, a.limit, a.long);
+    let PlanArgs {
+        id,
+        all,
+        limit,
+        long,
+        json,
+    } = a;
+    let query = wire::common_query(all, limit, long);
 
     let client = Client::new(target)?;
-    let answer: wire::Plan = client.read_task("/tasks/plan", &a.id, &query)?;
+    let answer: wire::Plan = client.read_task("/tasks/plan", &id, &query)?;
 
     if let Some(note) = wire::moved_note(
-        &a.id,
+        &id,
         &target.project,
         &answer.task.project_key,
         &answer.task.local_id,
@@ -45,10 +52,10 @@ pub fn run(target: &Target, a: PlanArgs) -> Result<()> {
         .collect();
     let head = answer.task.view(&target.project, &target.url);
 
-    if a.json {
-        plan::print_json(&head, &counts, &steps, a.long);
+    if json {
+        plan::print_json(&head, &counts, &steps, long);
     } else {
-        plan::print_text(&head, &counts, total, &steps, a.long);
+        plan::print_text(&head, &counts, total, &steps, long);
     }
     Ok(())
 }

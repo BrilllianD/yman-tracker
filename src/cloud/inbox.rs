@@ -9,7 +9,7 @@
 //! promise). A shape this yman does not know is the client's `unexpected
 //! answer` line, built here for the parts serde cannot check.
 
-use crate::cli::{InboxAction, InboxArgs};
+use crate::cli::{InboxAction, InboxArgs, InboxReadArgs};
 use crate::cloud::Target;
 use crate::cloud::client::Client;
 use crate::json;
@@ -58,10 +58,16 @@ struct ReadAnswer {
 }
 
 pub(super) fn run(target: &Target, a: InboxArgs) -> Result<()> {
-    match a.action {
+    let InboxArgs {
+        action,
+        all,
+        number,
+        json,
+    } = a;
+    match action {
         None => {
             let client = Client::new(target)?;
-            let page: Page = client.read("/inbox/list", &query(&a))?;
+            let page: Page = client.read("/inbox/list", &query(all, number))?;
             // Both forms build the lines first, so a page with an item this
             // yman cannot render prints nothing.
             let lines = page
@@ -70,7 +76,7 @@ pub(super) fn run(target: &Target, a: InboxArgs) -> Result<()> {
                 .map(line)
                 .collect::<Option<Vec<String>>>()
                 .ok_or_else(|| unexpected(target))?;
-            if a.json {
+            if json {
                 println!("{}", page_json(&page));
             } else {
                 for line in lines {
@@ -79,10 +85,10 @@ pub(super) fn run(target: &Target, a: InboxArgs) -> Result<()> {
             }
             Ok(())
         }
-        Some(InboxAction::Read(r)) => {
+        Some(InboxAction::Read(InboxReadArgs { ids, all })) => {
             let body = ReadBody {
-                ids: if r.all { None } else { Some(r.ids) },
-                all: if r.all { Some(true) } else { None },
+                ids: if all { None } else { Some(ids) },
+                all: if all { Some(true) } else { None },
             };
             let client = Client::new(target)?;
             let answer: ReadAnswer = client.send("/inbox/mark-read", &body)?;
@@ -94,12 +100,12 @@ pub(super) fn run(target: &Target, a: InboxArgs) -> Result<()> {
 
 /// The listing query in the order the server documents it: `unread` first,
 /// `limit` second, each only when it applies.
-fn query(a: &InboxArgs) -> Vec<(&'static str, String)> {
+fn query(all: bool, number: Option<u32>) -> Vec<(&'static str, String)> {
     let mut query = Vec::new();
-    if !a.all {
+    if !all {
         query.push(("unread", "true".to_string()));
     }
-    if let Some(n) = a.number {
+    if let Some(n) = number {
         query.push(("limit", n.to_string()));
     }
     query
@@ -189,15 +195,6 @@ fn unexpected(target: &Target) -> anyhow::Error {
 mod tests {
     use super::*;
 
-    fn args(all: bool, number: Option<u32>) -> InboxArgs {
-        InboxArgs {
-            action: None,
-            all,
-            number,
-            json: false,
-        }
-    }
-
     fn item() -> Item {
         Item {
             id: "n1".to_string(),
@@ -213,25 +210,25 @@ mod tests {
 
     #[test]
     fn query_asks_for_unread_by_default() {
-        assert_eq!(query(&args(false, None)), [("unread", "true".to_string())]);
+        assert_eq!(query(false, None), [("unread", "true".to_string())]);
     }
 
     #[test]
     fn query_leaves_unread_out_under_all() {
-        assert!(query(&args(true, None)).is_empty());
+        assert!(query(true, None).is_empty());
     }
 
     #[test]
     fn query_passes_the_limit() {
         assert_eq!(
-            query(&args(false, Some(5))),
+            query(false, Some(5)),
             [("unread", "true".to_string()), ("limit", "5".to_string())]
         );
     }
 
     #[test]
     fn query_passes_both_under_all() {
-        assert_eq!(query(&args(true, Some(5))), [("limit", "5".to_string())]);
+        assert_eq!(query(true, Some(5)), [("limit", "5".to_string())]);
     }
 
     #[test]

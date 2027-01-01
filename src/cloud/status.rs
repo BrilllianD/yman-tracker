@@ -67,9 +67,10 @@ pub(super) fn snapshot(target: &Target) -> Result<Snapshot> {
 }
 
 pub fn run(target: &Target, a: StatusArgs) -> Result<()> {
+    let StatusArgs { json: as_json } = a;
     let s = snapshot(target)?;
     let report = build(&target.url, s.meta, s.me, s.project, s.counts);
-    if a.json {
+    if as_json {
         println!("{}", json(&report));
     } else {
         print!("{}", text(&report));
