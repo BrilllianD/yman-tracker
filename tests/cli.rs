@@ -13814,6 +13814,7 @@ fn scrubbed_env_and_script_unsets_cover_leaky_env() {
             .flat_map(|(line, l)| {
                 l.split_whitespace()
                     .skip(1)
+                    .take_while(|name| !name.starts_with('#'))
                     .map(move |name| (line, name.to_string()))
                     .collect::<Vec<_>>()
             })
@@ -13822,6 +13823,7 @@ fn scrubbed_env_and_script_unsets_cover_leaky_env() {
 
     let leaky = leaky_env();
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let evals_present = root.join("skills/yman/evals").is_dir();
     for name in &leaky {
         assert!(
             common::SCRUBBED_ENV.contains(&name.as_str()),
@@ -13829,6 +13831,9 @@ fn scrubbed_env_and_script_unsets_cover_leaky_env() {
         );
     }
     for (path, first_call, starts_yman) in ISOLATED_SCRIPTS {
+        if !evals_present && path.starts_with("skills/yman/evals/") {
+            continue;
+        }
         let script = std::fs::read_to_string(root.join(path))
             .unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
         let names = unset_names(&script);
@@ -13894,7 +13899,8 @@ fn every_script_is_isolated_or_known_to_need_nothing() {
         ),
         (
             "scripts/package.sh",
-            "runs only `yman completions`, answered before a backend is chosen",
+            "runs `yman completions` and `yman man`, answered before a backend is chosen, \
+             and `git log -1` in the repository for the tarball time",
         ),
         ("skills/yman/evals/lib.sh", "sourced by a cleaned runner"),
         (
@@ -13908,13 +13914,16 @@ fn every_script_is_isolated_or_known_to_need_nothing() {
     ];
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let evals_present = root.join("skills/yman/evals").is_dir();
     let mut found = Vec::new();
     walk(&root.join("scripts"), root, &mut found);
-    walk(&root.join("skills/yman/evals"), root, &mut found);
-    assert!(
-        found.iter().any(|p| p == "skills/yman/evals/fixture.sh"),
-        "walk found no eval scripts: {found:?}"
-    );
+    if evals_present {
+        walk(&root.join("skills/yman/evals"), root, &mut found);
+        assert!(
+            found.iter().any(|p| p == "skills/yman/evals/fixture.sh"),
+            "walk found no eval scripts: {found:?}"
+        );
+    }
 
     let isolated: Vec<&str> = ISOLATED_SCRIPTS.iter().map(|(p, _, _)| *p).collect();
     for script in &found {
@@ -13940,12 +13949,18 @@ fn every_script_is_isolated_or_known_to_need_nothing() {
         }
     }
     for (path, _, _) in ISOLATED_SCRIPTS {
+        if !evals_present && path.starts_with("skills/yman/evals/") {
+            continue;
+        }
         assert!(
             root.join(path).is_file(),
             "ISOLATED_SCRIPTS lists a missing script: {path}"
         );
     }
     for (path, _) in EXEMPT_SCRIPTS {
+        if !evals_present && path.starts_with("skills/yman/evals/") {
+            continue;
+        }
         assert!(
             root.join(path).exists(),
             "EXEMPT_SCRIPTS lists a missing path: {path}"
@@ -14033,16 +14048,23 @@ fn yman_env_lists_every_variable_the_binary_reads() {
 fn evals_ignore_a_server_named_in_the_environment() {
     use std::os::unix::fs::PermissionsExt;
 
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    if !root.join("skills/yman/evals").is_dir() {
+        skip("skills/yman/evals is not present in this source tree");
+        return;
+    }
     let prereqs = std::process::Command::new("bash")
-        .args(["-c", "command -v python3 >/dev/null"])
+        .args([
+            "-c",
+            "command -v python3 >/dev/null && command -v timeout >/dev/null",
+        ])
         .status();
     if !prereqs.is_ok_and(|s| s.success()) {
-        skip("bash or python3 not on PATH");
+        skip("bash, python3 or timeout not on PATH");
         return;
     }
 
     let fx = Fx::new();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let tmp = fx.tmp.path();
     let decoy = tmp.join("decoy");
     let yman_bin = env!("CARGO_BIN_EXE_yman");
@@ -14057,10 +14079,21 @@ fn evals_ignore_a_server_named_in_the_environment() {
         ("YMAN_TOKEN", "dead"),
     ];
 
+    // Inherited `YMAN_*` variables belong to the test harness, not to the
+    // runner; clear them before setting `leak` on the child commands.
+    let scrub_yman = |cmd: &mut std::process::Command| {
+        for (key, _) in std::env::vars_os() {
+            if key.to_str().is_some_and(|k| k.starts_with("YMAN_")) {
+                cmd.env_remove(&key);
+            }
+        }
+    };
+
     let eval_dir = tmp.join("eval");
     std::fs::create_dir_all(&eval_dir).unwrap();
     let mut cmd = std::process::Command::new("bash");
     fx.sandbox(&mut cmd);
+    scrub_yman(&mut cmd);
     cmd.arg(root.join("skills/yman/evals/fixture.sh"))
         .arg(&eval_dir)
         .arg(yman_bin)
@@ -14122,9 +14155,32 @@ fn evals_ignore_a_server_named_in_the_environment() {
         "fake claude must come first on PATH"
     );
 
+    // On a noexec temporary directory PATH lookup can skip an executable
+    // file and reach the real `claude`: prove the fake is what `run.sh` will
+    // start before ever starting it.
+    let mut probe = std::process::Command::new("bash");
+    fx.sandbox(&mut probe);
+    scrub_yman(&mut probe);
+    let probe_out = probe
+        .args(["-c", "command -v claude"])
+        .env("PATH", &path)
+        .output()
+        .unwrap();
+    assert!(
+        probe_out.status.success(),
+        "PATH lookup did not find claude:\n{}",
+        stderr(&probe_out)
+    );
+    assert_eq!(
+        stdout(&probe_out).trim_end(),
+        fake.to_str().unwrap(),
+        "PATH lookup must find the fake claude, not a real one"
+    );
+
     let fake_log = tmp.join("agent-env");
     let mut cmd = std::process::Command::new("bash");
     fx.sandbox(&mut cmd);
+    scrub_yman(&mut cmd);
     cmd.arg(root.join("skills/yman/evals/run.sh"))
         .args(["--case", "delete-task"])
         .env("GIT_DIR", &decoy)
