@@ -88,3 +88,7 @@ State at pause (2026-10-22):
   - `yman plan 86 -a` shows every step done or cancelled.
   - CHANGELOG `[Unreleased]` lists every user-visible fix.
 
+## 2027-01-01T18:04:51Z — claude-code
+
+Superseded by epic #145 (review of 2027-01-01 at 9c65ddc). All steps are closed except #99, which the owner keeps open and separate; it is now related to #145.
+
