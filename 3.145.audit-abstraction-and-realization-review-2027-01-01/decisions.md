@@ -22,3 +22,11 @@ why: edit changes t.md in place inside .yman, so releasing the lock would let a 
 evidence: inferred: src/commands/edit.rs opens t.md itself, while comment -e uses a temp file
 result: open
 
+## 2027-01-01T18:17:04Z — Bronnikov Aleksandr
+
+phase: -
+decision: Saved work goes to refs/yman/backup/<12 hex of the commit>, local only and never deleted by yman
+why: one naming rule serves both the unrelated-history recipe and the recovery of an interrupted sync
+evidence: inferred: both cases need a ref that keeps an unpublished commit reachable
+result: open
+
