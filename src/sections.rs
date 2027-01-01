@@ -17,9 +17,9 @@
 //! line between the marker and the text of the item still belongs to the
 //! block, and the closing fence may have any indentation. The fence line may
 //! also be indented any amount (CommonMark makes four or more spaces indented
-//! code), as before. An unclosed fence is refused rather than swallowing
-//! every later heading. `##` and deeper are body text too — a step's body can
-//! have its own structure.
+//! code), as before. A fence still open at the end of the file is refused
+//! rather than swallowing every later heading. `##` and deeper are body text
+//! too — a step's body can have its own structure.
 
 use anyhow::{Result, bail};
 
@@ -358,6 +358,14 @@ mod tests {
         let got = titles("# A\n   - ```\n\t# x\n\t```\n# B\n");
         assert_eq!(got.len(), 2, "{got:?}");
         assert_eq!(got[0].1, "   - ```\n\t# x\n\t```");
+        assert_eq!(got[1].0, "B");
+
+        // At the item's own depth: a tab behind four spaces is column 4, no
+        // deeper than item 4, so it ends the never-closed block and opens a
+        // section.
+        let got = titles("# A\n    - ```\n\t# B\n");
+        assert_eq!(got.len(), 2, "{got:?}");
+        assert_eq!(got[0], ("A".into(), "    - ```".into()));
         assert_eq!(got[1].0, "B");
 
         // A blank line does not end the item.

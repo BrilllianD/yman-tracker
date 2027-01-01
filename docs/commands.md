@@ -886,13 +886,14 @@ indentation do not make it indented code, a deliberate simplification), or by
 such a line after one or more list markers, closed only by a run of the same
 character at least as long with nothing after it — a `# ` line is body text,
 and `##` and deeper headings are always body text. A list marker is `-`, `+`,
-`*`, or one to nine digits and `.` or `)`, each followed by a space or tab;
-markers may be nested and indented any amount, so a task box `- [ ] `, a quote
-`> `, ten digits, or a marker with no space after it do not count. A block
-opened on a list item ends at the first non-blank line indented no deeper than
-the item's first marker that is not the closing fence (a tab reaches the next
-multiple of four); a line between the marker and the text of the item still
-belongs to the block, and the closing fence may have any indentation. CRLF
+`*`, or one to nine digits and `.` or `)`, each followed by a space or tab.
+Markers may be nested and indented any amount. A task box `- [ ] `, a quote
+`> `, ten digits, or a marker with no space after it are not markers. A block
+opened on a list item ends at the first line that is not blank, is indented no
+deeper than the item's first marker, and is not the closing fence (a tab
+reaches the next multiple of four); a line between the marker and the text of
+the item still belongs to the block, and the closing fence may have any
+indentation. CRLF
 reads like LF. The whole file is read and parsed before the first id is
 minted, and these refuse it, `<source>` being the path or `stdin`:
 

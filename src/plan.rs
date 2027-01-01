@@ -41,14 +41,14 @@ pub fn tasks(ydir: &Path) -> Result<Vec<Task>> {
 }
 
 /// Every task that loads plus every broken folder as `(id, status dir, rel)`,
-/// for a report printed after the change was committed. A failure here is a
-/// warning and `None`: the change is in, and an error exit would tell a script
-/// that retries on failure that it was not.
+/// for a report printed after the change was committed.
 struct Loaded {
     tasks: Vec<Task>,
     broken: Vec<(String, Option<String>, String)>,
 }
 
+/// A failure here is a warning and `None`: the change is in, and an error exit
+/// would tell a script that retries on failure that it was not.
 fn tasks_after_commit(ydir: &Path) -> Option<Loaded> {
     match task::list(ydir) {
         Ok(entries) => {
