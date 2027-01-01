@@ -1,4 +1,4 @@
-# yman-tracker state (2027-01-01)
+# yman-tracker state (2027-01-02)
 
 ## In progress
 Epic #145 (audit of 0.16.0, 21 tasks, #146-#166), approved by the owner on 2027-01-01. 14 slices, one
@@ -9,9 +9,9 @@ release 0.17.0 at the end; each slice merges into `main` on green gates.
   S9 #162 (strict stub) #155; S10 #156; S11 #157 #162; S12 #163; S13 #161; S14 #165 #166; release.
 - The outline splits these into 26 parts (S2a-c, S5a-b, ...); the run index holds the status of each.
 - #167-#179 (minor findings, filed later under #145) are outside this run, so #145 stays open after it.
-- Merged: S1 (`4c474fe`), S2a (`cda3450`), S9a (`2dbc5b9`).
-- Now: S8a (#159) on `fix/audit145-s8a-git-commands`, three tasks in sequence; S8b (#160) is being planned.
-- Planned, waiting for the owner's answer on eleven visible-behaviour points: S1b, S2b, S3, S5a, S7.
+- Merged: S1 (`4c474fe`), S2a (`cda3450`), S9a (`2dbc5b9`), S8a (`5884624`, #159 closed).
+- Now: no branch is open. S9b (#155, token bound to an address) and S11 (#157, rest of #162) are being planned.
+- Planned, waiting for the owner's answer on sixteen visible-behaviour points: S1b, S2b, S3, S5a, S7, S8b, S10a.
   The points: `/mem/projects/yman/runs/2027-01-01-audit145-owner-questions.md`.
 
 ## Next after the epic
