@@ -9,7 +9,10 @@ release 0.17.0 at the end; each slice merges into `main` on green gates.
   S9 #162 (strict stub) #155; S10 #156; S11 #157 #162; S12 #163; S13 #161; S14 #165 #166; release.
 - The outline splits these into 26 parts (S2a-c, S5a-b, ...); the run index holds the status of each.
 - #167-#179 (minor findings, filed later under #145) are outside this run, so #145 stays open after it.
-- Now: S1 on `fix/audit145-s1-guards`, planning.
+- Merged: S1 (`4c474fe`), S2a (`cda3450`), S9a (`2dbc5b9`).
+- Now: S8a (#159) on `fix/audit145-s8a-git-commands`, three tasks in sequence; S8b (#160) is being planned.
+- Planned, waiting for the owner's answer on eleven visible-behaviour points: S1b, S2b, S3, S5a, S7.
+  The points: `/mem/projects/yman/runs/2027-01-01-audit145-owner-questions.md`.
 
 ## Next after the epic
 1. #125 and #126 were the client checks against a local server; then #119 and #122 (wait for the server
@@ -24,8 +27,6 @@ release 0.17.0 at the end; each slice merges into `main` on green gates.
 - #150 is fixed without changing the format of `d.md` or `decisions.md`.
 
 ## Traps
-- Until #152 is merged, do not run the evals or `scripts/synthetic-project.sh` with `YMAN_URL`,
-  `YMAN_PROJECT` or `YMAN_TOKEN` exported: they can write to the real server.
 - Merging a branch that is older than a release can put its changelog bullets into the released section
   without a conflict: compare with the tag.
 - Tests in shell background jobs inherit an ignored SIGINT and two scenarios fail: use
