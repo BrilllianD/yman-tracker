@@ -6,3 +6,11 @@ why: one decision place for all writes, small diff next to S9b
 evidence: measured: scratch prototype, six planted defects turned the outcome table red
 result: open
 
+## 2027-01-01T20:54:56Z — Bronnikov Aleksandr
+
+phase: -
+decision: After a lost first attempt, a 401, 426, 429, key mismatch, 3xx, codeless answer or TLS failure is an unknown outcome (exit 5); any other coded 4xx keeps its own exit code
+why: the server gives those before the key lookup, or they are not its answers; other answers are stored and replayed
+evidence: inferred: server api.md section 4 and idempotency.rs
+result: open
+
