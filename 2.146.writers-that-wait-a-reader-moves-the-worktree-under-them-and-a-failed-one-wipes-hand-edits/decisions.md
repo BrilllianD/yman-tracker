@@ -30,3 +30,11 @@ why: it cannot touch .yman without the lock, and every body keeps one path: load
 evidence: measured: the prototype passes the cli and cloud suites with three old add -e tests adjusted
 result: open
 
+## 2027-01-01T19:59:19Z — Bronnikov Aleksandr
+
+phase: -
+decision: add -e edits a temp file as in cloud mode, and text typed in an editor is kept and named when a later step fails; piped text is not saved
+why: the folder in .yman would need the lock while the editor is open; a producer of piped text can run again, a person's text cannot
+evidence: inferred: cloud add -e and comment -e already work this way with the same helpers
+result: open
+
