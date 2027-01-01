@@ -40,12 +40,33 @@ pub fn tasks(ydir: &Path) -> Result<Vec<Task>> {
         .collect())
 }
 
-/// Every task, for a report printed after the change was committed. A
-/// failure here is a warning and `None`: the change is in, and an error
-/// exit would tell a script that retries on failure that it was not.
-fn tasks_after_commit(ydir: &Path) -> Option<Vec<Task>> {
-    match tasks(ydir) {
-        Ok(t) => Some(t),
+/// Every task that loads plus every broken folder as `(id, status dir, rel)`,
+/// for a report printed after the change was committed. A failure here is a
+/// warning and `None`: the change is in, and an error exit would tell a script
+/// that retries on failure that it was not.
+struct Loaded {
+    tasks: Vec<Task>,
+    broken: Vec<(String, Option<String>, String)>,
+}
+
+fn tasks_after_commit(ydir: &Path) -> Option<Loaded> {
+    match task::list(ydir) {
+        Ok(entries) => {
+            let mut tasks = Vec::new();
+            let mut broken = Vec::new();
+            for entry in entries {
+                match entry {
+                    Entry::Task(t) => tasks.push(t),
+                    entry @ Entry::Broken { .. } => {
+                        let rel = entry.rel();
+                        if let Entry::Broken { id, status_dir, .. } = entry {
+                            broken.push((id, status_dir, rel));
+                        }
+                    }
+                }
+            }
+            Some(Loaded { tasks, broken })
+        }
         Err(err) => {
             eprintln!("warning: committed, but could not read the tasks it affects: {err:#}");
             None
@@ -93,7 +114,9 @@ pub fn waits_on(t: &Task, tasks: &[Task], cfg: &Config) -> Vec<String> {
 /// What closing `closed` changed for everyone else, on stderr. An epic closed
 /// while tasks relating to it are still open gets a warning naming them — the
 /// close stands, it is already committed. Otherwise a blocked task that now
-/// waits on nothing open gets a note naming the command that moves it on.
+/// waits on nothing open gets a note naming the command that moves it on,
+/// unless it relates to a broken folder that is not under a closed status
+/// directory: that folder is named with the skipped warning instead.
 /// Nothing is moved — whether the work can really start is the reader's call.
 /// Closing an epic unblocks nothing: its steps relate to it as a container.
 /// Called once after a whole multi-id verb, so `done 32 33` judges a task
@@ -103,17 +126,19 @@ pub fn report_closed(ctx: &Context, closed: &[String]) {
     if closed.is_empty() {
         return;
     }
-    let Some(tasks) = tasks_after_commit(&ctx.ydir) else {
+    let Some(loaded) = tasks_after_commit(&ctx.ydir) else {
         return;
     };
+    let tasks = &loaded.tasks;
     let cfg = ctx.config();
     let mut free: Vec<&str> = Vec::new();
+    let mut held: Vec<String> = Vec::new();
     for id in closed {
         let Some(x) = tasks.iter().find(|t| t.id() == id) else {
             continue;
         };
         if is_epic(x) {
-            let mut open: Vec<&str> = steps_of(&tasks, id)
+            let mut open: Vec<&str> = steps_of(tasks, id)
                 .into_iter()
                 .filter(|t| !cfg.is_terminal(&t.meta.status))
                 .map(|t| t.id())
@@ -127,12 +152,21 @@ pub fn report_closed(ctx: &Context, closed: &[String]) {
             }
             continue;
         }
-        for t in steps_of(&tasks, id) {
-            if is_free(t, &tasks, cfg) && !free.contains(&t.id()) {
+        for t in steps_of(tasks, id) {
+            if !is_free(t, tasks, cfg) {
+                continue;
+            }
+            let blockers = held_by(t, &loaded.broken, cfg);
+            if blockers.is_empty() {
                 free.push(t.id());
+            } else {
+                held.extend(blockers);
             }
         }
     }
+    held.sort();
+    held.dedup();
+    crate::commands::warn_skipped(&held);
     note_free(cfg, free);
 }
 
@@ -140,23 +174,42 @@ pub fn report_closed(ctx: &Context, closed: &[String]) {
 /// the same reason — a blocked task that waited on it now waits on nothing
 /// open. `waiters` are the tasks whose `related` lost the removed id; the
 /// caller passes none when the removed task was already closed (it blocked
-/// nobody) or an epic (a container, not a blocker), as a close would.
-/// Nothing is moved. A failure to read the tasks back is a warning, never the
-/// exit code.
+/// nobody) or an epic (a container, not a blocker), as a close would. A task
+/// held by a broken folder gets no note: `rm` has already warned about every
+/// broken folder. Nothing is moved. A failure to read the tasks back is a
+/// warning, never the exit code.
 pub fn report_removed(ctx: &Context, waiters: &[String]) {
     if waiters.is_empty() {
         return;
     }
-    let Some(tasks) = tasks_after_commit(&ctx.ydir) else {
+    let Some(loaded) = tasks_after_commit(&ctx.ydir) else {
         return;
     };
+    let tasks = &loaded.tasks;
     let cfg = ctx.config();
     let free: Vec<&str> = tasks
         .iter()
-        .filter(|t| waiters.iter().any(|w| w == t.id()) && is_free(t, &tasks, cfg))
+        .filter(|t| {
+            waiters.iter().any(|w| w == t.id())
+                && is_free(t, tasks, cfg)
+                && held_by(t, &loaded.broken, cfg).is_empty()
+        })
         .map(|t| t.id())
         .collect();
     note_free(cfg, free);
+}
+
+/// The `rel` of every broken folder `t` relates to that is not under a closed
+/// status directory. One under `done/` or `cancelled/` is already closed, so
+/// it blocks nothing and cannot hide the task's release.
+fn held_by(t: &Task, broken: &[(String, Option<String>, String)], cfg: &Config) -> Vec<String> {
+    broken
+        .iter()
+        .filter(|(id, status_dir, _)| {
+            relates_to(t, id) && !status_dir.as_deref().is_some_and(|s| cfg.is_terminal(s))
+        })
+        .map(|(_, _, rel)| rel.clone())
+        .collect()
 }
 
 /// Blocked, and waiting on nothing open any more.
@@ -166,6 +219,7 @@ fn is_free(t: &Task, tasks: &[Task], cfg: &Config) -> bool {
 
 fn note_free(cfg: &Config, mut free: Vec<&str>) {
     free.sort_by(|x, y| task::cmp_id(x, y));
+    free.dedup();
     for id in free {
         eprintln!(
             "note: {id} no longer waits on anything open: yman move {id} {}",

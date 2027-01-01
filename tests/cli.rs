@@ -2146,7 +2146,13 @@ fn a_removed_task_leaving_only_an_ignored_file_syncs() {
     let dir = fx.task_dir(&fx.b, "1");
     let swap = dir.join(".t.md.swp");
     fx.write(&swap, "vim swap\n");
-    fx.yman(&fx.b).args(["rm", "-f", "1"]).assert().success();
+    let out = fx.yman(&fx.b).args(["rm", "-f", "1"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        "warning: 5.1.fix-login still holds what git does not track, so yman ls lists it \
+         as broken; move out what you need and delete 5.1.fix-login before the next yman sync\n"
+    );
     assert!(swap.exists());
     fx.yman(&fx.a)
         .args(["comment", "2", "-m", "still open"])
@@ -6926,6 +6932,52 @@ fn rm_notes_what_the_removal_freed() {
     assert_eq!(stderr(&out), "note: dropped 1 reference(s) to 5\n");
 }
 
+/// `rm` leaves ignored and untracked files where they are and names the
+/// folder that outlives the task instead of counting it as unreadable; an
+/// empty `f/` or nothing extra leaves no folder and no warning.
+#[test]
+fn rm_names_what_it_leaves_behind() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    for title in ["One", "Two", "Three", "Four"] {
+        fx.yman(&fx.a).args(["add", title]).assert().success();
+    }
+    let swap = fx.task_dir(&fx.a, "1").join(".t.md.swp");
+    fx.write(&swap, "unsaved\n");
+    let note = fx.task_dir(&fx.a, "2").join("f/note.txt");
+    fx.write(&note, "keep me\n");
+    let empty_f = fx.task_dir(&fx.a, "3").join("f");
+    std::fs::create_dir_all(&empty_f).unwrap();
+
+    // 4 and 3 leave nothing behind: no warning, no folder.
+    for (id, rel) in [("4", "5.4.four"), ("3", "5.3.three")] {
+        let out = fx.yman(&fx.a).args(["rm", "-f", id]).output().unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(stdout(&out), format!("removed {id}\n"));
+        assert_eq!(stderr(&out), "", "{id}: {}", stderr(&out));
+        assert!(!fx.a.join(".yman").join(rel).exists(), "{rel} stayed");
+    }
+
+    // 1 and 2 keep their untracked file; the warning names the leftover.
+    for (id, rel, path, content) in [
+        ("2", "5.2.two", &note, "keep me\n"),
+        ("1", "5.1.one", &swap, "unsaved\n"),
+    ] {
+        let out = fx.yman(&fx.a).args(["rm", "-f", id]).output().unwrap();
+        assert!(out.status.success(), "{}", stderr(&out));
+        assert_eq!(stdout(&out), format!("removed {id}\n"));
+        let want = format!(
+            "warning: {rel} still holds what git does not track, so yman ls lists it as broken; \
+             move out what you need and delete {rel} before the next yman sync"
+        );
+        let err = stderr(&out);
+        let lines: Vec<&str> = err.lines().filter(|l| l.contains(rel)).collect();
+        assert_eq!(lines, [want.as_str()], "{err}");
+        assert_eq!(fx.read(path), content);
+        assert!(fx.a.join(".yman").join(rel).exists(), "{rel} did not stay");
+    }
+}
+
 #[test]
 fn set_tags_keep_their_order_and_dedupe() {
     let fx = Fx::new();
@@ -11255,6 +11307,62 @@ fn closing_a_blocker_notes_what_it_freed() {
     // Not a transition into a closed status: no report.
     let (out, err) = run(&["move", "8", "done"]);
     assert_eq!((out.as_str(), err.as_str()), ("no changes\n", ""));
+}
+
+/// A broken folder a waiting task relates to holds the "no longer waits" note
+/// back, and the close names that folder instead. A broken folder under a
+/// closed status directory does not hold it back, a broken folder nobody
+/// relates to is not named, and `rm` stays quiet about freeing a waiter held
+/// by a broken folder because it already warned about every broken folder.
+#[test]
+fn a_close_frees_nobody_while_a_blocker_does_not_load() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.v2_config(&fx.a);
+    for args in [
+        &["add", "One"][..],                                         // 1
+        &["add", "Two"][..],                                         // 2
+        &["add", "Three"][..],                                       // 3
+        &["add", "Four", "--waits-on", "1", "--waits-on", "2"][..],  // 4
+        &["add", "Five", "--waits-on", "1", "--waits-on", "3"][..],  // 5
+        &["add", "Six"][..],                                         // 6
+        &["add", "Seven"][..],                                       // 7
+        &["add", "Eight", "--waits-on", "7", "--waits-on", "2"][..], // 8
+    ] {
+        fx.yman(&fx.a).args(args).assert().success();
+    }
+    fx.yman(&fx.a).args(["done", "3"]).assert().success();
+    for id in ["2", "3", "6"] {
+        let meta = fx.task_dir(&fx.a, id).join("m.yml");
+        fx.write(&meta, "status: [\n");
+    }
+
+    let out = fx.yman(&fx.a).args(["done", "1"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err: Vec<&str> = std::str::from_utf8(&out.stderr)
+        .unwrap()
+        .lines()
+        .filter(|l| !l.starts_with("note: task folder is now "))
+        .collect();
+    assert_eq!(
+        err,
+        [
+            "warning: skipped 1 unreadable task folder(s): 5.2.two",
+            "note: 5 no longer waits on anything open: yman move 5 todo",
+        ]
+    );
+
+    let out = fx.yman(&fx.a).args(["rm", "-f", "7"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    let err = stderr(&out);
+    assert!(!err.contains("no longer waits"), "{err}");
+    assert_eq!(
+        err.lines()
+            .filter(|l| l.starts_with("warning: skipped "))
+            .count(),
+        1,
+        "{err}"
+    );
 }
 
 /// Closing a task tagged `epic` while tasks relating to it are still open

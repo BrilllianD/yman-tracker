@@ -388,7 +388,8 @@ Never fatal, always stderr:
 | `warning: <rel>/decisions.md is not valid UTF-8; invalid bytes shown as U+FFFD` | `decisions` or `show` read a `decisions.md` with invalid bytes; the decisions in it are still shown and counted |
 | `warning: cannot read <rel>/decisions.md: <why>` | `decisions` or `show` could not read a `decisions.md` that exists; it counts as no decisions |
 | `warning: skipped <n> unreadable chunk(s) in <rel>/decisions.md` | `decisions` or `show` found chunks of a `decisions.md` that are not decisions; they are skipped, not counted |
-| `warning: skipped N unreadable task folder(s): <rels>` | `tags`, `tags rename`, `tags rm` and `rm` walking every task |
+| `warning: skipped N unreadable task folder(s): <rels>` | `tags`, `tags rename`, `tags rm` and `rm` walking every task; also a close whose `blocked` task would otherwise be freed but relates to a broken folder that is not under a closed status directory |
+| `warning: <rel> still holds what git does not track, so yman ls lists it as broken; move out what you need and delete <rel> before the next yman sync` | `rm` removed the task but ignored or untracked files kept its folder; they stay, an empty `f/` and folder are removed, and `ls` lists it as broken |
 | `warning: <path> not moved; <dest> already exists` | `sync` rejoining a split folder found the same file on both sides; the merge stops with `task <id> is split` (exit 3) |
 | `note: no project state yet; write one with yman state set -m <text>` | bare `state` found no `.yman/state.md` |
 | `note: added remote "origin" -> <url>` | `init --remote` created the remote |
@@ -404,7 +405,7 @@ Never fatal, always stderr:
 | `note: dropped N reference(s) to <id>` | `rm` cleared the removed task out of other tasks' `related` |
 | `note: task <id> was closed to two different statuses; keep one of <relA>, <relB>` | a merge moved one task into two different closed-status directories |
 | `note: task folder is now <rel>` | a status change moved the folder into or out of a status directory |
-| `note: <id> no longer waits on anything open: yman move <id> <default status>` | a close (`done`, `cancel`, `move`/`set --status` into a terminal status), or `rm` of an open task that is not an epic, left a `blocked` task relating to it with nothing open to wait on; nothing is moved |
+| `note: <id> no longer waits on anything open: yman move <id> <default status>` | a close (`done`, `cancel`, `move`/`set --status` into a terminal status), or `rm` of an open task that is not an epic, left a `blocked` task relating to it with nothing open to wait on; nothing is moved; a task folder that does not load and is not under a closed status directory holds the note back |
 | `warning: committed, but could not read the tasks it affects: <why>` | `rm`, `set` or a status verb committed, then could not read the tasks back for its report; exit 0 |
 
 ## Deliberate non-errors

@@ -15,6 +15,8 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Fixed
 
+- `yman rm` names an ignored or untracked leftover that keeps the task folder on disk instead of counting it as unreadable, and leaves its files alone.
+- A close no longer prints the "no longer waits" note for a waiting task that also relates to a task folder that does not load and is not under a closed status directory; it warns about the broken folder instead, and `rm` frees no such waiter.
 - A read command or `yman refresh` no longer moves `.yman` while another yman
   command in the same clone is writing, which could revert a change from
   another clone; `yman refresh` says that it skipped.

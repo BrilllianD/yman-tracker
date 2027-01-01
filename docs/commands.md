@@ -1158,7 +1158,13 @@ report and the exit code stays 0: the change is already committed.
 - Otherwise, a task in status `blocked` whose `related` carries a closed id,
   and which now relates to nothing open except epics, gets
   `note: <id> no longer waits on anything open: yman move <id> <default
-  status>`, one per task in id order. Nothing is moved.
+  status>`, one per task in id order. Nothing is moved. A task that also
+  relates to a task folder that does not load and is not under a closed status
+  directory gets no note: the close prints
+  `warning: skipped N unreadable task folder(s): <rels>` naming that folder
+  instead, before the notes, sorted and deduplicated across the call. A broken
+  folder under a closed status directory such as `done/` counts as closed, so
+  it holds nothing back.
 
 A follow-up that relates to an ordinary task is not a step and is never
 reported. A `set` that changes nothing, or that leaves the task closed,
@@ -1235,6 +1241,17 @@ drop. A folder that does not load cannot be rewritten, so it is reported with
 the same `warning: skipped N unreadable task folder(s): …` the listing prints —
 a reference inside one survives the removal.
 
+`git rm` removes only what git tracks, so an ignored file (`.t.md.swp`) or an
+untracked one (a note in `f/`) keeps the task folder on disk after the task is
+gone. yman removes an empty `f/` and the emptied folder, and when anything else
+is left it prints
+`warning: <rel> still holds what git does not track, so yman ls lists it as
+broken; move out what you need and delete <rel> before the next yman sync`.
+The leftover's files are untouched — they can hold unsaved text — and the
+folder is not counted as unreadable in the skipped warning. `ls` lists it as
+broken until the person deletes the folder; a file that is not ignored would be
+committed by the next `sync`.
+
 Removing an open task that is not an epic frees its waiters the way
 closing it would: after `removed <id>`, a task in status `blocked` that lost
 the reference and now relates to nothing open except epics gets
@@ -1242,7 +1259,9 @@ the reference and now relates to nothing open except epics gets
 (see "What a close changed" under `set`). Nothing is moved. Removing a closed
 task or an epic frees nothing, as closing one does not. As with a close, if the
 tasks cannot be read back the same warning replaces the note and the exit code
-stays 0.
+stays 0. A waiter that also relates to a broken folder that may be open gets
+no note: `rm` has already printed its `warning: skipped` line naming every
+broken folder.
 
 In cloud mode `rm` sends one `POST /api/tasks/delete` with `{task, project}`; the answer's
 notes print on stderr as `<level>: <message>`, before `removed <id>`, as in git
