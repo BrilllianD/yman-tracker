@@ -26,12 +26,63 @@ fn raw(url: &str, request: &[u8]) -> Vec<u8> {
     out
 }
 
+/// What dropping `stub` panics with, empty when it does not.
+fn drop_report(stub: Stub) -> String {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| drop(stub))) {
+        Ok(()) => String::new(),
+        Err(panic) => *panic.downcast::<String>().expect("a text report"),
+    }
+}
+
+/// A `200` JSON `{}` exchange for `method` and `path`.
+fn ok(method: &str, path: &str) -> Exchange {
+    Exchange::new(
+        method,
+        path,
+        Reply::Json {
+            status: 200,
+            headers: vec![],
+            body: "{}".into(),
+        },
+    )
+}
+
+/// One HTTP/1.1 request with `headers` and `body`, adding `Content-Length`.
+fn request(method: &str, path: &str, headers: &[&str], body: &str) -> Vec<u8> {
+    let mut out = format!("{method} {path} HTTP/1.1\r\n");
+    for header in headers {
+        out.push_str(header);
+        out.push_str("\r\n");
+    }
+    out.push_str(&format!("Content-Length: {}\r\n\r\n{}", body.len(), body));
+    out.into_bytes()
+}
+
+/// Script `ok(method, path)`, send the request, assert the 200, drop, and
+/// return the report without its `stub: <method> <path>: ` prefixes.
+fn broken_rules(method: &str, path: &str, headers: &[&str], body: &str) -> String {
+    let stub = Stub::start(vec![ok(method, path)]);
+    let answer = raw(&stub.url(), &request(method, path, headers, body));
+    assert!(
+        answer.starts_with(b"HTTP/1.1 200 "),
+        "{method} {path}: {}",
+        String::from_utf8_lossy(&answer)
+    );
+    let report = drop_report(stub);
+    let prefix = format!("stub: {method} {path}: ");
+    report
+        .lines()
+        .map(|line| line.strip_prefix(&prefix).unwrap_or(line))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[test]
 fn stub_answers_in_order_and_records_each_request() {
     let stub = Stub::start(vec![
         Exchange::new(
             "GET",
-            "/api/a?x=1",
+            "/api/tasks/get?task=1",
             Reply::Json {
                 status: 200,
                 headers: vec![("X-Test".into(), "1".into())],
@@ -40,7 +91,7 @@ fn stub_answers_in_order_and_records_each_request() {
         ),
         Exchange::new(
             "POST",
-            "/api/b",
+            "/api/tasks/list",
             Reply::Bytes {
                 status: 201,
                 headers: vec![],
@@ -51,11 +102,11 @@ fn stub_answers_in_order_and_records_each_request() {
 
     let first = raw(
         &stub.url(),
-        b"GET /api/a?x=1 HTTP/1.1\r\nAuthorization: Bearer yms_test\r\n\r\n",
+        b"GET /api/tasks/get?task=1 HTTP/1.1\r\nAuthorization: Bearer yms_test\r\n\r\n",
     );
     let second = raw(
         &stub.url(),
-        b"POST /api/b HTTP/1.1\r\nContent-Length: 7\r\n\r\n{\"b\":2}",
+        b"POST /api/tasks/list HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 17\r\n\r\n{\"project\":\"LGT\"}",
     );
 
     let first = String::from_utf8(first).expect("first response is text");
@@ -76,7 +127,7 @@ fn stub_answers_in_order_and_records_each_request() {
     let seen = stub.seen();
     assert_eq!(seen.len(), 2, "{seen:?}");
     assert_eq!(seen[0].method, "GET");
-    assert_eq!(seen[0].path_and_query, "/api/a?x=1");
+    assert_eq!(seen[0].path_and_query, "/api/tasks/get?task=1");
     assert!(
         seen[0]
             .headers
@@ -84,8 +135,8 @@ fn stub_answers_in_order_and_records_each_request() {
         "{seen:?}"
     );
     assert_eq!(seen[1].method, "POST");
-    assert_eq!(seen[1].path_and_query, "/api/b");
-    assert_eq!(seen[1].body, b"{\"b\":2}".to_vec());
+    assert_eq!(seen[1].path_and_query, "/api/tasks/list");
+    assert_eq!(seen[1].body, b"{\"project\":\"LGT\"}".to_vec());
 }
 
 #[test]
@@ -98,7 +149,10 @@ fn stub_answers_599_to_an_unexpected_request_and_keeps_its_place() {
             headers: vec![],
             body: "{}".into(),
         },
-    )]);
+    )])
+    // Breaks the rules on purpose: one request is unexpected, and the
+    // invented route is outside the table.
+    .allow_bad_requests();
 
     let unexpected = raw(&stub.url(), b"GET /b HTTP/1.1\r\n\r\n");
     let unexpected = String::from_utf8(unexpected).expect("599 response is text");
@@ -124,7 +178,10 @@ fn stub_599s_a_transfer_encoded_request_and_keeps_its_place() {
             headers: vec![],
             body: "{}".into(),
         },
-    )]);
+    )])
+    // Breaks the rules on purpose: the request is chunked, and the invented
+    // route is outside the table.
+    .allow_bad_requests();
 
     let refused = raw(
         &stub.url(),
@@ -158,10 +215,10 @@ fn stub_599s_a_transfer_encoded_request_and_keeps_its_place() {
 #[test]
 fn stub_close_drops_the_connection_without_an_answer() {
     let stub = Stub::start(vec![
-        Exchange::new("GET", "/a", Reply::Close),
+        Exchange::new("GET", "/api/auth/me", Reply::Close),
         Exchange::new(
             "GET",
-            "/a",
+            "/api/auth/me",
             Reply::Json {
                 status: 200,
                 headers: vec![],
@@ -170,14 +227,581 @@ fn stub_close_drops_the_connection_without_an_answer() {
         ),
     ]);
 
-    let closed = raw(&stub.url(), b"GET /a HTTP/1.1\r\n\r\n");
+    let closed = raw(&stub.url(), b"GET /api/auth/me HTTP/1.1\r\n\r\n");
     assert!(closed.is_empty(), "{closed:?}");
 
-    let answered = raw(&stub.url(), b"GET /a HTTP/1.1\r\n\r\n");
+    let answered = raw(&stub.url(), b"GET /api/auth/me HTTP/1.1\r\n\r\n");
     let answered = String::from_utf8(answered).expect("200 response is text");
     assert!(answered.starts_with("HTTP/1.1 200 "), "{answered}");
 
     assert_eq!(stub.seen().len(), 2, "{:?}", stub.seen());
+}
+
+#[test]
+fn stub_reports_an_unexpected_request() {
+    let stub = Stub::start(vec![]);
+    let answer = raw(&stub.url(), b"GET /api/auth/me HTTP/1.1\r\n\r\n");
+    let answer = String::from_utf8(answer).expect("599 response is text");
+    assert!(answer.starts_with("HTTP/1.1 599 "), "{answer}");
+    assert_eq!(drop_report(stub), "stub: unexpected GET /api/auth/me");
+
+    let stub = Stub::start(vec![]);
+    let answer = raw(
+        &stub.url(),
+        b"POST /api/tasks/list HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+    );
+    let answer = String::from_utf8(answer).expect("599 response is text");
+    assert!(answer.starts_with("HTTP/1.1 599 "), "{answer}");
+    assert!(
+        answer.contains("Transfer-Encoding is not supported"),
+        "{answer}"
+    );
+    assert_eq!(
+        drop_report(stub),
+        "stub: Transfer-Encoding is not supported: POST /api/tasks/list"
+    );
+}
+
+#[test]
+fn stub_reports_a_request_it_cannot_read() {
+    let stub = Stub::start(vec![]);
+    let answer = raw(&stub.url(), b"GET\r\n\r\n");
+    assert!(answer.is_empty(), "{answer:?}");
+    assert_eq!(drop_report(stub), "stub: unreadable request");
+}
+
+#[test]
+fn stub_reports_an_exchange_nobody_asked_for() {
+    let stub = Stub::start(vec![
+        ok("GET", "/api/server/meta"),
+        ok("GET", "/api/auth/me"),
+    ]);
+    let answer = raw(&stub.url(), b"GET /api/server/meta HTTP/1.1\r\n\r\n");
+    assert!(
+        String::from_utf8(answer)
+            .expect("200 response is text")
+            .starts_with("HTTP/1.1 200 "),
+        "the first exchange answers"
+    );
+    assert_eq!(drop_report(stub), "stub: never requested: GET /api/auth/me");
+}
+
+#[test]
+fn stub_opt_outs_cover_only_their_own_rule() {
+    let bad = "stub: unexpected GET /api/server/meta";
+    let unused = "stub: never requested: GET /api/auth/me";
+    let run = |bad_opt_out: bool, unused_opt_out: bool| -> String {
+        let mut stub = Stub::start(vec![ok("GET", "/api/auth/me")]);
+        if bad_opt_out {
+            stub = stub.allow_bad_requests();
+        }
+        if unused_opt_out {
+            stub = stub.allow_unused();
+        }
+        let answer = raw(&stub.url(), b"GET /api/server/meta HTTP/1.1\r\n\r\n");
+        assert!(
+            answer.starts_with(b"HTTP/1.1 599 "),
+            "{}",
+            String::from_utf8_lossy(&answer)
+        );
+        drop_report(stub)
+    };
+    assert_eq!(run(false, false), format!("{bad}\n{unused}"));
+    assert_eq!(run(true, false), unused);
+    assert_eq!(run(false, true), bad);
+    assert_eq!(run(true, true), "");
+}
+
+#[test]
+fn stub_keeps_the_first_panic_of_a_failing_test() {
+    let stub = Stub::start(vec![ok("POST", "/api/tasks/create")]);
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _stub = stub;
+        let first = "first".to_string();
+        panic!("{first}");
+    }))
+    .expect_err("the test panics first");
+    assert_eq!(
+        *panic.downcast::<String>().expect("a text payload"),
+        "first"
+    );
+}
+
+#[test]
+fn stub_reports_a_panic_of_its_serving_thread() {
+    let stub = Stub::start(vec![Exchange::new("GET", "/api/server/meta", Reply::Panic)])
+        .allow_bad_requests()
+        .allow_unused();
+    let answer = raw(&stub.url(), b"GET /api/server/meta HTTP/1.1\r\n\r\n");
+    assert!(answer.is_empty(), "{answer:?}");
+    // Let the serving thread finish unwinding, so the drop finds the port
+    // closed and has to join the dead thread.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    assert_eq!(
+        drop_report(stub),
+        "stub: the serving thread panicked: reply panicked on purpose"
+    );
+}
+
+#[test]
+fn stub_requires_one_valid_key_on_every_write() {
+    let path = "/api/tasks/delete";
+    let body = r#"{"task":"1"}"#;
+    let json = "Content-Type: application/json";
+
+    assert_eq!(
+        broken_rules("POST", path, &[json], body),
+        "needs one valid Idempotency-Key, got []"
+    );
+    assert_eq!(
+        broken_rules("POST", path, &[json, "Idempotency-Key: "], body),
+        "needs one valid Idempotency-Key, got [\"\"]"
+    );
+    let long_65 = "a".repeat(65);
+    let header = format!("Idempotency-Key: {long_65}");
+    assert_eq!(
+        broken_rules("POST", path, &[json, &header], body),
+        format!("needs one valid Idempotency-Key, got [\"{long_65}\"]")
+    );
+    assert_eq!(
+        broken_rules("POST", path, &[json, "Idempotency-Key: bad key"], body),
+        "needs one valid Idempotency-Key, got [\"bad key\"]"
+    );
+    assert_eq!(
+        broken_rules(
+            "POST",
+            path,
+            &[
+                json,
+                "Idempotency-Key: good_key-1",
+                "Idempotency-Key: good_key-2",
+            ],
+            body,
+        ),
+        "needs one valid Idempotency-Key, got [\"good_key-1\", \"good_key-2\"]"
+    );
+    let long_64 = "a".repeat(64);
+    let header = format!("Idempotency-Key: {long_64}");
+    assert_eq!(broken_rules("POST", path, &[json, &header], body), "");
+    assert_eq!(
+        broken_rules("POST", path, &[json, "Idempotency-Key: Az_09-x"], body),
+        ""
+    );
+
+    let list_body = r#"{"project":"LGT"}"#;
+    assert_eq!(
+        broken_rules("POST", "/api/tasks/list", &[json], list_body),
+        ""
+    );
+    assert_eq!(
+        broken_rules(
+            "POST",
+            "/api/tasks/list",
+            &[json, "Idempotency-Key: Az_09-x"],
+            list_body,
+        ),
+        ""
+    );
+}
+
+#[test]
+fn stub_requires_a_json_content_type() {
+    let path = "/api/tasks/delete";
+    let body = r#"{"task":"1"}"#;
+    let key = "Idempotency-Key: key";
+
+    assert_eq!(
+        broken_rules("POST", path, &[key], body),
+        "needs Content-Type application/json, got []"
+    );
+    assert_eq!(
+        broken_rules("POST", path, &[key, "Content-Type: text/plain"], body),
+        "needs Content-Type application/json, got [\"text/plain\"]"
+    );
+    assert_eq!(
+        broken_rules(
+            "POST",
+            path,
+            &[key, "Content-Type: application/jsonp"],
+            body
+        ),
+        "needs Content-Type application/json, got [\"application/jsonp\"]"
+    );
+    assert_eq!(
+        broken_rules(
+            "POST",
+            path,
+            &[
+                key,
+                "Content-Type: application/json",
+                "Content-Type: application/json",
+            ],
+            body,
+        ),
+        "needs Content-Type application/json, got [\"application/json\", \"application/json\"]"
+    );
+    for value in [
+        "application/json; charset=utf-8",
+        "Application/JSON; charset=utf-8",
+        "application/json ; charset=utf-8",
+    ] {
+        let header = format!("Content-Type: {value}");
+        assert_eq!(broken_rules("POST", path, &[key, &header], body), "");
+    }
+
+    let list = "/api/tasks/list";
+    let list_body = r#"{"project":"LGT"}"#;
+    assert_eq!(
+        broken_rules("POST", list, &[], list_body),
+        "needs Content-Type application/json, got []"
+    );
+    assert_eq!(
+        broken_rules("POST", list, &["Content-Type: application/json"], list_body),
+        ""
+    );
+    assert_eq!(
+        broken_rules(
+            "POST",
+            list,
+            &["Content-Type: Application/JSON; charset=UTF-8"],
+            list_body,
+        ),
+        ""
+    );
+}
+
+#[test]
+fn stub_refuses_a_field_its_route_does_not_know() {
+    let json = "Content-Type: application/json";
+    let key = "Idempotency-Key: key";
+    let write =
+        |path: &str, body: &str| -> String { broken_rules("POST", path, &[json, key], body) };
+
+    assert_eq!(
+        write("/api/tasks/cancel", r#"{"task":"1","status":"done"}"#),
+        "unknown field status"
+    );
+    assert_eq!(write("/api/tasks/cancel", r#"{"task":"1"}"#), "");
+    assert_eq!(
+        broken_rules(
+            "POST",
+            "/api/tasks/list",
+            &[json],
+            r#"{"project":"LGT","status":"todo"}"#,
+        ),
+        "unknown field status"
+    );
+    assert_eq!(
+        broken_rules("POST", "/api/tasks/list", &[json], r#"{"project":"LGT"}"#),
+        ""
+    );
+    assert_eq!(
+        write(
+            "/api/tasks/create",
+            r##"{"project":"LGT","title":"x","sections":"# A"}"##
+        ),
+        "unknown field sections"
+    );
+    assert_eq!(
+        write("/api/tasks/create", r#"{"project":"LGT","title":"x"}"#),
+        ""
+    );
+    assert_eq!(
+        write(
+            "/api/tasks/bulk",
+            r#"{"tasks":["1"],"op":"set","set":{"body_md":"x"}}"#
+        ),
+        "unknown field set.body_md"
+    );
+    assert_eq!(
+        write(
+            "/api/tasks/bulk",
+            r#"{"tasks":["1"],"op":"set","set":{"title":"x"}}"#
+        ),
+        ""
+    );
+    assert_eq!(
+        write(
+            "/api/tasks/bulk",
+            r#"{"tasks":["1"],"op":"start","set":{"title":"x"}}"#
+        ),
+        "set goes with op set, and only with it"
+    );
+    assert_eq!(
+        write("/api/tasks/bulk", r#"{"tasks":["1"],"op":"set"}"#),
+        "set goes with op set, and only with it"
+    );
+    assert_eq!(
+        write("/api/tasks/bulk", r#"{"tasks":["1"],"op":"start"}"#),
+        ""
+    );
+}
+
+#[test]
+fn stub_requires_the_fields_a_route_cannot_do_without() {
+    let json = "Content-Type: application/json";
+    let key = "Idempotency-Key: key";
+    let write =
+        |path: &str, body: &str| -> String { broken_rules("POST", path, &[json, key], body) };
+
+    let required = [
+        ("/api/tasks/create", r#"{}"#, "missing field project"),
+        (
+            "/api/tasks/create-from-sections",
+            r#"{}"#,
+            "missing field project\nmissing field sections",
+        ),
+        ("/api/tasks/update", r#"{}"#, "missing field task"),
+        ("/api/tasks/delete", r#"{}"#, "missing field task"),
+        ("/api/tasks/claim", r#"{}"#, "missing field task"),
+        ("/api/tasks/start", r#"{}"#, "missing field task"),
+        ("/api/tasks/done", r#"{}"#, "missing field task"),
+        ("/api/tasks/cancel", r#"{}"#, "missing field task"),
+        ("/api/tasks/reopen", r#"{}"#, "missing field task"),
+        (
+            "/api/tasks/bulk",
+            r#"{}"#,
+            "missing field tasks\nmissing field op",
+        ),
+        ("/api/tasks/comments/create", r#"{}"#, "missing field task"),
+        ("/api/tasks/decisions/create", r#"{}"#, "missing field task"),
+        (
+            "/api/projects/state/update",
+            r#"{}"#,
+            "missing field project",
+        ),
+        (
+            "/api/projects/tags/rename",
+            r#"{}"#,
+            "missing field project",
+        ),
+        (
+            "/api/projects/tags/remove",
+            r#"{}"#,
+            "missing field project",
+        ),
+    ];
+    for (path, body, want) in required {
+        assert_eq!(write(path, body), want, "{path}");
+    }
+    assert_eq!(
+        write("/api/tasks/delete", r#"{"task":null}"#),
+        "missing field task"
+    );
+    assert_eq!(
+        write("/api/tasks/bulk", r#"{"tasks":["1"],"op":null}"#),
+        "missing field op"
+    );
+    assert_eq!(
+        broken_rules("POST", "/api/tasks/list", &[json], r#"{}"#),
+        "missing field project"
+    );
+    assert_eq!(
+        broken_rules("POST", "/api/tasks/list", &[json], r#"{"project":null}"#,),
+        "missing field project"
+    );
+    for body in ["", "{", "[]", "null"] {
+        assert_eq!(
+            write("/api/tasks/delete", body),
+            "the body is not a JSON object",
+            "{body:?}"
+        );
+    }
+
+    let good = [
+        ("/api/tasks/create", r#"{"project":"LGT","title":"x"}"#),
+        (
+            "/api/tasks/create-from-sections",
+            r##"{"project":"LGT","sections":"# A"}"##,
+        ),
+        ("/api/tasks/update", r#"{"task":"1","status":"done"}"#),
+        ("/api/tasks/delete", r#"{"task":"1"}"#),
+        ("/api/tasks/claim", r#"{"task":"1"}"#),
+        ("/api/tasks/start", r#"{"task":"1"}"#),
+        ("/api/tasks/done", r#"{"task":"1"}"#),
+        ("/api/tasks/cancel", r#"{"task":"1"}"#),
+        ("/api/tasks/reopen", r#"{"task":"1"}"#),
+        ("/api/tasks/bulk", r#"{"tasks":["1"],"op":"start"}"#),
+        (
+            "/api/tasks/comments/create",
+            r#"{"task":"1","body_md":"x"}"#,
+        ),
+        (
+            "/api/tasks/decisions/create",
+            r#"{"task":"1","decision":"d","why":"w","evidence_class":"measured","evidence":"e"}"#,
+        ),
+        (
+            "/api/projects/state/update",
+            r#"{"project":"LGT","state_md":"x"}"#,
+        ),
+        (
+            "/api/projects/tags/rename",
+            r#"{"project":"LGT","from":"a","to":"b"}"#,
+        ),
+        (
+            "/api/projects/tags/remove",
+            r#"{"project":"LGT","tag":"a"}"#,
+        ),
+        ("/api/inbox/mark-read", r#"{}"#),
+        ("/api/inbox/mark-read", r#"{"all":true}"#),
+        ("/api/tasks/attachments/delete", r#"{}"#),
+        (
+            "/api/tasks/attachments/delete",
+            r#"{"task":"1","name":"a"}"#,
+        ),
+    ];
+    for (path, body) in good {
+        assert_eq!(write(path, body), "", "{path} {body}");
+    }
+    assert_eq!(
+        broken_rules("POST", "/api/tasks/list", &[json], r#"{"project":"LGT"}"#),
+        ""
+    );
+}
+
+#[test]
+fn stub_refuses_an_unknown_route_or_query_parameter() {
+    let json = "Content-Type: application/json";
+    let key = "Idempotency-Key: key";
+    let write_body = r#"{"project":"LGT","title":"x"}"#;
+
+    assert_eq!(
+        broken_rules("GET", "/api/tasks/get/x", &[], ""),
+        "unknown route"
+    );
+    assert_eq!(
+        broken_rules("GET", "/api/tasks/create", &[], ""),
+        "unknown route"
+    );
+    assert_eq!(
+        broken_rules("POST", "/api/mirror/poke", &[], ""),
+        "unknown route"
+    );
+    assert_eq!(
+        broken_rules("POST", "/api/mirror/poke/", &[], ""),
+        "unknown route"
+    );
+    assert_eq!(
+        broken_rules("GET", "/api/tasks/get?task=1&bogus=2", &[], ""),
+        "unknown query parameter bogus"
+    );
+    assert_eq!(broken_rules("GET", "/api/tasks/get?task=1", &[], ""), "");
+    assert_eq!(
+        broken_rules("GET", "/api/server/meta?x=1", &[], ""),
+        "unknown query parameter x"
+    );
+    assert_eq!(
+        broken_rules("POST", "/api/tasks/create?x=1", &[json, key], write_body,),
+        "unknown query parameter x"
+    );
+    assert_eq!(
+        broken_rules("POST", "/api/tasks/create", &[json, key], write_body),
+        ""
+    );
+}
+
+#[test]
+fn stub_has_its_own_rules_for_a_poke_and_a_get() {
+    let key = "Idempotency-Key: key";
+    assert_eq!(
+        broken_rules("GET", "/api/server/meta", &[], "x"),
+        "takes no body"
+    );
+    assert_eq!(broken_rules("GET", "/api/server/meta", &[], ""), "");
+    assert_eq!(
+        broken_rules(
+            "GET",
+            "/api/server/meta",
+            &["Authorization: Bearer yms_test", key],
+            "",
+        ),
+        ""
+    );
+
+    let poke = "/api/mirror/poke/abc_123";
+    assert_eq!(broken_rules("POST", poke, &[], ""), "");
+    assert_eq!(broken_rules("POST", poke, &[], "{}"), "takes no body");
+    assert_eq!(
+        broken_rules("POST", poke, &["Authorization: Bearer yms_test"], ""),
+        "a poke takes no credential"
+    );
+    assert_eq!(
+        broken_rules("POST", poke, &["Cookie: yms_session=secret"], ""),
+        "a poke takes no credential"
+    );
+    assert_eq!(
+        broken_rules("POST", poke, &["Content-Type: text/plain"], ""),
+        ""
+    );
+}
+
+#[test]
+fn stub_checks_an_upload() {
+    let path = "/api/tasks/attachments/upload?task=1&project=LGT";
+    let key = "Idempotency-Key: upload-key";
+    let boundary = "b0undary";
+    let content_type = format!("Content-Type: multipart/form-data; boundary={boundary}");
+    let file = |name: &str, content: &str| {
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: application/octet-stream\r\n\r\n{content}\r\n"
+        )
+    };
+    let field = |name: &str, value: &str| {
+        format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+        )
+    };
+    let finish = |parts: Vec<String>| format!("{}--{boundary}--\r\n", parts.concat());
+
+    let good = finish(vec![file("a.txt", "hello"), file("b.bin", "world")]);
+    assert_eq!(broken_rules("POST", path, &[key, &content_type], &good), "");
+    assert_eq!(
+        broken_rules("POST", path, &[&content_type], &good),
+        "needs one valid Idempotency-Key, got []"
+    );
+    assert_eq!(
+        broken_rules(
+            "POST",
+            path,
+            &[key, "Content-Type: application/json"],
+            &good,
+        ),
+        "needs Content-Type multipart/form-data, got [\"application/json\"]"
+    );
+    let other = "Content-Type: multipart/form-data; boundary=other";
+    assert_eq!(
+        broken_rules("POST", path, &[key, other], &good),
+        "the body is not multipart with the boundary of its Content-Type"
+    );
+    assert_eq!(
+        broken_rules(
+            "POST",
+            path,
+            &[key, "Content-Type: multipart/form-data"],
+            &good,
+        ),
+        "the body is not multipart with the boundary of its Content-Type"
+    );
+
+    let with_replace = finish(vec![file("a.txt", "hello"), field("replace", "yes")]);
+    assert_eq!(
+        broken_rules("POST", path, &[key, &content_type], &with_replace),
+        "unknown part \"replace\""
+    );
+    let only_name = finish(vec![field("name", "report.txt")]);
+    assert_eq!(
+        broken_rules("POST", path, &[key, &content_type], &only_name),
+        "needs a file part and at most one name part, got [\"name\"]"
+    );
+    let two_names = finish(vec![
+        file("a.txt", "hello"),
+        field("name", "one"),
+        field("name", "two"),
+    ]);
+    assert_eq!(
+        broken_rules("POST", path, &[key, &content_type], &two_names),
+        "needs a file part and at most one name part, got [\"file\", \"name\", \"name\"]"
+    );
 }
 
 #[test]
@@ -864,7 +1488,12 @@ fn cloud_key_check_init_cloud_refuses() {
             config: std::fs::read(dir.join(".git/config")).expect("read .git/config"),
         }
     };
-    let happy = || Stub::start(vec![meta_answer(), me_answer(), project_answer()]);
+    let happy = || {
+        Stub::start(vec![meta_answer(), me_answer(), project_answer()])
+            // The full script is on purpose: a missing local check would
+            // reach the server, so the leftover exchanges are expected.
+            .allow_unused()
+    };
 
     // (a) A git-mode tracker in `.yman`: nothing is sent and nothing is
     // written; the tracker's refs stay.
