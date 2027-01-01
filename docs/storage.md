@@ -457,7 +457,10 @@ closed: 2026-09-16T10:12:30Z
   or inside an `attachments` item keeps its **last** occurrence,
   which is the half of a conflict a person usually means to keep. An
   `assignee` that is blank or `-` reads as absent, so a hand edit to `''` and
-  the `-` an older `set -a -` stored both mean unassigned.
+  the `-` an older `set -a -` stored both mean unassigned. A comment may follow
+  `null` or an absent value; `null`, `~` or nothing is no value, so a list item
+  is skipped and an attachment field is empty, while a quoted `'null'` or `''`
+  is read as text.
 - A flow sequence is split on every `,` before its items are unquoted, so a
   quoted item cannot contain a comma: `tags: ['a,b']` is rejected with
   `unterminated single-quoted string: 'a` (and `["a,b"]` with its

@@ -470,18 +470,29 @@ fn opt_scalar_value(rest: &str, lines: &[&str], i: &mut usize) -> Result<Option<
     if let Some(block) = block_header(rest) {
         return Ok(Some(read_block(block, lines, i, 0)?));
     }
-    if rest.trim().is_empty() {
+    if bare(rest).is_empty() {
         skip_block(lines, i);
         return Ok(None);
     }
-    if is_null_literal(rest) {
+    inline_value(rest)
+}
+
+/// Without its comment. A quoted value keeps its opening quote, so it never
+/// looks empty or null.
+fn bare(raw: &str) -> &str {
+    strip_comment(raw.trim()).trim_end()
+}
+
+/// An inline value, or `None` for nothing, a comment alone, or null.
+fn inline_value(raw: &str) -> Result<Option<String>> {
+    if bare(raw).is_empty() || is_null_literal(raw) {
         return Ok(None);
     }
-    Ok(Some(read_scalar(rest)?))
+    Ok(Some(read_scalar(raw)?))
 }
 
 fn is_null_literal(rest: &str) -> bool {
-    matches!(rest.trim(), "null" | "~" | "Null" | "NULL")
+    matches!(bare(rest), "null" | "~" | "Null" | "NULL")
 }
 
 #[derive(Clone, Copy)]
@@ -670,13 +681,13 @@ fn flow_items(rest: &str) -> Result<Option<Vec<String>>> {
     if !after.is_empty() && !comment {
         bail!("text after the closing bracket of a flow sequence: {rest}");
     }
-    body[..close]
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(read_scalar)
-        .collect::<Result<Vec<_>>>()
-        .map(Some)
+    let mut out = Vec::new();
+    for item in body[..close].split(',').map(str::trim) {
+        if let Some(v) = inline_value(item)? {
+            out.push(v);
+        }
+    }
+    Ok(Some(out))
 }
 
 /// The next `- ` item of a block sequence starting at `*i`: skips blank and
@@ -716,7 +727,10 @@ fn seq_value(rest: &str, lines: &[&str], i: &mut usize) -> Result<Vec<String>> {
     if let Some(items) = flow_items(rest)? {
         return Ok(items);
     }
-    if !rest.is_empty() {
+    if is_null_literal(rest) {
+        return Ok(Vec::new());
+    }
+    if !bare(rest).is_empty() {
         // A bare scalar where a list belongs; take it as a one-element list.
         return Ok(vec![read_scalar(rest)?]);
     }
@@ -727,30 +741,34 @@ fn seq_value(rest: &str, lines: &[&str], i: &mut usize) -> Result<Vec<String>> {
     while let Some((ind, item)) = next_item(lines, i, &mut item_indent) {
         match block_header(item) {
             Some(h) => out.push(read_block(h, lines, i, ind)?),
-            None => out.push(read_scalar(item)?),
+            None => {
+                if let Some(v) = inline_value(item)? {
+                    out.push(v);
+                }
+            }
         }
     }
     Ok(out)
 }
 
 fn attachments_value(rest: &str, lines: &[&str], i: &mut usize) -> Result<Vec<Attachment>> {
-    if strip_comment(rest.trim()).trim_end() == "[]" {
+    if bare(rest) == "[]" || is_null_literal(rest) {
         return Ok(Vec::new());
     }
-    if !rest.trim().is_empty() {
+    if !bare(rest).is_empty() {
         bail!("`attachments` must be a list");
     }
     let mut out = Vec::new();
     let mut item_indent: Option<usize> = None;
     while let Some((ind, first)) = next_item(lines, i, &mut item_indent) {
         let mut fields: Vec<(String, String)> = Vec::new();
-        if !first.trim().is_empty() {
+        if !bare(first).is_empty() {
             let (k, v) = split_key(first, *i)?;
             // The mapping inside a `- ` item starts one level in, so that is
             // what a block scalar here has to out-indent.
             let value = match block_header(v) {
                 Some(h) => read_block(h, lines, i, ind + STEP)?,
-                None => read_scalar(v)?,
+                None => inline_value(v)?.unwrap_or_default(),
             };
             fields.push((k, value));
         }
@@ -770,7 +788,7 @@ fn attachments_value(rest: &str, lines: &[&str], i: &mut usize) -> Result<Vec<At
             *i += 1;
             let value = match block_header(v) {
                 Some(h) => read_block(h, lines, i, cont_indent)?,
-                None => read_scalar(v)?,
+                None => inline_value(v)?.unwrap_or_default(),
             };
             fields.push((k, value));
         }
@@ -1400,7 +1418,7 @@ updated: 2026-09-16T10:00:00Z
             "tags:\n  - a\n# comment\n  -\n  - b\nattachments:\n  - path: p\n# comment\n    name: n\n    added: 2026-09-16T10:00:00Z\n  - path: q\n    name: m\n    added: 2026-09-16T10:00:00Z",
         );
         let m = parse(&text).unwrap();
-        assert_eq!(m.tags, ["a", "", "b"]);
+        assert_eq!(m.tags, ["a", "b"]);
         assert_eq!(m.attachments.len(), 2);
         for key in ["tags", "attachments"] {
             let item = if key == "tags" {
@@ -1526,6 +1544,89 @@ attachments:
             );
             let err = parse(&text).unwrap_err().to_string();
             assert_eq!(err, "missing field `status`", "status:{rest}");
+        }
+    }
+
+    #[test]
+    fn a_comment_after_null_or_nothing_is_not_data() {
+        let doc = |head: &str| parse(&with_stamps(head)).unwrap();
+        for head in ["assignee: null # x", "assignee: # x"] {
+            assert_eq!(doc(head).assignee, None, "{head}");
+        }
+        for head in ["closed: null # x", "closed: # x"] {
+            assert_eq!(doc(head).closed, None, "{head}");
+        }
+        for head in ["type: null # x", "type: # x"] {
+            assert_eq!(doc(head).kind, None, "{head}");
+        }
+        for head in ["tags: null", "related: ~", "links: NULL # x", "tags: # x"] {
+            let m = doc(head);
+            let list = match head.split(':').next().unwrap() {
+                "tags" => &m.tags,
+                "related" => &m.related,
+                _ => &m.links,
+            };
+            assert!(list.is_empty(), "{head}");
+        }
+        assert_eq!(doc("tags: # x\n- a").tags, ["a"]);
+        let err = parse(&with_stamps("status: null # x")).unwrap_err();
+        assert_eq!(err.to_string(), "missing field `status`");
+        let m = parse(&with_stamps("due: null # x")).unwrap();
+        assert_eq!(m.unknown[0].text, "due: null # x\n");
+    }
+
+    #[test]
+    fn null_inside_a_list_or_attachment_is_no_value() {
+        let tags = |head: &str| parse(&with_stamps(head)).unwrap().tags;
+        for line in ["- null", "- ~ # x", "- # x", "-"] {
+            let head = format!("tags:\n- a\n{line}\n- b");
+            assert_eq!(tags(&head), ["a", "b"], "{line}");
+        }
+        assert_eq!(tags("tags: [a, null]"), ["a"]);
+        for (line, kept) in [("- ''", ""), ("- 'null'", "null"), ("- '# x'", "# x")] {
+            let head = format!("tags:\n{line}");
+            assert_eq!(tags(&head), [kept], "{line}");
+        }
+        let m = parse(&with_stamps("assignee: 'null' # x")).unwrap();
+        assert_eq!(m.assignee.as_deref(), Some("null"));
+
+        let doc = |head: &str| parse(&with_stamps(head)).unwrap();
+        assert!(doc("attachments: null # x").attachments.is_empty());
+        let item =
+            "attachments: # x\n- path: f/a.png\n  name: a.png\n  added: 2026-09-16T10:00:00Z";
+        assert_eq!(doc(item).attachments.len(), 1);
+        let item =
+            "attachments:\n- # x\n  path: f/a.png\n  name: a.png\n  added: 2026-09-16T10:00:00Z";
+        assert_eq!(doc(item).attachments.len(), 1);
+        let with_by = |field: &str| {
+            doc(&format!(
+                "attachments:\n- path: f/a.png\n  name: a.png\n  added: 2026-09-16T10:00:00Z\n  {field}"
+            ))
+            .attachments[0]
+                .by
+                .clone()
+        };
+        assert_eq!(with_by("by: null # x"), "");
+        let with_name = |field: &str| {
+            doc(&format!(
+                "attachments:\n- path: f/a.png\n  {field}\n  added: 2026-09-16T10:00:00Z"
+            ))
+            .attachments[0]
+                .name
+                .clone()
+        };
+        assert_eq!(with_name("name: null"), "");
+        assert_eq!(with_name("name:"), "");
+
+        let err = parse(&with_stamps("attachments:\n- null")).unwrap_err();
+        assert_eq!(err.to_string(), "line 3 is not `key: value`");
+        for head in ["tags: null\n- a", "tags: []\n- a"] {
+            let err = parse(&with_stamps(head)).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "unexpected indentation on line 3",
+                "{head}"
+            );
         }
     }
 

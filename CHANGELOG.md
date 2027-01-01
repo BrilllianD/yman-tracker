@@ -7,6 +7,11 @@ under [Releasing](README.md#releasing) in the README.
 
 ## [Unreleased]
 
+### Fixed
+
+- A comment after `null` or an empty value in a hand-edited `m.yml`, and `null`
+  in a list, are no longer read as text.
+
 ## [0.16.0] - 2026-12-31
 
 ### Added
