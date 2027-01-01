@@ -14,3 +14,11 @@ why: Owner's choice over a manual move described in the changelog
 evidence: measured: owner's answer on 2027-01-01
 result: open
 
+## 2027-01-01T19:22:51Z — Bronnikov Aleksandr
+
+phase: -
+decision: Recovery widens the reader instead of moving folders: a task folder with m.yml is found in any directory under .yman; the next set moves it (slice S1b)
+why: No write means no lock, commit, undo or race between clones, and readers see the tasks at once
+evidence: measured: 0.16.0 code archives under готово, won't fix, a/b and .hid, and every reader goes through task_dirs, status_dir_of and task_path_of
+result: open
+
