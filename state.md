@@ -7,7 +7,9 @@ release 0.17.0 at the end; each slice merges into `main` on green gates.
 - Slice index, outline, plans and reports: `/mem/projects/yman/runs/2027-01-01-audit145-run.md`.
 - Order: S1 #152 #149 #148; S2 #146; S3 #147 #150; S4 #151; S5 #153 #164; S6 #154; S7 #158; S8 #159 #160;
   S9 #162 (strict stub) #155; S10 #156; S11 #157 #162; S12 #163; S13 #161; S14 #165 #166; release.
-- Now: outline being written, no code changed yet.
+- The outline splits these into 26 parts (S2a-c, S5a-b, ...); the run index holds the status of each.
+- #167-#179 (minor findings, filed later under #145) are outside this run, so #145 stays open after it.
+- Now: S1 on `fix/audit145-s1-guards`, planning.
 
 ## Next after the epic
 1. #125 and #126 were the client checks against a local server; then #119 and #122 (wait for the server
