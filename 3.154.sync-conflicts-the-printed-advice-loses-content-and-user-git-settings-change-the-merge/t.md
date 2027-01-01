@@ -1,0 +1,21 @@
+# Sync conflicts: the printed advice loses content, and user git settings change the merge
+
+`skills/yman/exit-3.md` repeats the same advice (`--ours|--theirs`, "delete the folder") and changes with it.
+
+🟡 The duplicate-id message says "delete one folder" when each folder may hold unique content. When both sides move the same folder differently (title, priority, or closing status), git keeps both folders. An attachment or a first comment added on one side is then in only one of them. Following the message drops it from the merged tree, with no mention of `f/` or `d.md`; the content survives only in history, while the surviving `m.yml` still lists the attachment and `show` prints it as "(missing)". The extra note from `report_split_closes` covers only two different closed statuses, so a priority or title split gets no explanation at all.
+
+🟡 A stale merge driver leads to advice that drops one side's edits. `init` records the absolute path of the running binary. When that binary moves, every `m.yml` merge fails and the advice is `git checkout --ours|--theirs -- <file>`. For `m.yml` this discards the other side's disjoint changes, which the driver would have merged. The safe way out is `yman sync --abort`, `yman init`, `yman sync`; neither message nor `skills/yman/exit-3.md` mentions it, although `status` can already detect the stale driver (status.rs:54). `yman status` during the stopped merge does print "merge driver ... does not exist; run: yman init", but not that the merge has to be aborted first.
+
+🟡 `rerere` can replay a resolution that yman misreads. With `rerere.enabled=true`, git replaces the markers of a known conflict with the recorded resolution but leaves the path unmerged. yman then reports "no conflict markers: binary, modify/delete, or the merge driver failed" and advises taking one side, which throws the replayed resolution away. With `rerere.autoUpdate=true` as well, yman prints "conflicts in 0 file(s)" and exits 3; there `--continue` succeeds.
+
+🟡 The user's rename settings change how yman merges. `merge.renames` and `diff.renames` are not pinned. With either set to `false`, git no longer detects the folder rename, so a close or retitle on one side and an edit on the other becomes modify/delete, and `merge.directoryRenames=true` (sync.rs:456) has no effect. storage.md:139-143 promises that user configuration cannot change what yman does. The test for that promise (tests/cli.rs:5758-5764) sets neither key. The printed advice does not resolve it: after `git checkout --ours` and `git add`, `--continue` fails with "cannot read t.md". Setting only `diff.renames=false` is enough to trigger it, and pinning `merge.renames=true` is enough to fix it.
+
+🟡 Legitimate text that looks like a conflict marker blocks `--continue`. The scan covers every text file of every folder the merge touched, attachments included. A task body, comment or attached log that quotes `<<<<<<< HEAD` makes `--continue` fail with "still has merge markers" even when that file never conflicted. The only way out is to edit the content or to abort.
+
+- Where: src/commands/sync.rs:190-194, src/commands/sync.rs:528, src/commands/sync.rs:536; src/commands/sync.rs:61-64, src/commands/sync.rs:502, src/commands/init.rs:295-297; src/git.rs:88-104, src/commands/sync.rs:496-503; src/git.rs:88-104; src/commands/sync.rs:162, src/commands/sync.rs:307-312, src/commands/sync.rs:334
+- Done when:
+  - a test changes the priority of one task differently in two clones, attaches a file in one of them, and the message names the files that exist in only one of the two folders (or `--continue` carries them over).
+  - in `a_stale_merge_driver_is_reported_and_not_taken_as_resolved` (tests/cli.rs:2233) the stderr of `sync` and of `--continue` names `yman init` for an unmerged `m.yml`.
+  - a test with `rerere.enabled=true` produces the same conflict twice, and the second `sync` either shows markers or accepts the replayed file through `--continue`.
+  - `HOSTILE_GIT_CONFIG` contains `merge.renames=false` and `diff.renames=false`, and a close in A against a body edit in B still syncs with exit 0.
+  - a test attaches a log containing `<<<<<<< HEAD`, resolves an unrelated conflict in the same task, and `yman sync --continue` succeeds.
