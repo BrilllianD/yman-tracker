@@ -14,3 +14,11 @@ why: otherwise nobody learns why the task stays blocked; Done-when asks for no n
 evidence: inferred: src/plan.rs skips broken folders without a message
 result: open
 
+## 2027-01-01T20:27:15Z — Bronnikov Aleksandr
+
+phase: S8a
+decision: The id scan drops the pathspec instead of adding --full-history
+why: git simplifies history only with a pathspec; same ids, one git log, faster
+evidence: measured: 20,001 commits, 4.4 s before and 1.8 s after
+result: open
+
