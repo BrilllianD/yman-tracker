@@ -444,7 +444,7 @@ fn hide_refused(message: &str) -> String {
 /// command takes its arguments apart with a pattern that names every field;
 /// `cloud_decides_about_every_flag` in `tests/cloud.rs` checks it.
 pub fn dispatch(target: &Target, cmd: Cmd) -> Result<()> {
-    let quiet = matches!(&cmd, Cmd::Refresh(a) if a.quiet);
+    let quiet = matches!(&cmd, Cmd::Refresh(RefreshArgs { quiet: true }));
     if target.leftover && !quiet {
         eprintln!("{LEFTOVER}");
     }

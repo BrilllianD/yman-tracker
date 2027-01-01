@@ -25,7 +25,7 @@ mod transport;
 mod yml;
 
 use clap::Parser;
-use cli::{Cli, Cmd, InitArgs, RetireArgs};
+use cli::{Cli, Cmd, InitArgs, RefreshArgs, RetireArgs};
 use repo::LOCAL;
 
 fn main() {
@@ -92,7 +92,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
 
     // The hooks run `refresh --quiet` in every checkout, including repos with
     // no tracker (a global `core.hooksPath`), and `--quiet` promises silence.
-    let quiet_refresh = matches!(&cli.cmd, Cmd::Refresh(a) if a.quiet);
+    let quiet_refresh = matches!(&cli.cmd, Cmd::Refresh(RefreshArgs { quiet: true }));
 
     // The backend is chosen before any repository discovery (cloud §2.2), and
     // detection reads `.yman.toml` and the git metadata itself: no git process

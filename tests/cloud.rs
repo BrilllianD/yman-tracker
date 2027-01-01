@@ -12889,12 +12889,78 @@ fn retire_key_check_commit_after_the_push_saw_the_refs() {
 fn cloud_decides_about_every_flag() {
     use std::collections::BTreeSet;
 
-    /// The text before the unit tests.
+    /// The text before the unit tests, without comment lines.
     fn code(path: &Path) -> String {
         let text = std::fs::read_to_string(path)
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
         let end = text.find("\n#[cfg(test)]\nmod tests").unwrap_or(text.len());
-        text[..end].to_string()
+        text[..end]
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// The names of the parameters that take `name` by value or by reference.
+    fn parameters(text: &str, name: &str) -> Vec<String> {
+        let mut found = Vec::new();
+        for needle in [format!(": {name})"), format!(": &{name})")] {
+            for (i, _) in text.match_indices(&needle) {
+                let before = &text[..i];
+                let start = before
+                    .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .map_or(0, |j| j + 1);
+                found.push(before[start..].to_string());
+            }
+        }
+        found
+    }
+
+    /// Every `a.<field>` read outside strings, as `<file>: a.<field>`.
+    fn direct_reads(text: &str, file: &str) -> Vec<String> {
+        let bytes = text.as_bytes();
+        let mut reads = Vec::new();
+        let mut quoted = false;
+        let mut i = 0;
+        while i < bytes.len() {
+            if quoted {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'"' {
+                    quoted = false;
+                }
+                i += 1;
+                continue;
+            }
+            if bytes[i] == b'"' {
+                quoted = true;
+                i += 1;
+                continue;
+            }
+            let boundary = i == 0
+                || !(bytes[i - 1].is_ascii_alphanumeric()
+                    || bytes[i - 1] == b'_'
+                    || bytes[i - 1] == b'.');
+            if bytes[i] == b'a' && boundary && bytes.get(i + 1) == Some(&b'.') {
+                let mut end = i + 2;
+                while end < bytes.len()
+                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                {
+                    end += 1;
+                }
+                if end > i + 2 {
+                    if bytes.get(end) != Some(&b'(') {
+                        reads.push(format!("{file}: a.{}", &text[i + 2..end]));
+                    }
+                    i = end;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+        reads
     }
 
     /// Each `<name> { ... }` in `text`, without the braces. Comments are cut.
@@ -12935,17 +13001,23 @@ fn cloud_decides_about_every_flag() {
     );
     let mut matched = BTreeSet::new();
     let mut dropped = BTreeSet::new();
+    let mut reads = BTreeSet::new();
     for path in &files {
         let text = code(path);
+        let file = path.file_name().unwrap().to_str().unwrap();
+        reads.extend(direct_reads(&text, file));
         for name in &names {
             let found = patterns(&text, name);
-            let taken = [
-                format!(": {name})"),
-                format!(": &{name})"),
-                format!("::{name})"),
-            ]
-            .iter()
-            .any(|param| text.contains(param));
+            let params = parameters(&text, name);
+            for param in &params {
+                assert_eq!(
+                    param,
+                    "a",
+                    "{}: the {name} parameter is named `{param}`, not `a`",
+                    path.display()
+                );
+            }
+            let taken = !params.is_empty() || text.contains(&format!("::{name})"));
             assert!(
                 !taken || !found.is_empty(),
                 "{} reads {name} without a pattern that names every field",
@@ -12959,14 +13031,27 @@ fn cloud_decides_about_every_flag() {
                 );
                 matched.insert(*name);
                 for field in pattern.split(',') {
-                    if let Some(field) = field.trim().strip_suffix(": _") {
-                        dropped.insert(format!("{name}.{field}"));
+                    let Some((flag, binding)) = field.split_once(':') else {
+                        continue;
+                    };
+                    if binding.trim().starts_with('_') {
+                        dropped.insert(format!("{name}.{}", flag.trim()));
                     }
                 }
             }
         }
     }
     assert_eq!(matched, names, "cloud mode never takes these apart");
+
+    let expected_reads = [
+        // `run` picks the output after `filters` named every field.
+        "ls.rs: a.json",
+        "ls.rs: a.long",
+    ];
+    assert_eq!(
+        reads,
+        expected_reads.iter().map(|s| s.to_string()).collect()
+    );
 
     let expected = [
         // `commands::decide::checked` reads them.
