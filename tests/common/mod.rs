@@ -11,10 +11,10 @@ use tempfile::TempDir;
 pub mod stub;
 
 /// Removed from every child's environment: what `LEAKY_ENV` in `src/git.rs`
-/// strips (keep the two in step, and the `unset` lists in `scripts/*.sh`), the author and committer overrides, which
+/// strips (keep the two in step), the author and committer overrides, which
 /// would beat the `user.name` the scenarios assert, and the ref-format
 /// override, which would beat the fixture's `init.defaultRefFormat`. A test in
-/// `tests/cli.rs` checks this list against `LEAKY_ENV` and both scripts.
+/// `tests/cli.rs` checks this list against `LEAKY_ENV` and the scripts.
 pub const SCRUBBED_ENV: [&str; 23] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_CONFIG",
@@ -39,6 +39,18 @@ pub const SCRUBBED_ENV: [&str; 23] = [
     "GIT_COMMITTER_EMAIL",
     "GIT_COMMITTER_DATE",
     "GIT_DEFAULT_REF_FORMAT",
+];
+
+/// The variables that steer yman: with `YMAN_URL` and `YMAN_PROJECT` set, a
+/// command outside a tracker talks to the cloud server they name. Removed from
+/// every child's environment and unset by the scripts that start yman. A test
+/// in `tests/cli.rs` checks the copies.
+pub const YMAN_ENV: [&str; 5] = [
+    "YMAN_AUTHOR",
+    "YMAN_ACTOR",
+    "YMAN_URL",
+    "YMAN_PROJECT",
+    "YMAN_TOKEN",
 ];
 
 /// Proxy variables removed from every child, so a developer's proxy cannot
@@ -134,6 +146,9 @@ impl Fx {
         for key in PROXY_ENV {
             cmd.env_remove(key);
         }
+        for key in YMAN_ENV {
+            cmd.env_remove(key);
+        }
         // Discovery stops before the tempdir's parent, so a scenario that runs
         // outside any clone cannot find a repository the tempdir sits in.
         let ceiling = self.tmp.path().parent().unwrap_or(self.tmp.path());
@@ -148,11 +163,6 @@ impl Fx {
             .env("TERM", "dumb")
             .env("LC_ALL", "C")
             .env("PATH", self.path())
-            .env_remove("YMAN_AUTHOR")
-            .env_remove("YMAN_ACTOR")
-            .env_remove("YMAN_URL")
-            .env_remove("YMAN_PROJECT")
-            .env_remove("YMAN_TOKEN")
     }
 
     /// The `PATH` every sandboxed process sees: the directory of the built

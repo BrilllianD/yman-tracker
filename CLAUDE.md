@@ -39,7 +39,8 @@ past it, bump it in its own `ci:` commit that also fixes any new clippy lints.
   does not leak state) and forces `core.quotePath=false` and `color.ui=never`.
   `yman git` bypasses the wrapper so the user's own flags, colour and hooks
   survive, but strips the same environment (`LEAKY_ENV`); the fixture's
-  `SCRUBBED_ENV` and the `unset` lines in `scripts/*.sh` copy that list, and
+  `SCRUBBED_ENV`, the `unset` lines in `scripts/*.sh` and the three eval
+  scripts copy that list, and the four that start yman also clear `YMAN_ENV`;
   `tests/cli.rs` checks the copies.
 - User-facing strings are part of the contract. `tests/cli.rs` asserts many
   of them verbatim, and `docs/errors.md` lists the ones the spec pins down.

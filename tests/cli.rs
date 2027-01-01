@@ -13720,8 +13720,19 @@ fn sandbox_pins_xdg_config_and_system_attributes() {
     );
 }
 
-/// `LEAKY_ENV` is the source of truth; the fixture and both scripts keep
+/// (path from the repository root, text of its first git or yman call, starts yman)
+const ISOLATED_SCRIPTS: [(&str, &str, bool); 5] = [
+    ("scripts/spike-symref.sh", "git init", false),
+    ("scripts/synthetic-project.sh", "\"$yman\" \"$@\"", true),
+    ("skills/yman/evals/fixture.sh", "git init", true),
+    ("skills/yman/evals/run.sh", "$here/fixture.sh", true),
+    ("skills/yman/evals/selftest.sh", "$here/fixture.sh", true),
+];
+
+/// `LEAKY_ENV` is the source of truth; the fixture and the scripts keep
 /// copies, and a name missing from one lets the developer's environment in.
+/// Each name must be unset on a top-level line before the script's first git
+/// or yman call; one inside a function or subshell does not count.
 #[test]
 fn scrubbed_env_and_script_unsets_cover_leaky_env() {
     fn leaky_env() -> Vec<String> {
@@ -13749,10 +13760,14 @@ fn scrubbed_env_and_script_unsets_cover_leaky_env() {
         assert!(names.len() >= 16, "parse broke: {names:?}");
         names
     }
-    fn unset_names(script: &str) -> Vec<String> {
+    fn unset_names(script: &str) -> Vec<(usize, String)> {
         let mut logical = Vec::new();
         let mut cur = String::new();
-        for line in script.lines() {
+        let mut start = 0usize;
+        for (idx, line) in script.lines().enumerate() {
+            if cur.is_empty() {
+                start = idx + 1;
+            }
             match line.strip_suffix('\\') {
                 Some(head) => {
                     cur.push_str(head);
@@ -13760,34 +13775,62 @@ fn scrubbed_env_and_script_unsets_cover_leaky_env() {
                 }
                 None => {
                     cur.push_str(line);
-                    logical.push(std::mem::take(&mut cur));
+                    logical.push((start, std::mem::take(&mut cur)));
                 }
             }
         }
+        if !cur.is_empty() {
+            logical.push((start, cur));
+        }
         logical
-            .iter()
-            .filter(|l| l.trim_start().starts_with("unset "))
-            .flat_map(|l| l.split_whitespace().skip(1).map(str::to_string))
+            .into_iter()
+            .filter(|(_, l)| l.starts_with("unset "))
+            .flat_map(|(line, l)| {
+                l.split_whitespace()
+                    .skip(1)
+                    .map(move |name| (line, name.to_string()))
+                    .collect::<Vec<_>>()
+            })
             .collect()
     }
 
     let leaky = leaky_env();
-    let spike = unset_names(include_str!("../scripts/spike-symref.sh"));
-    let synthetic = unset_names(include_str!("../scripts/synthetic-project.sh"));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for name in &leaky {
         assert!(
             common::SCRUBBED_ENV.contains(&name.as_str()),
             "SCRUBBED_ENV misses {name}"
         );
     }
-    for (list, names) in [
-        ("spike-symref.sh", &spike),
-        ("synthetic-project.sh", &synthetic),
-    ] {
-        for name in leaky.iter().map(String::as_str).chain(common::SCRUBBED_ENV) {
+    for (path, first_call, starts_yman) in ISOLATED_SCRIPTS {
+        let script = std::fs::read_to_string(root.join(path))
+            .unwrap_or_else(|e| panic!("cannot read {path}: {e}"));
+        let names = unset_names(&script);
+        let first = script
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| !l.trim_start().starts_with('#'))
+            .find(|(_, l)| l.contains(first_call))
+            .map(|(idx, _)| idx + 1)
+            .unwrap_or_else(|| panic!("{path}: first call text {first_call:?} not found"));
+        let mut wanted: Vec<&str> = leaky
+            .iter()
+            .map(String::as_str)
+            .chain(common::SCRUBBED_ENV)
+            .collect();
+        if starts_yman {
+            wanted.extend(common::YMAN_ENV);
+        }
+        for name in wanted {
+            let hits: Vec<usize> = names
+                .iter()
+                .filter(|(_, n)| n.as_str() == name)
+                .map(|(line, _)| *line)
+                .collect();
             assert!(
-                names.iter().any(|n| n == name),
-                "scripts/{list} unset list misses {name}"
+                !hits.is_empty() && hits.iter().all(|line| *line < first),
+                "{path} must unset {name} on a top-level line before its first call \
+                 (line {first}), found at lines {hits:?}"
             );
         }
     }

@@ -68,7 +68,9 @@ chore, and a task assigned to somebody else, so "unassigned" is a real filter.
 
 `HOME` is deliberately left alone — the agent under test needs its own
 credentials — so git is isolated with `GIT_CONFIG_GLOBAL`,
-`GIT_CONFIG_NOSYSTEM` and a repo-local identity instead. `EDITOR` and `VISUAL`
+`GIT_CONFIG_NOSYSTEM` and a repo-local identity instead. Inherited `YMAN_*` and
+`GIT_*` variables are cleared at the top of the fixture and the runners, so an
+exported `YMAN_URL` cannot send the run to another server. `EDITOR` and `VISUAL`
 are unset for the run, so a case that reaches for an editor fails visibly
 rather than hanging.
 
