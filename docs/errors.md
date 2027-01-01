@@ -113,7 +113,7 @@ commit.
 | duplicate folders for one id | `duplicate task id <id>: <relA>, <relB>` — paths relative to `.yman`, so the two may differ only in their status directory |
 | bad status | `unknown status "<s>"; allowed: <list joined by ", ">` — cloud `ls` prints the same line, from the server's refusal |
 | bad type | `unknown type "<v>"; allowed: bug, feature, chore, epic` — an `m.yml` value, making the task broken; `--type` with a bad value is a usage error (exit 2): `error: invalid value '<v>' for '--type <TYPE>'` then `  [possible values: bug, feature, chore, epic]` |
-| unsupported config version | `invalid .yman/config.toml: unsupported version <n> (this yman understands 1 and 2)` |
+| unsupported config version | `invalid .yman/config.toml: unsupported version <n> (this yman understands 1 and 2)` — an integer `version` is checked on the raw file before any other key, so a future version's missing or retyped key does not hide it; a tombstone is still reported as moved (below); a missing or non-integer `version`, or text that is not TOML, gives the typed parse's error |
 | a non-string `mirror.poke_url` | `invalid .yman/config.toml: mirror.poke_url must be a string` |
 | tracker moved to a server (`config.toml` is a tombstone: `version = 0` and `moved_to = "<url>#<KEY>"`) | `this tracker moved to <url> (project <KEY>); pull the repository to get .yman.toml` — exit 1; `<KEY>` is after the last `#`; from every config load, `init` included (no `is not a yman history` prefix); inside a sync merge it starts the exit 3 message |
 | a status role on a version 1 config | `invalid .yman/config.toml: statuses.<key> needs version = 2; bump version in .yman/config.toml` |
@@ -122,7 +122,7 @@ commit.
 | a `statuses.list` entry with edge whitespace or a control character | `invalid .yman/config.toml: statuses.list entry "<s>" has edge whitespace or a control character` — `<s>` has control characters escaped |
 | a repeated `statuses.list` entry | `invalid .yman/config.toml: statuses.list lists "<s>" twice` |
 | a terminal entry outside the list | `invalid .yman/config.toml: statuses.terminal entry "<s>" is not in statuses.list` |
-| a terminal entry unusable as a directory | `invalid .yman/config.toml: statuses.terminal entry "<s>" is not a usable directory name; use letters, digits, "_" and "-"` |
+| a terminal entry, or the implicit done status, unusable as a directory | `invalid .yman/config.toml: statuses.terminal entry "<s>" is not a usable directory name; use letters, digits, "_" and "-"` — in a version 2 file without `statuses.terminal`, `<s>` is the done status, so the key it names may be missing from the file |
 | a repeated terminal entry | `invalid .yman/config.toml: statuses.terminal lists "<s>" twice` |
 | terminal entries differing only in case | `invalid .yman/config.toml: statuses.terminal entries "<a>" and "<b>" differ only in case; they would collide on a case-insensitive filesystem` |
 | several terminal statuses and no named done | `invalid .yman/config.toml: statuses.terminal lists more than one closed status, so statuses.done must say which one \`yman done\` means` |

@@ -3386,6 +3386,32 @@ fn a_lazy_refresh_that_brings_an_unloadable_config_fails_the_command() {
     );
 }
 
+/// A version 1 tracker whose version line is raised to 2 archives into the
+/// last status. If that is not a directory name the config is refused before
+/// `done` moves anything, instead of hiding the task.
+#[test]
+fn raising_the_version_with_an_unusable_last_status_is_refused() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.v1_config(&fx.a);
+    fx.yman(&fx.a).args(["add", "Fix login"]).assert().success();
+    let text = fx.read(&fx.a.join(".yman/config.toml"));
+    let raised = text.replace("version = 1", "version = 2").replace(
+        "list = [\"todo\", \"doing\", \"done\"]",
+        "list = [\"todo\", \"doing\", \"готово\"]",
+    );
+    fx.set_config(&fx.a, &raised);
+
+    let out = fx.yman(&fx.a).args(["done", "1"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("is not a usable directory name"),
+        "{}",
+        stderr(&out)
+    );
+    assert!(!fx.a.join(".yman/готово").exists(), "task was archived");
+}
+
 #[test]
 fn every_mutating_command_exits_3_during_a_merge() {
     let fx = Fx::new();

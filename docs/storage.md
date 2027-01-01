@@ -683,7 +683,7 @@ Validated on every load; each failure is reported as
 | `statuses.start`, `.done`, `.cancel`, `.terminal` need `version = 2` |
 | `statuses.start`, `.done`, `.cancel` are in `statuses.list` |
 | every `statuses.terminal` entry is in `statuses.list` |
-| every `statuses.terminal` entry is a usable directory name |
+| every `statuses.terminal` entry is a usable directory name, and so is the done status when `statuses.terminal` is unset (`version = 2` only) |
 | `statuses.terminal` has no repeat, and none differing only in ASCII case |
 | `statuses.terminal` contains the done status, and the cancel status when set |
 | `statuses.done` is named whenever `statuses.terminal` lists more than one status |
@@ -769,6 +769,11 @@ From that point an older `yman` refuses the repository outright with
 failure, because it also would not find the archived tasks. This applies to
 every repository `init` creates now: a new tracker cannot be read by a yman
 that predates version 2.
+
+When `statuses.terminal` is unset in version 2, the done status is the
+terminal one, so it must be a usable directory name too (see "Status roles"
+above). If the last status is not usable, first name others in `statuses.done`
+and `statuses.terminal`, or rename it.
 
 ### Tombstone
 
