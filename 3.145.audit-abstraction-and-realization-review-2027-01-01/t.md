@@ -10,4 +10,4 @@ Six of the seven 🔴 findings were reproduced with the released binary in scrat
 
 Order: priority 2 first. Of those, the two that need no unusual setup are the writers that wait (a plain `git fetch` and `yman ls` during `yman comment` reverts another clone's change) and union merge (two equal comments). `init` breaking `git fetch` is a small step with a large effect on new users.
 
-Open tasks that were not filed again: 86, 99, 119, 120, 122, 130-133, 135. The other 🔵 findings stay in the notes.
+Open tasks that were not filed again: 86, 99, 119, 120, 122, 130-133, 135. Every 🔵 finding is filed too: the steps whose titles start with "Minor:" group them by area.
