@@ -22,3 +22,11 @@ why: an error code after the commit would invite a retry that repeats the change
 evidence: inferred: autosync failures after the commit already keep exit 0
 result: open
 
+## 2027-01-02T16:32:52Z — Bronnikov Aleksandr
+
+phase: design
+decision: An option-like single word as a separate argument stays exit 2 and needs the -m=-Werror form; add "- title" still exits 2 and needs --
+why: otherwise a forgotten value would be stored as a comment
+evidence: measured: owner's answer on 2027-01-02, all 23 points of the audit145 owner-questions note accepted
+result: keep
+
