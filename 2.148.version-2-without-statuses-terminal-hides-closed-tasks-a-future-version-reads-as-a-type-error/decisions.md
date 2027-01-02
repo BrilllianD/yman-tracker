@@ -46,3 +46,11 @@ why: A 0.16.0 close against an attach on another clone leaves an f/ remnant at t
 evidence: measured: sync_keeps_files_added_to_a_task_under_an_unusable_status goes red when these folders are left out
 result: open
 
+## 2027-01-02T16:43:26Z — Bronnikov Aleksandr
+
+phase: -
+decision: Added a folder without m.yml to a_broken_folder_in_a_status_dir_is_listed_with_its_path
+why: The plan's planted defect for step 1 stayed green on it: its hand-made folder has an m.yml
+evidence: measured: red with the defect after the addition
+result: open
+
