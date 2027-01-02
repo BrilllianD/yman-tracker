@@ -11,13 +11,28 @@ step 1, it selects the backend; in cloud mode none of the steps in this section 
 
 1. **Discover** the repository. Failure is `not inside a git repository`,
    followed by git's own reason.
+
+   A command that waits for a person or a pipe does its reading here, before
+   step 2: `comment` without `-m`; `add` with `-e`, `--body-file` or
+   `--sections` (any path, since it can name a pipe); `set` and `state set`
+   with `--body-file`; `rm` and `tags rm` without `-f`. It first runs the
+   preflight, the lazy refresh and the checks that can refuse it (the task
+   exists, the arguments and the status are valid; what `rm` and `tags rm`
+   will ask about), then reads stdin, the editor or the answer with no lock
+   held, then starts again at step 2, and the body loads the task again. This
+   first look takes the lock only when it is free, and releases it before
+   anything is read; when another command holds it and a check fails, the look
+   waits for the lock and checks once more before it refuses. The second pass
+   repeats no unknown-key, refresh-policy or refresh-failure warning. `edit`
+   is the one exception: it edits `t.md` in place, so it holds the lock while
+   its editor is open.
 2. **Lock**, for the mutating commands (listed below) and `sync`: an advisory
    lock on `yman.lock` in the `.yman` worktree's private git dir, held until
    the command exits, autosync included. A command that finds it held prints
    `note: waiting for another yman command in this clone to finish` and
    waits, with no timeout. Readers and `refresh` never wait for it; they take
    it only for a fast-forward (step 4), and only when it is free (an open
-   editor under `edit`, `add -e` or `comment -e` keeps other writers waiting).
+   editor under `edit` keeps other writers waiting).
    A crashed process releases it with the process. The commands that wait for
    the lock print `warning: cannot lock <path>: <why>; not serialising with
    other yman commands` on a filesystem that cannot lock, and run
@@ -829,7 +844,8 @@ when it is empty or carries whitespace, a comma or a control character — the
 comma separates the `ls` TAGS column and the flow sequence `m.yml` accepts, and
 whitespace makes `-t` unusable without quoting. Tags are checked before the
 editor opens, before `--body-file` reads stdin and before an id is minted, so a
-typo costs neither an id nor a half-written folder. `-t UI -t ui` is one tag.
+typo costs neither an id nor a half-written folder. The status is checked at the
+same point. `-t UI -t ui` is one tag.
 The title is trimmed and refused, at the same point, when it is empty
 (`title must not be empty`) or still contains a control character — a newline,
 a carriage return, a tab, an escape, anything `char::is_control` matches, and
@@ -861,16 +877,20 @@ the type its tags give: `add -t epic` creates an epic, stored as `type: epic`
 with the tag dropped. With `--type` given, `-t epic` stays a plain tag. A bad
 value is a usage error, exit 2. The body comes from `-m`,
 or from `--body-file PATH` (`-` reads stdin); the two exclude each other and
-`-e`. With `-e`, the editor opens before the
-first commit, so a title typed there renames the folder by plain rename — the
-placeholder never enters git history. If the editor cannot be started, exits
-non-zero or is killed, or leaves a `t.md` that no longer parses or whose title
-the rule above refuses, the new folder is removed, along with a status
-directory created for it (`done/` under an archive config), and nothing is
-committed:
-`editor exited with status N; task not added`, or
-`t.md invalid after edit: <why>; task not added`. The id is not
-spent, and what was typed in the editor is lost with the folder.
+`-e`. `--body-file` and `--sections` are read before the lock
+([§1](#1-what-runs-before-a-command-body)). With `-e`, the editor also runs
+before the lock, on a temp file outside `.yman` named
+`yman-add-<pid>-<nanos>-<n>.md` (created exclusively, mode 0600 on unix) that
+holds the `t.md` yman would write; the folder is named after the title typed
+there, so the placeholder never enters git history. If the editor cannot be
+started, exits non-zero or is killed, the temp file is removed and nothing is
+created: `editor exited with status N; task not added`. Every later failure —
+text that no longer parses or whose title the rule above refuses
+(`t.md invalid after edit: <why>; task not added`), a sync merge started
+meanwhile, a failed commit — keeps the file and prints
+`note: your text is kept in <path>` on stderr before the error. A failed write
+or commit also removes the task folder, along with a status directory created
+for it (`done/` under an archive config), and the id is not spent.
 
 `--sections PATH` (`-` reads stdin) creates one task per section of a markdown
 file instead of one from a title; it excludes the title, `-m`, `--body-file`
@@ -927,8 +947,7 @@ blocked role, and the ids `--relate`/`--waits-on` name the server answers.
 With `-e`, the editor is resolved before any request, then a temp file named
 `yman-add-<pid>-<nanos>-<n>.md` (created exclusively, mode 0600 on unix)
 holding the `t.md` git mode would write is opened. A failed editor removes it
-with `editor exited with status N; task not added`, as git mode removes the
-new folder. Text that does not parse keeps the file: the note
+with `editor exited with status N; task not added`, as in git mode. Text that does not parse keeps the file: the note
 `note: your text is kept in <path>` prints on stderr, then
 `t.md invalid after edit: <why>; task not added`. Otherwise the edited title
 and body go in the one `POST`; a request failure keeps the file and prints
@@ -947,13 +966,13 @@ terminal; otherwise the command fails at once with
 `no terminal for vi; set $EDITOR, or use yman set <id> --body / --body-file`
 rather than leaving a `vi` waiting on a pipe. The same rule covers `add -e`
 and `comment -e`, whose messages name `-m / --body-file` and `-m` instead. A
-non-zero editor exit aborts and leaves the file alone (under `add -e` it
-removes the new folder instead, under `comment -e` its temp file; see `add`
-and `comment`). While the editor runs, yman ignores SIGINT and SIGQUIT on Unix, so
+non-zero editor exit aborts and leaves the file alone (under `add -e` and
+`comment -e` it removes the temp file instead; see `add` and `comment`).
+`edit` holds the lock while its editor is open, so other writers wait for it. While the editor runs, yman ignores SIGINT and SIGQUIT on Unix, so
 a Ctrl-C reaches only the editor and is reported as a failed editor run, and the
 cleanup under `add` and `comment` still runs; yman killed by another signal
-(SIGTERM, SIGKILL), or a power loss, leaves the new folder or the temp file
-behind. If the file no longer parses, or its title carries a control character
+(SIGTERM, SIGKILL), or a power loss, leaves the temp file of `add -e` or
+`comment -e` behind. If the file no longer parses, or its title carries a control character
 (the rule under `add`), the command fails with
 `t.md invalid after edit: <why>; fix the file then run: yman edit <id>`,
 commits nothing and **does not revert the user's text**; the next `sync`
@@ -1096,7 +1115,8 @@ newlines, as `t.md` is rendered that way, so re-applying the same text is
 `no changes`. `--body ""` clears the body. The line is `<id>: body updated`
 and the token `body`; a body change alone never renames the folder. A source
 that cannot be read fails with `cannot read <path>: <why>` before anything is
-written.
+written. `--body-file` is read before the lock, after the checks that can refuse
+the command ([§1](#1-what-runs-before-a-command-body)).
 
 `start` and `done` resolve to `statuses.start` and `statuses.done`, falling back
 to `list[1]` and `list.last()` when those are unset.
@@ -1199,7 +1219,11 @@ so its line reads `<id>: tags -<old>` where the others read
 `remove tag "<tag>" from <n> tasks? [y/N] ` (`1 task` for one) on stderr — asked only once the count is
 known, since confirming a removal without knowing it touches forty tasks is not
 consent. Anything but `y`/`Y` aborts. Without a terminal and without `-f` it
-refuses with `refusing to remove without -f`, the same wording as `rm`.
+refuses with `refusing to remove without -f`, the same wording as `rm`. The
+prompt holds no lock, and the answer counts only for the number it showed: when
+the tag is on another number of tasks by then, it refuses with
+`tag "<tag>" is now on <n> task(s), not <m>; nothing removed, run it again`.
+Only the number is compared, not which tasks carry the tag.
 
 Both are **one** commit for every task they touch: renaming a tag is a single
 decision, and a half-applied rename would leave the vocabulary in a state
@@ -1227,7 +1251,8 @@ which another writer can make differ from the count the prompt showed.
 end of file); exactly one of the two, else a usage error, exit 2. The text is
 trimmed and written, plus a final newline, over `.yman/state.md` — the whole
 file is replaced — and committed as `yman: state`. Blank text is
-`empty state`. The same text again stages nothing and is not an error. Prints
+`empty state`. `--body-file` is read before the lock
+([§1](#1-what-runs-before-a-command-body)). The same text again stages nothing and is not an error. Prints
 `state updated`. Mutating: refused with exit 3 while a sync merge is unresolved.
 
 In cloud mode `state set` sends one `POST /api/projects/state/update` with
@@ -1240,7 +1265,10 @@ state` before any request. The server refuses text over 1 MiB, which prints
 
 On a terminal, prompts `remove task 14 "Fix login"? [y/N]` on stderr; anything but `y`/`Y`
 aborts. Without a terminal and without `-f`, it refuses rather than assume
-consent.
+consent. The prompt holds no lock, and the answer counts only for the title it
+showed: a task renamed meanwhile is refused with
+`task <id> is now "<new title>", not "<asked title>"; nothing removed, run it
+again`, and one removed meanwhile is `task <id> not found`, exit 4.
 
 The removal is staged first: `git rm` refuses a folder with local edits, and that
 refusal stops the command before any other task's `related` is rewritten.
@@ -1352,11 +1380,16 @@ on unix: an existing path, a symlink included, is never opened, truncated or
 followed — another name is tried instead. While the editor runs, yman ignores
 SIGINT and SIGQUIT on Unix, so a Ctrl-C reaches only the editor and the cleanup
 below still runs; yman killed by another signal (SIGTERM, SIGKILL), or a power loss,
-leaves the file behind. In every other case it is removed: after the comment is
-committed, when the editor fails
-(`editor exited with status N; comment not added`), when the text is empty, and
-when a later step fails (the entry cannot be written, the commit fails). The
-one exception is an unreadable text: when the editor's text cannot be read back
+leaves the file behind. It is removed after the comment is committed, when the
+editor fails (`editor exited with status N; comment not added`) and when the
+text is empty. Every later failure (the task removed or a sync merge started
+while the editor was open, the entry cannot be written, the commit fails) keeps
+it and prints `note: your text is kept in <path>` on stderr before the error,
+which keeps its own text and exit code. Ctrl-C while the command waits for the
+lock leaves the file without naming it. The editor and stdin are read before
+the lock, and the task is loaded again under it, so what others changed in the
+task meanwhile stays. Text from stdin is not saved when a later step fails.
+Another case that keeps the file is an unreadable text: when the editor's text cannot be read back
 (it saved Latin-1, say) the command fails with
 `cannot read the comment from <path>: <why>; the file is kept`,
 names the file, keeps it and commits nothing. A temp file the editor

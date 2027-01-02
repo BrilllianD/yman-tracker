@@ -2,16 +2,27 @@ use crate::cli::RmArgs;
 use crate::plan;
 use crate::repo::Context;
 use crate::task;
-use anyhow::Result;
+use anyhow::{Result, bail};
 
+use super::input::Asked;
 use super::quote_title;
 
-pub fn run(ctx: &mut Context, a: RmArgs) -> Result<()> {
+pub(super) fn asked(ctx: &Context, a: &RmArgs) -> Result<Asked> {
+    let title = task::find(&ctx.ydir, &a.id)?.title;
+    Ok(Asked::Task { title })
+}
+
+pub fn run(ctx: &mut Context, a: RmArgs, asked: Option<Asked>) -> Result<()> {
     let t = task::find(&ctx.ydir, &a.id)?;
     let id = t.id().to_string();
 
-    if !a.force {
-        super::confirm_remove(&format!("remove task {id} \"{}\"?", t.title))?;
+    if let Some(Asked::Task { title }) = asked
+        && title != t.title
+    {
+        bail!(
+            "task {id} is now \"{}\", not \"{title}\"; nothing removed, run it again",
+            t.title
+        );
     }
 
     // The removal is staged first because `git rm` refuses a folder with local

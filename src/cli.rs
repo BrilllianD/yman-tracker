@@ -801,6 +801,24 @@ impl Cmd {
         self.is_mutating() || matches!(self, Cmd::Sync(_))
     }
 
+    /// Writers that wait for a person or a pipe; `main` lets them read before
+    /// it takes the lock. Any `--body-file` or `--sections` path counts, since
+    /// it can name a pipe. `edit` is not here: it edits `t.md` in place, so it
+    /// holds the lock while its editor is open.
+    pub fn reads_input(&self) -> bool {
+        match self {
+            Cmd::Comment(a) => a.message.is_none(),
+            Cmd::Add(a) => a.edit || a.body_file.is_some() || a.sections.is_some(),
+            Cmd::Set(a) => a.body_file.is_some(),
+            Cmd::State(a) => {
+                matches!(&a.action, Some(StateAction::Set(s)) if s.body_file.is_some())
+            }
+            Cmd::Rm(a) => !a.force,
+            Cmd::Tags(a) => matches!(&a.action, Some(TagsAction::Rm(r)) if !r.force),
+            _ => false,
+        }
+    }
+
     /// Commands that run their own refresh logic, or must not trigger one.
     pub fn skips_lazy_refresh(&self) -> bool {
         matches!(

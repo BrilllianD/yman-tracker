@@ -9,15 +9,14 @@
 use crate::cli::AddArgs;
 use crate::cloud::Target;
 use crate::cloud::client::Client;
-use crate::cloud::edit;
 use crate::cloud::wire::{self, NewTask};
 use crate::commands;
-use crate::commands::comment::TempFile;
+use crate::commands::add::edit_in_editor;
 use crate::commands::editor;
 use crate::sections;
 use crate::tags;
 use crate::task::{self, TaskType};
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 
 pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
     let AddArgs {
@@ -116,7 +115,7 @@ pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
             Ok(answer) => answer,
             Err(e) => {
                 return Err(match tmp {
-                    Some(file) => edit::kept(file, e),
+                    Some(file) => file.kept(e),
                     None => e,
                 });
             }
@@ -126,39 +125,6 @@ pub(super) fn run(target: &Target, a: AddArgs) -> Result<()> {
     }
     drop(tmp);
     Ok(())
-}
-
-/// Write the `t.md` git mode would write into a temp file, run the editor and
-/// return the live file with the parsed title and body. Unparsable text keeps
-/// the file, through [`edit::kept`]; a failed editor drops it, as git mode
-/// removes the new folder. The caller applies the same `kept` to a failed
-/// request.
-fn edit_in_editor(title: &str, body: Option<&str>) -> Result<(TempFile, String, Option<String>)> {
-    let tmp = TempFile::create("add", &task::render_md(title, body.unwrap_or("")))?;
-    editor::run_editor(tmp.path(), "task not added", "-m / --body-file")?;
-    let text = match std::fs::read_to_string(tmp.path()) {
-        Ok(text) => text,
-        Err(e) => {
-            return Err(edit::kept(
-                tmp,
-                anyhow!("t.md invalid after edit: cannot read t.md: {e}; task not added"),
-            ));
-        }
-    };
-    let parsed = task::extract_title(&text)
-        .and_then(|(title, body)| task::clean_title(&title).map(|title| (title, body)));
-    let (title, body) = match parsed {
-        Ok(parsed) => parsed,
-        Err(e) => {
-            return Err(edit::kept(
-                tmp,
-                anyhow!("t.md invalid after edit: {e:#}; task not added"),
-            ));
-        }
-    };
-    let body = task::body_edges(&body);
-    let body = (!body.is_empty()).then(|| body.to_string());
-    Ok((tmp, title, body))
 }
 
 /// `added <id>  <dir>`: the id is [`wire::Created::shown_id`], else the task

@@ -11,12 +11,12 @@ use crate::cloud::Target;
 use crate::cloud::client::Client;
 use crate::cloud::edit;
 use crate::cloud::wire;
-use crate::commands::comment::TempFile;
+use crate::commands::comment::from_editor;
 use crate::commands::editor;
 use crate::errors::NotFound;
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use serde::de::IgnoredAny;
-use std::io::{ErrorKind, IsTerminal, Read};
+use std::io::{IsTerminal, Read};
 
 pub(super) fn run(target: &Target, a: CommentArgs) -> Result<()> {
     let CommentArgs { id, message, edit } = a;
@@ -29,10 +29,10 @@ pub(super) fn run(target: &Target, a: CommentArgs) -> Result<()> {
         editor::resolve_editor("-m")?;
         let client = Client::new(target)?;
         let _: IgnoredAny = client.read_task("/tasks/get", &id, &[])?;
-        let (tmp, raw) = from_editor(&id)?;
+        let (tmp, raw) = from_editor(&edit::safe_label(&id))?;
         let body_md = text(Some(raw))?;
         if let Err(e) = post(&client, target, &id, body_md) {
-            return Err(edit::kept(tmp, e));
+            return Err(tmp.kept(e));
         }
         println!("commented on {}", id);
         drop(tmp);
@@ -56,27 +56,6 @@ fn post(client: &Client, target: &Target, id: &str, body_md: String) -> Result<(
         },
     )?;
     Ok(())
-}
-
-/// A temp file for the comment, edited in place, then read back. The file is
-/// returned live so a failed request can keep it; a failed editor drops it
-/// (`comment not added`). A file the editor removed counts as empty text.
-/// Unreadable text keeps the file through `keep`, naming the path itself, so
-/// no `note:` line is printed.
-fn from_editor(id: &str) -> Result<(TempFile, String)> {
-    let tmp = TempFile::create(&format!("comment-{}", edit::safe_label(id)), "")?;
-    editor::run_editor(tmp.path(), "comment not added", "-m")?;
-    match std::fs::read_to_string(tmp.path()) {
-        Ok(raw) => Ok((tmp, raw)),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok((tmp, String::new())),
-        Err(e) => {
-            let path = tmp.keep();
-            Err(anyhow!(
-                "cannot read the comment from {}: {e}; the file is kept",
-                path.display()
-            ))
-        }
-    }
 }
 
 /// The comment text: `-m` as given, else stdin to the end when it is not a

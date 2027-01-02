@@ -14,6 +14,7 @@ pub mod git;
 pub mod guide;
 pub mod hooks;
 pub mod init;
+pub mod input;
 pub mod log;
 pub mod ls;
 pub mod merge_driver;
@@ -32,6 +33,7 @@ pub mod tags;
 use crate::cli::Cmd;
 use crate::repo::Context;
 use anyhow::{Result, bail};
+use input::Input;
 use std::io::{BufRead, IsTerminal, Write};
 
 /// The confirmation `rm` and `tags rm` ask before removing anything: off a
@@ -228,9 +230,9 @@ pub fn actor(ctx: &Context) -> Result<String> {
 /// without `-x`, so ignored files are never touched. `edit` is excluded from the hard
 /// reset because its file holds the user's own text: it is only unstaged. Nothing is
 /// undone while a merge is in progress.
-pub fn dispatch(ctx: &mut Context, cmd: Cmd) -> Result<()> {
+pub fn dispatch(ctx: &mut Context, cmd: Cmd, input: Input) -> Result<()> {
     if !cmd.is_mutating() {
-        return run_cmd(ctx, cmd);
+        return run_cmd(ctx, cmd, input);
     }
     let keep_edits = matches!(cmd, Cmd::Edit(_));
     let clean_before = match ctx.wt.is_dirty() {
@@ -238,7 +240,7 @@ pub fn dispatch(ctx: &mut Context, cmd: Cmd) -> Result<()> {
         // Cannot tell: assume the tree held something of the user's.
         Err(_) => false,
     };
-    let result = run_cmd(ctx, cmd);
+    let result = run_cmd(ctx, cmd, input);
     // Preflight refuses a mutating command during a merge, so one in progress
     // now was started by `claim` and stopped on a conflict. It is the user's to
     // resolve or abort; a reset would throw it away.
@@ -270,10 +272,10 @@ fn undo_uncommitted(ctx: &Context, restore_tree: bool) {
     }
 }
 
-fn run_cmd(ctx: &mut Context, cmd: Cmd) -> Result<()> {
+fn run_cmd(ctx: &mut Context, cmd: Cmd, input: Input) -> Result<()> {
     match cmd {
         Cmd::Init(a) => init::run(ctx, a),
-        Cmd::Add(a) => add::run(ctx, a),
+        Cmd::Add(a) => add::run(ctx, a, input.items),
         Cmd::Ls(a) => ls::run(ctx, a),
         Cmd::Show(a) => show::run(ctx, a),
         Cmd::Plan(a) => plan::run(ctx, a),
@@ -286,7 +288,7 @@ fn run_cmd(ctx: &mut Context, cmd: Cmd) -> Result<()> {
         Cmd::Cancel(a) => set::run_cancel(ctx, &a.ids, a.message),
         Cmd::Reopen(a) => set::run_reopen(ctx, &a.ids, a.message),
         Cmd::Prio(a) => set::run_prio(ctx, &a.ids, a.priority, a.message),
-        Cmd::Rm(a) => rm::run(ctx, a),
+        Cmd::Rm(a) => rm::run(ctx, a, input.asked),
         Cmd::Attach(a) => attach::run(ctx, a),
         Cmd::Detach(a) => attach::run_detach(ctx, a),
         Cmd::Cat(a) => cat::run(ctx, a),
@@ -298,7 +300,7 @@ fn run_cmd(ctx: &mut Context, cmd: Cmd) -> Result<()> {
         Cmd::Status(a) => status::run(ctx, a),
         Cmd::Login(_) => unreachable!("main refuses login in git mode before discovery"),
         Cmd::Inbox(_) => unreachable!("main refuses inbox in git mode before discovery"),
-        Cmd::Tags(a) => tags::run(ctx, a),
+        Cmd::Tags(a) => tags::run(ctx, a, input.asked),
         Cmd::State(a) => state::run(ctx, a),
         Cmd::Retire(_) => unreachable!("main answers retire before discovery"),
         // `main` answers documentation commands and `merge-driver` before

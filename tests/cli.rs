@@ -5514,13 +5514,15 @@ fn add_with_an_unparsable_edit_leaves_no_task() {
     let out = fx
         .yman(&fx.a)
         .env("EDITOR", &editor)
+        .env("TMPDIR", fx.tmp.path())
         .args(["add", "Placeholder", "-e"])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let error = kept_text(&fx, &stderr(&out), "no heading at all\n");
     assert_eq!(
-        stderr(&out).trim(),
-        "error: t.md invalid after edit: t.md must start with \"# Title\"; task not added"
+        error,
+        "error: t.md invalid after edit: t.md must start with \"# Title\"; task not added\n"
     );
 
     assert!(fx.task_dirs(&fx.a).is_empty(), "{:?}", fx.task_dirs(&fx.a));
@@ -5530,36 +5532,38 @@ fn add_with_an_unparsable_edit_leaves_no_task() {
     assert!(!ls.contains("Placeholder"), "{ls}");
 }
 
-/// An aborted `add -e` into a closed status also removes the archive
+/// A failed commit of `add` into a closed status also removes the archive
 /// directory it had to create. Git ignores an empty directory, so the tree
-/// read clean while the directory stayed on disk.
+/// read clean while the directory stayed on disk. The stray file makes the
+/// tree dirty, so only `add`'s own cleanup can take the folder back.
+#[cfg(unix)]
 #[test]
-fn add_with_a_failing_editor_removes_the_archive_dir_it_made() {
+fn add_with_a_failing_commit_removes_the_archive_dir_it_made() {
     let fx = Fx::new();
     fx.yman(&fx.a).arg("init").assert().success();
     fx.v2_config(&fx.a);
     let done = fx.a.join(".yman").join("done");
     assert!(!done.exists());
+    fx.write(&fx.a.join(".yman/stray.txt"), "x");
+    let add = || {
+        let out = fx
+            .yman_shimmed(&fx.a, "[ \"$sub\" = commit ] && exit 1\n")
+            .args(["add", "Placeholder", "-s", "done"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert_eq!(
+            fx.git(&fx.a.join(".yman"), &["status", "--porcelain"]),
+            "?? stray.txt"
+        );
+    };
 
-    let out = fx
-        .yman(&fx.a)
-        .env("EDITOR", "false")
-        .args(["add", "Placeholder", "-s", "done", "-e"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    add();
     assert!(!done.exists(), "{} left behind", done.display());
-    assert_eq!(fx.git(&fx.a.join(".yman"), &["status", "--porcelain"]), "");
 
     // A directory that was already there stays, empty or not.
     std::fs::create_dir(&done).unwrap();
-    let out = fx
-        .yman(&fx.a)
-        .env("EDITOR", "false")
-        .args(["add", "Placeholder", "-s", "done", "-e"])
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    add();
     assert!(done.is_dir());
     assert_eq!(std::fs::read_dir(&done).unwrap().count(), 0);
 }
@@ -11824,12 +11828,14 @@ fn add_refuses_a_title_with_a_control_character() {
     let out = fx
         .yman(&fx.a)
         .env("EDITOR", &editor)
+        .env("TMPDIR", fx.tmp.path())
         .args(["add", "Placeholder", "-e"])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let error = kept_text(&fx, &stderr(&out), "# Ring\u{7}bell\n\nbody\n");
     assert_eq!(
-        stderr(&out).trim_end(),
+        error.trim_end(),
         format!(
             "error: t.md invalid after edit: {}; task not added",
             control_title_error(r#""Ring\u{7}bell""#).trim_start_matches("error: ")
@@ -18135,5 +18141,375 @@ fn a_file_is_not_given_to_an_unreadable_task_of_a_reused_id() {
             &["log", "--oneline", "HEAD", "MERGE_HEAD", "--", &spec],
         );
         assert_eq!(!log.trim().is_empty(), used, "{id}: {log}");
+    }
+}
+
+/// The error lines that follow `note: your text is kept in <path>`, after the
+/// file it names is checked to hold `text`. The test sets `TMPDIR` to the
+/// fixture's directory, so the file goes with it.
+fn kept_text(fx: &Fx, err: &str, text: &str) -> String {
+    let (note, rest) = err.split_once('\n').unwrap();
+    let path = note
+        .strip_prefix("note: your text is kept in ")
+        .unwrap_or_else(|| panic!("{err}"));
+    assert!(Path::new(path).starts_with(fx.tmp.path()), "{path}");
+    assert_eq!(fx.read(Path::new(path)), text);
+    rest.to_string()
+}
+
+/// `yman` in `dir`, running with its output piped, for a test that acts while
+/// it waits.
+fn start(fx: &Fx, dir: &Path, args: &[&str], stdin: std::process::Stdio) -> std::process::Child {
+    let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_yman"));
+    fx.sandbox(&mut cmd);
+    cmd.current_dir(dir)
+        .args(args)
+        .stdin(stdin)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+/// Wait at most 20 s for `child`; one that is still running then is killed and
+/// fails the test.
+fn ends(mut child: std::process::Child) -> std::process::Output {
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        if started.elapsed().as_secs() >= 20 {
+            child.kill().unwrap();
+            panic!(
+                "still running: {}",
+                stderr(&child.wait_with_output().unwrap())
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    child.wait_with_output().unwrap()
+}
+
+/// A fresh tracker in clone A with the tasks `One` (tag `x`) and `Two`.
+fn one_and_two() -> Fx {
+    let fx = Fx::new();
+    for args in [&["init"][..], &["add", "One", "-t", "x"], &["add", "Two"]] {
+        fx.yman(&fx.a).args(args).assert().success();
+    }
+    fx
+}
+
+/// `yman <args>` in clone A, which must succeed while another command waits.
+fn meanwhile(fx: &Fx, args: &[&str]) -> std::process::Output {
+    fx.yman(&fx.a)
+        .args(args)
+        .timeout(std::time::Duration::from_secs(20))
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_writer_reading_stdin_does_not_block_another() {
+    use std::io::Write;
+    for args in [
+        &["comment", "1"][..],
+        &["add", "Three", "--body-file", "-"],
+        &["add", "--sections", "-"],
+        &["set", "1", "--body-file", "-"],
+        &["state", "set", "--body-file", "-"],
+    ] {
+        let fx = one_and_two();
+        let mut child = start(&fx, &fx.a, args, std::process::Stdio::piped());
+        let mut pipe = child.stdin.take().unwrap();
+        // More than a pipe holds: once the write returns, yman is reading.
+        pipe.write_all(b"# Typed\n").unwrap();
+        pipe.write_all("word \n".repeat(40_000).as_bytes()).unwrap();
+        let done = meanwhile(&fx, &["done", "2"]);
+        drop(pipe);
+        let out = ends(child);
+        assert!(done.status.success(), "{args:?}: {}", stderr(&done));
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        let log = fx.git(&fx.a.join(".yman"), &["log", "--format=%s"]);
+        assert!(
+            log.lines().nth(1).unwrap().starts_with("task(2)"),
+            "{args:?}: {log}"
+        );
+    }
+}
+
+#[test]
+fn comment_written_while_others_worked_lands_in_the_task() {
+    let fx = one_and_two();
+    let editor = fx.script(
+        "ed",
+        &format!(
+            "echo typed > \"$1\"\ncd '{}' && timeout 20 '{yman}' done 1 && \
+             timeout 20 '{yman}' set 1 --title New\n",
+            fx.a.display(),
+            yman = env!("CARGO_BIN_EXE_yman"),
+        ),
+    );
+    let out = fx
+        .yman(&fx.a)
+        .env("EDITOR", &editor)
+        .args(["comment", "1", "-e"])
+        .timeout(std::time::Duration::from_secs(60))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(fx.title(&fx.a, "1"), "New");
+    assert!(
+        fx.read(&fx.task_dir(&fx.a, "1").join("d.md"))
+            .contains("typed")
+    );
+    assert_eq!(fx.git(&fx.a.join(".yman"), &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn comment_text_is_kept_when_the_task_is_removed_meanwhile() {
+    let fx = one_and_two();
+    let editor = fx.script(
+        "ed",
+        &format!(
+            "echo typed > \"$1\"\ncd '{}' && timeout 20 '{}' rm 2 -f\n",
+            fx.a.display(),
+            env!("CARGO_BIN_EXE_yman"),
+        ),
+    );
+    let out = fx
+        .yman(&fx.a)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", fx.tmp.path())
+        .args(["comment", "2", "-e"])
+        .timeout(std::time::Duration::from_secs(60))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{}", stderr(&out));
+    // The editor's own `rm` prints before the note.
+    let err = stderr(&out);
+    let note = &err[err.find("note: your text is kept in ").expect(&err)..];
+    assert_eq!(kept_text(&fx, note, "typed\n"), "error: task 2 not found\n");
+}
+
+#[test]
+fn add_with_a_merge_started_during_the_editor_keeps_the_text() {
+    let fx = one_and_two();
+    let editor = fx.script(
+        "ed",
+        &format!(
+            "echo '# typed' > \"$1\"\ncd '{}' && \
+             git -C .yman rev-parse HEAD~1 > \"$(git -C .yman rev-parse --git-path MERGE_HEAD)\"\n",
+            fx.a.display()
+        ),
+    );
+    let out = fx
+        .yman(&fx.a)
+        .env("EDITOR", &editor)
+        .env("TMPDIR", fx.tmp.path())
+        .args(["add", "P", "-e"])
+        .timeout(std::time::Duration::from_secs(60))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    let error = kept_text(&fx, &stderr(&out), "# typed\n");
+    assert!(error.starts_with("error: "), "{error}");
+    assert_eq!(fx.task_dirs(&fx.a).len(), 2, "{:?}", fx.task_dirs(&fx.a));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_prompt_holds_no_lock_and_only_for_what_it_said() {
+    use std::io::{Read, Write};
+    for (args, other, answer, code, want) in [
+        (&["rm", "1"][..], &["done", "2"][..], "y\n", 0, ""),
+        (
+            &["rm", "1"],
+            &["set", "1", "--title", "New"],
+            "y\n",
+            1,
+            "error: task 1 is now \"New\", not \"One\"; nothing removed, run it again\n",
+        ),
+        (
+            &["rm", "1"],
+            &["rm", "1", "-f"],
+            "y\n",
+            4,
+            "error: task 1 not found\n",
+        ),
+        (&["rm", "1"], &["done", "2"], "n\n", 1, "error: aborted\n"),
+        (&["tags", "rm", "x"], &["done", "2"], "y\n", 0, ""),
+        (
+            &["tags", "rm", "x"],
+            &["set", "2", "--tag", "x"],
+            "y\n",
+            1,
+            "error: tag \"x\" is now on 2 tasks, not 1; nothing removed, run it again\n",
+        ),
+    ] {
+        let fx = one_and_two();
+        let (mut keys, terminal) = common::pty();
+        let mut child = start(&fx, &fx.a, args, terminal.into());
+        let mut err = child.stderr.take().unwrap();
+        let (mut seen, mut byte) = (Vec::new(), [0]);
+        while !seen.ends_with(b"[y/N] ") {
+            err.read_exact(&mut byte)
+                .unwrap_or_else(|e| panic!("{args:?}: {e}: {}", String::from_utf8_lossy(&seen)));
+            seen.push(byte[0]);
+        }
+        let done = meanwhile(&fx, other);
+        if !done.status.success() {
+            child.kill().unwrap();
+        }
+        assert!(
+            done.status.success(),
+            "{args:?} {other:?}: {}",
+            stderr(&done)
+        );
+        let head = fx.git(&fx.a.join(".yman"), &["rev-parse", "HEAD"]);
+        keys.write_all(answer.as_bytes()).unwrap();
+        let status = ends(child).status;
+        let mut rest = String::new();
+        err.read_to_string(&mut rest).unwrap();
+        assert_eq!(status.code(), Some(code), "{args:?} {other:?}: {rest}");
+        if code == 0 {
+            assert_ne!(fx.git(&fx.a.join(".yman"), &["rev-parse", "HEAD"]), head);
+        } else {
+            assert_eq!(rest, want, "{args:?} {other:?}");
+            assert_eq!(fx.git(&fx.a.join(".yman"), &["rev-parse", "HEAD"]), head);
+        }
+    }
+}
+
+#[test]
+fn a_refused_command_reads_nothing_first() {
+    let fx = one_and_two();
+    let mark = fx.tmp.path().join("editor-ran");
+    let editor = fx.script("ed", &format!(": > '{}'\n", mark.display()));
+    for (args, code) in [
+        (&["comment", "9"][..], 4),
+        (&["set", "9", "--body-file", "-"], 4),
+        (&["set", "1", "--status", "nope", "--body-file", "-"], 1),
+        (&["set", "1", "-m", " ", "--body-file", "-"], 1),
+        (&["add", "X", "-s", "nope", "--body-file", "-"], 1),
+        (&["add", "X", "-s", "nope", "-e"], 1),
+    ] {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_yman"));
+        fx.sandbox(&mut cmd);
+        let mut child = cmd
+            .current_dir(&fx.a)
+            .env("EDITOR", &editor)
+            .args(args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Held open: a command that reads it never ends.
+        let pipe = child.stdin.take();
+        let out = ends(child);
+        drop(pipe);
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {}", stderr(&out));
+    }
+    assert!(!mark.exists(), "the editor ran");
+}
+
+#[test]
+fn a_refusal_under_a_held_lock_is_checked_again() {
+    use std::io::{BufRead, Read, Write};
+    let fx = one_and_two();
+    let held = std::fs::File::options()
+        .write(true)
+        .open(lock_file(&fx.a))
+        .unwrap();
+    held.lock().unwrap();
+    // Another writer is moving the folder: the first look cannot find it.
+    let dir = fx.task_dir(&fx.a, "1");
+    let aside = fx.tmp.path().join("aside");
+    std::fs::rename(&dir, &aside).unwrap();
+    let mut child = start(&fx, &fx.a, &["comment", "1"], std::process::Stdio::piped());
+    let mut err = std::io::BufReader::new(child.stderr.take().unwrap());
+    let mut line = String::new();
+    err.read_line(&mut line).unwrap();
+    assert_eq!(
+        line,
+        "note: waiting for another yman command in this clone to finish\n"
+    );
+    std::fs::rename(&aside, &dir).unwrap();
+    drop(held);
+    child.stdin.take().unwrap().write_all(b"hi").unwrap();
+    let out = ends(child);
+    let mut rest = String::new();
+    err.read_to_string(&mut rest).unwrap();
+    assert!(out.status.success(), "{rest}");
+}
+
+/// Clone A pushes a task that clone B has fetched but not fast-forwarded to.
+fn fetched_only() -> Fx {
+    let fx = Fx::new();
+    fx.shared_titles(&[]);
+    fx.yman(&fx.a).args(["add", "Fetched"]).assert().success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+    fx.git(&fx.b, &["fetch", "origin"]);
+    fx
+}
+
+/// `yman comment 1` in clone B with its text on stdin.
+fn comment_from_stdin_in_b(fx: &Fx) -> std::process::Output {
+    use std::io::Write;
+    let mut child = start(fx, &fx.b, &["comment", "1"], std::process::Stdio::piped());
+    // A refusal closes the pipe before the text is written.
+    let _ = child.stdin.take().unwrap().write_all(b"hi");
+    ends(child)
+}
+
+#[test]
+fn comment_finds_a_task_that_is_only_fetched() {
+    let fx = fetched_only();
+    assert!(fx.task_dirs(&fx.b).is_empty());
+    let out = comment_from_stdin_in_b(&fx);
+    assert!(out.status.success(), "{}", stderr(&out));
+}
+
+#[test]
+fn comment_from_stdin_warns_about_the_refresh_policy_once() {
+    let fx = fetched_only();
+    // B holds the first task and is behind by a second change.
+    fx.yman(&fx.b).arg("ls").assert().success();
+    fx.yman(&fx.a).args(["add", "Later"]).assert().success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+    fx.git(&fx.b, &["fetch", "origin"]);
+    fx.git(&fx.b, &["config", "yman.refresh", "never"]);
+    let out = comment_from_stdin_in_b(&fx);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let warning = "warning: git config yman.refresh \"never\" is not lazy or manual";
+    assert_eq!(stderr(&out).matches(warning).count(), 1, "{}", stderr(&out));
+}
+
+#[test]
+fn edit_alone_keeps_the_lock_while_its_editor_is_open() {
+    let fx = one_and_two();
+    let err = fx.tmp.path().join("err");
+    let editor = fx.script(
+        "ed",
+        &format!(
+            "echo '# Edited' > \"$1\"\ncd '{}' || exit 1\n'{}' done 2 2>'{err}' &\nn=0\n\
+             until grep -q 'waiting for another' '{err}'; do\n\
+             n=$((n+1)); [ $n -lt 200 ] || exit 1; sleep 0.1\ndone\n",
+            fx.a.display(),
+            env!("CARGO_BIN_EXE_yman"),
+            err = err.display(),
+        ),
+    );
+    let out = fx
+        .yman(&fx.a)
+        .env("EDITOR", &editor)
+        .args(["edit", "1"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(fx.title(&fx.a, "1"), "Edited");
+    // `done 2` goes on once `edit` releases the lock.
+    let started = std::time::Instant::now();
+    while fx.status(&fx.a, "2") != "done" {
+        assert!(started.elapsed().as_secs() < 20, "{}", fx.read(&err));
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }

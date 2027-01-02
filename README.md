@@ -277,8 +277,8 @@ Creates a task and commits it. `-t`, `--link`, `--relate` and `--waits-on`
 repeat; `--waits-on <id>` is `--relate <id>` plus `-s blocked`. Relating
 to an id this clone does not have warns on stderr and commits anyway — another
 clone may not have synced yet.
-`--body-file -` reads the body from stdin. `-e` opens `$VISUAL` or `$EDITOR` on the new
-`t.md` first, starting from the `-m` body when both are given — whatever title you type there wins, and the folder is named after
+`--body-file -` reads the body from stdin. `-e` opens `$VISUAL` or `$EDITOR` on a temp file
+holding the new `t.md` first, starting from the `-m` body when both are given — whatever title you type there wins, and the folder is named after
 it. `--sections plan.md` creates one task per `# Title` section of a markdown
 file instead, each with the text up to the next heading as its body (a `#`
 line inside a code fence does not count) and every other flag applied to
@@ -404,7 +404,8 @@ neither `-m` nor `-e`, `yman comment` reads the comment from stdin until end of
 file when stdin is not a terminal — so `git log -1 | yman comment 14` works,
 but a caller whose stdin is a pipe it never closes waits forever; typed at a
 terminal, it fails with `empty comment`. `-e` edits a private temp file that is
-removed afterwards, whether or not the comment was added.
+removed unless the comment could not be added after the editor; then it is kept
+and named. No other command waits while you type.
 
 ### Decisions
 

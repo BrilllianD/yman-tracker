@@ -16,14 +16,16 @@ use crate::json;
 use crate::repo::Context;
 use crate::tags;
 use crate::task::{self, Entry, Task};
-use anyhow::Result;
+use anyhow::{Result, bail};
 use std::io::IsTerminal;
 
-pub fn run(ctx: &mut Context, a: TagsArgs) -> Result<()> {
+use super::input::Asked;
+
+pub fn run(ctx: &mut Context, a: TagsArgs, asked: Option<Asked>) -> Result<()> {
     match a.action {
         None => list(ctx, a.json),
         Some(TagsAction::Rename(r)) => rename(ctx, r),
-        Some(TagsAction::Rm(r)) => remove(ctx, r),
+        Some(TagsAction::Rm(r)) => remove(ctx, r, asked),
     }
 }
 
@@ -90,7 +92,7 @@ fn walk(
     ctx: &Context,
     tag: &str,
     edit: impl Fn(&mut Vec<String>) -> Option<String>,
-) -> Result<Vec<Hit>> {
+) -> Result<(Vec<Hit>, Vec<String>)> {
     let mut hits: Vec<Hit> = Vec::new();
     let mut broken: Vec<String> = Vec::new();
     for entry in task::list(&ctx.ydir)? {
@@ -110,8 +112,7 @@ fn walk(
             }
         }
     }
-    super::warn_skipped(&broken);
-    Ok(hits)
+    Ok((hits, broken))
 }
 
 /// Write, stage and commit the walk's hits as one change, then print a line
@@ -151,7 +152,7 @@ fn rename(ctx: &mut Context, a: TagRenameArgs) -> Result<()> {
         println!("no changes");
         return Ok(());
     }
-    let hits = walk(ctx, &old, |list| {
+    let (hits, broken) = walk(ctx, &old, |list| {
         let i = list.iter().position(|have| tags::fold(have) == old)?;
         // Every spelling of `old` goes (`[UI, ui]` is one tag twice), and
         // `new` lands once, where the first one was — unless the task
@@ -164,26 +165,52 @@ fn rename(ctx: &mut Context, a: TagRenameArgs) -> Result<()> {
         list.insert(i, new.clone());
         Some(format!("+{new} -{old}"))
     })?;
+    super::warn_skipped(&broken);
     apply(ctx, hits, |n| {
         format!("yman: tags rename {old} -> {new} ({})", tasks(n))
     })
 }
 
-fn remove(ctx: &mut Context, a: TagRmArgs) -> Result<()> {
-    let tag = tags::normalize(&a.tag)?;
-    let hits = walk(ctx, &tag, |list| {
+/// The tasks `tags rm` changes, and the folders it cannot read.
+fn without(ctx: &Context, tag: &str) -> Result<(Vec<Hit>, Vec<String>)> {
+    walk(ctx, tag, |list| {
         list.retain(|have| tags::fold(have) != tag);
         Some(format!("-{tag}"))
-    })?;
-    if hits.is_empty() {
-        println!("no changes");
-        return Ok(());
-    }
-    // Asked only once the count is known: confirming "remove ui" without
-    // knowing it touches forty tasks is not consent. `rm` and this both call
-    // `super::confirm_remove`: same wording, same refusal.
-    if !a.force {
-        super::confirm_remove(&format!("remove tag \"{tag}\" from {}?", tasks(hits.len())))?;
+    })
+}
+
+pub(super) fn asked(ctx: &Context, a: &TagRmArgs) -> Result<Asked> {
+    let (hits, skipped) = without(ctx, &tags::normalize(&a.tag)?)?;
+    Ok(Asked::Tag {
+        count: hits.len(),
+        skipped,
+    })
+}
+
+pub(super) fn question(tag: &str, count: usize) -> Result<String> {
+    Ok(format!(
+        "remove tag \"{}\" from {}?",
+        tags::normalize(tag)?,
+        tasks(count)
+    ))
+}
+
+fn remove(ctx: &mut Context, a: TagRmArgs, asked: Option<Asked>) -> Result<()> {
+    let tag = tags::normalize(&a.tag)?;
+    let (hits, broken) = without(ctx, &tag)?;
+    match asked {
+        Some(Asked::Tag { count, skipped }) => {
+            if broken != skipped {
+                super::warn_skipped(&broken);
+            }
+            if hits.len() != count {
+                bail!(
+                    "tag \"{tag}\" is now on {}, not {count}; nothing removed, run it again",
+                    tasks(hits.len())
+                );
+            }
+        }
+        _ => super::warn_skipped(&broken),
     }
     apply(ctx, hits, |n| {
         format!("yman: tags remove {tag} ({})", tasks(n))

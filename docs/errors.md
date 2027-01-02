@@ -167,16 +167,18 @@ commit.
 | `--waits-on` with no `blocked` in `statuses.list` | `--waits-on needs a "blocked" status; add it to statuses.list in .yman/config.toml` |
 | `reopen` on an open task | `task <id> is not closed (status "<s>"); closed statuses: <terminal joined by ", ">` |
 | `rm` or `tags rm` with no terminal and no `-f` | `refusing to remove without -f` |
+| `rm`, and the task's title changed while the prompt was open | `task <id> is now "<new title>", not "<asked title>"; nothing removed, run it again` |
+| `tags rm`, and the tag's task count changed while the prompt was open | `tag "<tag>" is now on <n> task(s), not <m>; nothing removed, run it again` — `<n> task(s)` is `1 task` or `2 tasks` |
 | editor could not be started | `cannot run editor "<program>": <why>` |
 | editor failed during `edit` | `editor exited with status N; file left as is` (or `editor was killed by a signal; …`) |
-| editor failed during `add -e` | `editor exited with status N; task not added` (or `editor was killed by a signal; …`) — the new folder is removed; also in cloud mode, where the temp file is removed |
+| editor failed during `add -e` | `editor exited with status N; task not added` (or `editor was killed by a signal; …`) — the temp file is removed, nothing is created; also in cloud mode |
 | editor failed during `comment -e` | `editor exited with status N; comment not added` (or `editor was killed by a signal; …`) — the temp file is removed, nothing is committed; also in cloud mode |
 | `comment -e` cannot read what the editor saved | `cannot read the comment from <path>: <why>; the file is kept` (`<why>` is the OS error, for example `stream did not contain valid UTF-8`) — the temp file is kept, nothing is committed; also in cloud mode |
 | neither `$VISUAL` nor `$EDITOR` set, stdin not a terminal | `no terminal for vi; set $EDITOR, or use <alternative>`: `-m / --body-file` for `add -e`, `-m` for `comment -e`, `yman set <id> --body / --body-file` for `edit` |
 | `rm` or `tags rm` prompt declined | `aborted` |
 | `t.md` unparsable | `t.md must start with "# Title"` |
 | `t.md` unparsable after an edit | `t.md invalid after edit: <why>; fix the file then run: yman edit <id>` |
-| `t.md` unparsable after `add -e` | `t.md invalid after edit: <why>; task not added` — the new folder is removed |
+| `t.md` unparsable after `add -e` | `t.md invalid after edit: <why>; task not added` — nothing is created, the temp file is kept and named by the note |
 | cloud `add -e` text that does not parse after the editor | `t.md invalid after edit: <why>; task not added` — exit 1, the file is kept and named by the note |
 | cloud `add -e` or `edit` cannot read the temp `t.md` | `t.md invalid after edit: cannot read t.md: <why>` — exit 1; `add -e` appends `; task not added`; both keep the file and print the note naming it |
 | invalid config | `invalid .yman/config.toml: <why>` (during a pending merge, only for commands other than `sync` and the read-only commands: `status`, `ls`, `show`, `plan`, `log`, `decisions`, `path`, `cat`, and `state` and `tags` without an action) |
@@ -218,7 +220,7 @@ commit.
 | cloud `init --cloud` with a different existing `.yman.toml` | `<path> already exists and selects another backend, url or project; edit or remove it first` — exit 1; `backend`, `url` and `project` must match exactly, and a file with other keys is fine |
 | cloud `edit` whose body changed on the server while the editor was open | `<id> changed on the server while you were editing` — exit 1; the server applies nothing, the user's edited text is kept in the temp file named by the preceding note |
 | cloud `edit` text that does not parse after the editor | `t.md invalid after edit: <why>` — exit 1, without git mode's `fix the file then run` advice; the file is kept and named by the note |
-| a cloud editor command failing after its temp file exists | `note: your text is kept in <path>` — stderr, printed before the error, which keeps its own exit code, and only when the file still exists. `edit`: a failed editor, unparsable text, any request error including the 409; `add -e`: unparsable text, any request error; `comment -e`: any request error. A failed editor under `add -e` or `comment -e` removes the file, so no note prints |
+| an editor command failing after its temp file exists (cloud `edit`, `add -e` and `comment -e`; git mode `add -e` and `comment -e`) | `note: your text is kept in <path>` — stderr, printed before the error, which keeps its own exit code, and only when the file still exists. `edit`: a failed editor, unparsable text, any request error including the 409; `add -e`: unparsable text, any request error; `comment -e`: any request error; git mode `add -e` and `comment -e`: every failure after a good editor exit (the task removed or a sync merge started meanwhile, a failed write or commit). A failed editor under `add -e` or `comment -e` removes the file, so no note prints |
 | cloud `path <id>` | `no task folder in cloud mode (<full> is at <url>/tasks/<full>)` — exit 1; `<full>` is `<KEY>-<id>` when the id is all ASCII digits and the id as given otherwise |
 | cloud `git <args>` | `no task history in git in cloud mode` — exit 1 |
 | cloud `hooks install` or `hooks remove` | `hooks are not used in cloud mode` — exit 1 |

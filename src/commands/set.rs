@@ -28,6 +28,34 @@ pub fn run(ctx: &mut Context, a: SetArgs) -> Result<()> {
     Ok(())
 }
 
+/// What `commit` refuses, asked before `--body-file` is read.
+pub(super) fn check(ctx: &Context, a: &SetArgs) -> Result<()> {
+    let t = task::find(&ctx.ydir, &a.id)?;
+    if !a.waits_on.is_empty() {
+        plan::require_blocked(ctx.config())?;
+    }
+    if let Some(status) = &a.status {
+        ctx.config().check_status(status)?;
+    }
+    if let Some(title) = &a.title {
+        task::clean_title(title)?;
+    }
+    if let Some(who) = &a.assignee {
+        super::assignee_arg(who.clone())?;
+    }
+    tags::normalize_all(&a.tag)?;
+    tags::normalize_all(&a.untag)?;
+    super::check_links(&a.link)?;
+    super::related_args(
+        [a.relate.clone(), a.waits_on.clone()].concat(),
+        Some(t.id()),
+    )?;
+    if a.message.as_deref().is_some_and(|m| m.trim().is_empty()) {
+        bail!("empty comment");
+    }
+    Ok(())
+}
+
 /// One `set`: validate, write, commit, print. Returns the id when this change
 /// closed the task — moved it from an open status into a terminal one — so
 /// the caller can report what that freed.
@@ -136,13 +164,9 @@ pub(super) fn commit(ctx: &mut Context, a: SetArgs) -> Result<Applied> {
         &mut changes,
     );
 
-    let new_body = match (a.body, a.body_file) {
-        (Some(b), _) => Some(b),
-        (None, Some(src)) => Some(super::read_text_source(&src)?),
-        (None, None) => None,
-    };
+    // `input::read` put a `--body-file` text into `body`.
     let mut body_changed = false;
-    if let Some(body) = new_body
+    if let Some(body) = a.body
         && task::body_edges(&body) != task::body_edges(&t.body)
     {
         changes.push(Change {

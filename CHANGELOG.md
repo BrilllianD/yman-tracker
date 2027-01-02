@@ -9,12 +9,17 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Changed
 
+- `add -e` and `comment -e` keep the typed text in a temp file, and name it,
+  when they fail after the editor; `rm` and `tags rm` refuse when the task's
+  title or the number of tagged tasks changed while they asked.
 - **Breaking:** a version 2 `config.toml` without `statuses.terminal` is
   refused when its done status is not letters, digits, `_` and `-`; name usable
   statuses in `statuses.done` and `statuses.terminal`, or rename it.
 
 ### Fixed
 
+- A command that waits for stdin, an editor or a prompt no longer blocks other
+  writers in the clone; only `yman edit` holds them while its editor is open.
 - Closed tasks that an older yman archived under a status such as `готово` are
   found again once `config.toml` names usable statuses. They keep their status;
   `yman move <ids> <closed status>` closes them under the new one. A task whose

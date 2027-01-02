@@ -34,11 +34,8 @@ fn show(ctx: &Context) -> Result<()> {
 }
 
 fn set(ctx: &mut Context, a: StateSetArgs) -> Result<()> {
-    let text = match (a.message, a.body_file) {
-        (Some(m), _) => m,
-        (None, Some(path)) => super::read_text_source(&path)?,
-        (None, None) => bail!("empty state"),
-    };
+    // `input::read` put a `--body-file` text here.
+    let text = a.message.unwrap_or_default();
     let text = text.trim();
     if text.is_empty() {
         bail!("empty state");

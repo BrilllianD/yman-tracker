@@ -54,9 +54,11 @@ enum Step {
 }
 
 /// Is the lazy policy in effect? Unset counts as lazy.
-fn policy_is_lazy(ctx: &Context) -> Result<bool> {
+fn policy_is_lazy(ctx: &Context, again: bool) -> Result<bool> {
     let p = ctx.refresh_policy()?;
-    p.warn();
+    if !again {
+        p.warn();
+    }
     Ok(p.value == RefreshPolicy::Lazy)
 }
 
@@ -81,11 +83,11 @@ fn triage(ctx: &Context) -> Result<Step> {
 /// The policy is read last on purpose: it is a `git config` call, and it only
 /// changes the outcome for a repository that is genuinely behind. A repository
 /// that is up to date, or one holding unpushed work, never pays for it.
-pub fn lazy(ctx: &Context, quiet: bool) -> Result<RefreshReport> {
+pub fn lazy(ctx: &Context, again: bool) -> Result<RefreshReport> {
     match triage(ctx)? {
         Step::Nothing => Ok(RefreshReport::nothing()),
         Step::Skip(why) => Ok(RefreshReport::skip(why)),
-        Step::Behind if policy_is_lazy(ctx)? => fast_forward(ctx, quiet),
+        Step::Behind if policy_is_lazy(ctx, again)? => fast_forward(ctx, true),
         Step::Behind => Ok(RefreshReport::nothing()),
     }
 }

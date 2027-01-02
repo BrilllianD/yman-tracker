@@ -13,8 +13,8 @@ use super::editor::{resolve_editor, run_editor};
 /// The file `comment -e` and the cloud editor paths hand the editor, removed
 /// when dropped so that success, a failed editor and an empty comment all
 /// clean up alike. Callers keep it with `keep` where the text may exist
-/// nowhere else: `comment -e` on a failed read, and the cloud editor paths
-/// through `cloud::edit::kept`.
+/// nowhere else: a failed read, and through [`TempFile::kept`] every failure
+/// after a good editor exit.
 pub(crate) struct TempFile(Option<PathBuf>);
 
 impl TempFile {
@@ -56,6 +56,16 @@ impl TempFile {
     pub(crate) fn keep(mut self) -> PathBuf {
         self.0.take().expect("the path is taken only by keep")
     }
+
+    /// Keep the file, name it on stderr when it still exists, and return the
+    /// error untouched: `main` prints it, and its exit code survives.
+    pub(crate) fn kept(self, err: anyhow::Error) -> anyhow::Error {
+        let path = self.keep();
+        if path.exists() {
+            eprintln!("note: your text is kept in {}", path.display());
+        }
+        err
+    }
 }
 
 impl Drop for TempFile {
@@ -77,36 +87,52 @@ fn open_new(path: &Path) -> std::io::Result<File> {
     opts.open(path)
 }
 
-pub fn run(ctx: &mut Context, a: CommentArgs) -> Result<()> {
-    let mut t = task::find(&ctx.ydir, &a.id)?;
-
-    let text = if let Some(m) = a.message {
-        m
-    } else if a.edit {
+/// The comment, from the editor or from stdin, before the lock is taken.
+pub fn read(a: &CommentArgs) -> Result<(String, Option<TempFile>)> {
+    let (text, file) = if a.edit {
         // Resolve first: a refused editor must not leave a file behind.
         resolve_editor("-m")?;
-        let tmp = TempFile::create(&format!("comment-{}", t.id()), "")?;
-        run_editor(tmp.path(), "comment not added", "-m")?;
-        match std::fs::read_to_string(tmp.path()) {
-            Ok(text) => text,
-            // The editor removed the file: nothing was written.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(e) => {
-                let p = tmp.keep();
-                bail!(
-                    "cannot read the comment from {}: {e}; the file is kept",
-                    p.display()
-                )
-            }
-        }
+        let (file, text) = from_editor(&a.id)?;
+        (text, Some(file))
     } else if !std::io::stdin().is_terminal() {
         let mut buf = String::new();
         std::io::stdin().read_to_string(&mut buf)?;
-        buf
+        (buf, None)
     } else {
         bail!("empty comment")
     };
+    if text.trim().is_empty() {
+        bail!("empty comment");
+    }
+    Ok((text, file))
+}
 
+/// A temp file for the comment, edited in place, then read back. The file is
+/// returned live so a later failure can keep it; a failed editor drops it
+/// (`comment not added`). A file the editor removed counts as empty text.
+/// Unreadable text keeps the file through `keep`, naming the path itself, so
+/// no `note:` line is printed.
+pub(crate) fn from_editor(label: &str) -> Result<(TempFile, String)> {
+    let tmp = TempFile::create(&format!("comment-{label}"), "")?;
+    run_editor(tmp.path(), "comment not added", "-m")?;
+    match std::fs::read_to_string(tmp.path()) {
+        Ok(text) => Ok((tmp, text)),
+        // The editor removed the file: nothing was written.
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok((tmp, String::new())),
+        Err(e) => {
+            let p = tmp.keep();
+            bail!(
+                "cannot read the comment from {}: {e}; the file is kept",
+                p.display()
+            )
+        }
+    }
+}
+
+pub fn run(ctx: &mut Context, a: CommentArgs) -> Result<()> {
+    let mut t = task::find(&ctx.ydir, &a.id)?;
+    // `read` put the text here when `-m` did not.
+    let text = a.message.unwrap_or_default();
     if text.trim().is_empty() {
         bail!("empty comment");
     }

@@ -26,7 +26,9 @@ mod yml;
 
 use clap::Parser;
 use cli::{Cli, Cmd, InitArgs, RefreshArgs, RetireArgs};
-use repo::LOCAL;
+use commands::input::{self, Input};
+use lock::TryLock;
+use repo::{Context, LOCAL};
 
 fn main() {
     signal::restore_sigpipe();
@@ -43,7 +45,7 @@ fn main() {
     }
 }
 
-fn run(cli: Cli) -> anyhow::Result<()> {
+fn run(mut cli: Cli) -> anyhow::Result<()> {
     // Documentation, not commands on a repository: they must work from a
     // fresh shell in any directory, so they are answered before discovery.
     match cli.cmd {
@@ -129,37 +131,104 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         return Ok(());
     }
 
-    // Before preflight, so the MERGE_HEAD check and the config load see a
-    // state no other yman is changing. Held until `run` returns, which
-    // covers autosync.
-    if cli.cmd.takes_lock() {
-        ctx.lock = lock::acquire(&ctx)?;
+    // A command that waits for a person or a pipe reads before it takes the
+    // lock; `serve` then starts over under it.
+    let reads = cli.cmd.reads_input();
+    let mut input = if reads {
+        read_input(&mut ctx, &mut cli.cmd)?
+    } else {
+        Input::default()
+    };
+    // What the editor wrote is the person's: any later failure keeps it.
+    let file = input.file.take();
+    match (serve(&mut ctx, cli.cmd, input, reads, quiet_refresh), file) {
+        (Err(e), Some(file)) => Err(file.kept(e)),
+        (result, _) => result,
+    }
+}
+
+/// Check the command, then read its input with the lock released.
+fn read_input(ctx: &mut Context, cmd: &mut Cmd) -> anyhow::Result<Input> {
+    // The look takes the lock only when it is free: its lazy refresh needs it.
+    let busy = match lock::try_acquire(ctx)? {
+        TryLock::Taken(guard) => {
+            ctx.lock = Some(guard);
+            false
+        }
+        TryLock::Busy => true,
+        TryLock::Unavailable => false,
+    };
+    let mut found = look(ctx, cmd, false);
+    // Another writer may be moving the task's folder at this very moment, so a
+    // refusal counts only once it is confirmed under the lock.
+    if found.is_err() && busy {
+        ctx.lock = lock::acquire(ctx)?;
+        found = look(ctx, cmd, true);
+    }
+    ctx.lock = None; // before anything is read
+    if let Some(cfg) = &ctx.config {
+        cfg.warn_unknown();
+    }
+    let mut input = found?;
+    input::read(cmd, &mut input)?;
+    Ok(input)
+}
+
+fn look(ctx: &mut Context, cmd: &Cmd, again: bool) -> anyhow::Result<Input> {
+    prepare(ctx, cmd, again)?;
+    input::check(ctx, cmd)
+}
+
+/// Preflight and lazy refresh. `again` is the second pass of one command,
+/// which repeats no warning.
+fn prepare(ctx: &mut Context, cmd: &Cmd, again: bool) -> anyhow::Result<()> {
+    if !cmd.skips_preflight() {
+        ctx.preflight(cmd.is_mutating(), cmd.merge_config())?;
     }
 
-    if !cli.cmd.skips_preflight() {
-        ctx.preflight(cli.cmd.is_mutating(), cli.cmd.merge_config())?;
-    }
-
-    if !cli.cmd.skips_lazy_refresh() {
+    if !cmd.skips_lazy_refresh() {
         // A failing refresh must never take the actual command down with it.
-        match refresh::lazy(&ctx, true) {
+        match refresh::lazy(ctx, again) {
             // History moved: its config.toml may have too.
             Ok(r) if r.applied > 0 => ctx.reload_config()?,
             Ok(_) => {}
-            Err(err) => eprintln!("warning: refresh failed: {err:#}"),
+            Err(err) if !again => eprintln!("warning: refresh failed: {err:#}"),
+            Err(_) => {}
         }
     }
-    if !quiet_refresh && let Some(cfg) = &ctx.config {
+    Ok(())
+}
+
+/// Lock, preflight, refresh, body and autosync: the one path of every command.
+/// `ctx.lock` is `None` on entry, or taking the lock would wait for itself.
+fn serve(
+    ctx: &mut Context,
+    cmd: Cmd,
+    input: Input,
+    reads: bool,
+    quiet_refresh: bool,
+) -> anyhow::Result<()> {
+    // Before preflight, so the MERGE_HEAD check and the config load see a
+    // state no other yman is changing. Held until `ctx` is dropped, which
+    // covers autosync.
+    if cmd.takes_lock() {
+        ctx.lock = lock::acquire(ctx)?;
+    }
+    prepare(ctx, &cmd, reads)?;
+    if !quiet_refresh
+        && !reads
+        && let Some(cfg) = &ctx.config
+    {
         cfg.warn_unknown();
     }
 
-    let mutating = cli.cmd.is_mutating();
+    let mutating = cmd.is_mutating();
     let start = if mutating {
         ctx.resolve_ref(LOCAL).ok().flatten()
     } else {
         None
     };
-    let result = commands::dispatch(&mut ctx, cli.cmd);
+    let result = commands::dispatch(ctx, cmd, input);
 
     // A command that failed after committing has still committed; publishing
     // it is the same bonus, and the failure keeps its exit code. The second
@@ -167,7 +236,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
     if mutating && (result.is_ok() || ctx.resolve_ref(LOCAL).ok().flatten() != start) {
         // The change is already committed; publishing it is a bonus, so a
         // failure here is a warning, never the command's exit code.
-        if let Err(err) = autosync::after_mutation(&ctx) {
+        if let Err(err) = autosync::after_mutation(ctx) {
             eprintln!("warning: autosync failed: {err:#}; run: yman sync");
         }
     }

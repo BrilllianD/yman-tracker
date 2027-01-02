@@ -62,22 +62,19 @@ pub(super) fn run(target: &Target, a: IdArgs) -> Result<()> {
         &task::render_md(&read.title, &read.body_md),
     )?;
     if let Err(e) = editor::run_editor(tmp.path(), "file left as is", &instead) {
-        return Err(kept(tmp, e));
+        return Err(tmp.kept(e));
     }
     let text = match std::fs::read_to_string(tmp.path()) {
         Ok(text) => text,
         Err(e) => {
-            return Err(kept(
-                tmp,
-                anyhow!("t.md invalid after edit: cannot read t.md: {e}"),
-            ));
+            return Err(tmp.kept(anyhow!("t.md invalid after edit: cannot read t.md: {e}")));
         }
     };
     let parsed = task::extract_title(&text)
         .and_then(|(title, body)| task::clean_title(&title).map(|title| (title, body)));
     let (title, body) = match parsed {
         Ok(parsed) => parsed,
-        Err(e) => return Err(kept(tmp, anyhow!("t.md invalid after edit: {e:#}"))),
+        Err(e) => return Err(tmp.kept(anyhow!("t.md invalid after edit: {e:#}"))),
     };
 
     let body = task::body_edges(&body);
@@ -106,7 +103,7 @@ pub(super) fn run(target: &Target, a: IdArgs) -> Result<()> {
             } else {
                 e
             };
-            return Err(kept(tmp, e));
+            return Err(tmp.kept(e));
         }
     };
     if answer.changes.is_empty() {
@@ -124,18 +121,6 @@ pub(super) fn run(target: &Target, a: IdArgs) -> Result<()> {
     wire::print_notes(&answer.notes);
     drop(tmp);
     Ok(())
-}
-
-/// Keep the temp file, name it on stderr when it still exists, and return the
-/// original error untouched: `main` prints it, and its exit code survives.
-/// Called by [`run`], `cloud::add::run`, `cloud::add::edit_in_editor` and
-/// `cloud::comment::run`.
-pub(super) fn kept(tmp: TempFile, err: anyhow::Error) -> anyhow::Error {
-    let path = tmp.keep();
-    if path.exists() {
-        eprintln!("note: your text is kept in {}", path.display());
-    }
-    err
 }
 
 /// The id as a temp file label: ASCII alphanumerics and `-` kept, every other

@@ -8,12 +8,13 @@ use crate::task::{self, FolderName, Meta, Task, TaskType};
 use anyhow::{Result, anyhow, bail};
 use std::path::Path;
 
-use super::editor::run_editor;
+use super::comment::TempFile;
+use super::editor::{resolve_editor, run_editor};
 use super::quote_title;
 
 /// What every task created by one `add` shares: all of it but the title
 /// and the body.
-struct Spec {
+pub(super) struct Spec {
     status: String,
     priority: u8,
     tags: Vec<String>,
@@ -21,70 +22,107 @@ struct Spec {
     assignee: Option<String>,
     links: Vec<String>,
     related: Vec<String>,
-    edit: bool,
 }
 
-pub fn run(ctx: &mut Context, a: AddArgs) -> Result<()> {
-    let title = a.title.as_deref().map(task::clean_title).transpose()?;
-    // Before the editor, before stdin, before an id is minted: a bad tag must
-    // not cost the user a burned id or a half-written folder.
+/// Everything `add` can refuse before it reads the body or mints an id.
+pub(super) fn checked(ctx: &Context, a: &AddArgs) -> Result<Spec> {
+    a.title.as_deref().map(task::clean_title).transpose()?;
     let tags = tags::normalize_all(&a.tags)?;
     super::check_links(&a.links)?;
-    let assignee = a.assignee.map(super::assignee_arg).transpose()?.flatten();
+    let assignee = a
+        .assignee
+        .clone()
+        .map(super::assignee_arg)
+        .transpose()?
+        .flatten();
     if !a.waits_on.is_empty() {
         plan::require_blocked(ctx.config())?;
     }
-    // Before an id is minted, so the warning cannot read as being about the
-    // task we are creating.
-    let related = super::related_args([a.related, a.waits_on.clone()].concat(), None)?;
-    super::warn_unknown_related(ctx, &related, &[])?;
-    if a.edit {
-        // Refuse before the folder exists; see `editor::resolve_editor`.
-        super::editor::resolve_editor("-m / --body-file")?;
-    }
-    // `--sections` is read and parsed whole before the first id is minted:
-    // a bad file costs nothing.
-    let items: Vec<(String, String)> = match (title, a.sections) {
-        (Some(title), _) => {
-            let body = match a.body_file {
-                Some(src) => super::read_text_source(&src)?,
-                None => a.message.unwrap_or_default(),
-            };
-            vec![(title, body)]
-        }
-        (None, Some(src)) => {
-            // Every heading is checked before the first task is created, so
-            // a bad one in the middle leaves none of the others behind.
-            let mut items = sections::parse(&super::read_text_source(&src)?, &src)?;
-            for (title, _) in &mut items {
-                *title = task::clean_title(title)?;
-            }
-            items
-        }
-        (None, None) => unreachable!("clap requires a title or --sections"),
-    };
-
-    let status = match a.status {
+    let related = super::related_args([a.related.clone(), a.waits_on.clone()].concat(), None)?;
+    let status = match &a.status {
         // `--waits-on` is `-s blocked` plus `--relate`; clap keeps it apart
         // from `-s`.
         None if !a.waits_on.is_empty() => BLOCKED.to_string(),
         Some(s) => {
-            ctx.config().check_status(&s)?;
-            s
+            ctx.config().check_status(s)?;
+            s.clone()
         }
         None => ctx.config().statuses.default.clone(),
     };
-    let priority = a.priority.unwrap_or(ctx.config().priorities.default);
-
-    let spec = Spec {
+    Ok(Spec {
         status,
-        priority,
+        priority: a.priority.unwrap_or(ctx.config().priorities.default),
         tags,
         kind: a.kind.map(TaskType::from),
         assignee,
-        links: super::dedupe(a.links),
+        links: super::dedupe(a.links.clone()),
         related,
-        edit: a.edit,
+    })
+}
+
+type Items = Vec<(String, String)>;
+
+/// The title and body of every task, and the editor's file for `-e`. Reads
+/// stdin, a file or the editor, never `.yman`.
+pub(super) fn read(a: &AddArgs) -> Result<(Items, Option<TempFile>)> {
+    if let Some(src) = &a.sections {
+        let mut items = sections::parse(&super::read_text_source(src)?, src)?;
+        for (title, _) in &mut items {
+            *title = task::clean_title(title)?;
+        }
+        return Ok((items, None));
+    }
+    let title = task::clean_title(a.title.as_deref().unwrap_or_default())?;
+    if a.edit {
+        resolve_editor("-m / --body-file")?;
+        let (file, title, body) = edit_in_editor(&title, a.message.as_deref())?;
+        return Ok((vec![(title, body.unwrap_or_default())], Some(file)));
+    }
+    let body = match &a.body_file {
+        Some(src) => super::read_text_source(src)?,
+        None => a.message.clone().unwrap_or_default(),
+    };
+    Ok((vec![(title, body)], None))
+}
+
+/// Write the `t.md` git mode would write into a temp file, run the editor and
+/// return the live file with the parsed title and body. Unparsable text keeps
+/// the file, through [`TempFile::kept`]; a failed editor drops it. The caller
+/// applies the same `kept` to anything that fails later.
+pub(crate) fn edit_in_editor(
+    title: &str,
+    body: Option<&str>,
+) -> Result<(TempFile, String, Option<String>)> {
+    let tmp = TempFile::create("add", &task::render_md(title, body.unwrap_or("")))?;
+    run_editor(tmp.path(), "task not added", "-m / --body-file")?;
+    let text = match std::fs::read_to_string(tmp.path()) {
+        Ok(text) => text,
+        Err(e) => {
+            return Err(tmp.kept(anyhow!(
+                "t.md invalid after edit: cannot read t.md: {e}; task not added"
+            )));
+        }
+    };
+    let parsed = task::extract_title(&text)
+        .and_then(|(title, body)| task::clean_title(&title).map(|title| (title, body)));
+    let (title, body) = match parsed {
+        Ok(parsed) => parsed,
+        Err(e) => {
+            return Err(tmp.kept(anyhow!("t.md invalid after edit: {e:#}; task not added")));
+        }
+    };
+    let body = task::body_edges(&body);
+    let body = (!body.is_empty()).then(|| body.to_string());
+    Ok((tmp, title, body))
+}
+
+pub fn run(ctx: &mut Context, a: AddArgs, items: Option<Items>) -> Result<()> {
+    let spec = checked(ctx, &a)?;
+    super::warn_unknown_related(ctx, &spec.related, &[])?;
+    let items = match items {
+        Some(items) => items,
+        // Nothing to wait for: the text is in the arguments.
+        None => read(&a)?.0,
     };
     // Every id is minted before the first task is written, so a relation
     // naming one of them refuses the whole run. One history walk for it all:
@@ -153,45 +191,6 @@ fn create(ctx: &mut Context, spec: &Spec, id: String, title: String, body: Strin
     if let Err(e) = written {
         discard(&t, &created);
         return Err(e);
-    }
-
-    if spec.edit {
-        let edited = run_editor(
-            &t.dir().join(task::MD_FILE),
-            "task not added",
-            "-m / --body-file",
-        )
-        .and_then(|()| {
-            task::load(&ctx.ydir, &t.dir())
-                .and_then(|edited| task::clean_title(&edited.title).map(|_| edited))
-                .map_err(|e| anyhow!("t.md invalid after edit: {e:#}; task not added"))
-        });
-        let edited = match edited {
-            Ok(edited) => edited,
-            Err(e) => {
-                // Nothing is tracked or committed yet, so the folder is all
-                // there is to undo. Left behind, `ls` would list it, the
-                // lazy refresh would skip a dirty tree, and the next `sync`
-                // would snapshot and publish the task the user abandoned.
-                discard(&t, &created);
-                return Err(e);
-            }
-        };
-        t.title = edited.title;
-        t.body = edited.body;
-        // The title may have changed; the folder is not tracked yet, so this
-        // is a plain rename rather than a `git mv`.
-        let slug = task::slugify(&t.title, ctx.config().slug.max_bytes);
-        if slug != t.folder.slug {
-            let old_rel = t.rel();
-            let old_slug = std::mem::replace(&mut t.folder.slug, slug);
-            if let Err(e) = t.relocate(None, &old_rel) {
-                // The folder is still where it was, so `dir()` must name it.
-                t.folder.slug = old_slug;
-                discard(&t, &created);
-                return Err(e);
-            }
-        }
     }
 
     let committed = ctx.wt.ok(&["add", "--", &t.rel()]).and_then(|_| {

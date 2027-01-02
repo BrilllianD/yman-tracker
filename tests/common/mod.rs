@@ -622,3 +622,36 @@ pub fn skip(reason: &str) {
     let name = thread.name().unwrap_or("?");
     let _ = writeln!(std::io::stderr().lock(), "SKIPPED {name}: {reason}");
 }
+
+/// The two ends of a new pseudo-terminal: what is written to the first is
+/// typed on the second. Declared without a crate, like `src/signal.rs`.
+#[cfg(unix)]
+pub fn pty() -> (std::fs::File, std::fs::File) {
+    use std::ffi::{CStr, c_char, c_int};
+    use std::os::fd::FromRawFd;
+    unsafe extern "C" {
+        fn posix_openpt(flags: c_int) -> c_int;
+        fn grantpt(fd: c_int) -> c_int;
+        fn unlockpt(fd: c_int) -> c_int;
+        fn ptsname(fd: c_int) -> *const c_char;
+    }
+    // `ptsname` answers from one static buffer, and tests run in threads.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    const O_RDWR: c_int = 2;
+    // SAFETY: the descriptor is fresh and owned by the returned file; the
+    // name is copied before the lock that guards its buffer is released.
+    unsafe {
+        let fd = posix_openpt(O_RDWR);
+        assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+        let master = std::fs::File::from_raw_fd(fd);
+        assert_eq!((grantpt(fd), unlockpt(fd)), (0, 0));
+        let name = CStr::from_ptr(ptsname(fd)).to_str().unwrap().to_string();
+        let slave = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open(name)
+            .unwrap();
+        (master, slave)
+    }
+}
