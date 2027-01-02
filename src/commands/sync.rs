@@ -6,7 +6,8 @@ use crate::repo::{Context, LOCAL, REMOTE, REMOTE_REF};
 use crate::task;
 use crate::transport::{self, PUSH_ATTEMPTS, PushResult, push};
 use anyhow::{Context as _, Result, bail};
-use std::collections::{HashMap, HashSet};
+use chrono::{DateTime, Utc};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub fn run(ctx: &mut Context, a: SyncArgs) -> Result<()> {
     if a.abort {
@@ -102,7 +103,7 @@ fn resume(ctx: &mut Context, no_push: bool) -> Result<()> {
 /// the merge in progress. Both read their work off the disk and the
 /// trees, so a rerun after a failure part-way finishes what is left.
 fn repair_merge(ctx: &Context, base: Option<&str>) -> Result<()> {
-    rejoin_split_folders(ctx)?;
+    rejoin_split_folders(ctx, base)?;
     if let Some(base) = base {
         drop_deleted_remnants(ctx, base, "HEAD", "MERGE_HEAD")?;
     }
@@ -140,19 +141,31 @@ fn still_pending(e: anyhow::Error) -> anyhow::Error {
 /// Every task folder the merge touched must load, and must not still carry
 /// conflict markers.
 fn check_resolved_tasks(ctx: &Context) -> Result<()> {
-    let changed = ctx.wt.out(&["diff", "--name-only", "HEAD", "MERGE_HEAD"])?;
+    // `-z` here and below: git quotes a path holding `"`, `\` or a control
+    // character, and a quoted path names no folder.
+    let changed = ctx
+        .wt
+        .out(&["diff", "--name-only", "-z", "HEAD", "MERGE_HEAD"])?;
     // A rename/rename conflict lists paths that exist in neither side's final
     // tree, so the unmerged list names folders the HEAD..MERGE_HEAD diff does
     // not.
-    let unmerged = ctx.wt.out(&["diff", "--name-only", "--diff-filter=U"])?;
+    let unmerged = ctx
+        .wt
+        .out(&["diff", "--name-only", "-z", "--diff-filter=U"])?;
     let mut dirs: Vec<String> = Vec::new();
-    for line in changed.lines().chain(unmerged.lines()) {
+    for line in changed.split('\0').chain(unmerged.split('\0')) {
         if let Some((rel, _)) = task::task_path_of(line)
             && !dirs.contains(&rel)
         {
             dirs.push(rel);
         }
     }
+    // Only what `scan` lists has to load: a person's directory may hold a
+    // folder that is named like a task and is none.
+    let tasks: HashSet<String> = task::task_dirs(&ctx.ydir)?
+        .into_iter()
+        .map(|(parent, name, _)| task::rel_of(parent.as_deref(), &name))
+        .collect();
     for dir in dirs {
         let path = ctx.ydir.join(&dir);
         if !path.exists() {
@@ -164,6 +177,9 @@ fn check_resolved_tasks(ctx: &Context) -> Result<()> {
                 "conflict markers or invalid task in {dir}: {file} still has merge markers"
             ))
             .into());
+        }
+        if !tasks.contains(&dir) {
+            continue;
         }
         if let Err(e) = task::load(&ctx.ydir, &path) {
             return Err(MergePending::new(format!(
@@ -182,13 +198,28 @@ fn check_resolved_tasks(ctx: &Context) -> Result<()> {
 /// This is the only thing that catches it. (A split made through yman also
 /// leaves markers in the kept `m.yml`, which the marker scan stops on first;
 /// a hand `git mv` leaves none.)
+///
+/// Two folders whose `created` differ are two tasks that got one id, as
+/// 0.16.0 could give it; deleting either would lose a task. A folder without
+/// `m.yml` beside one that has it may hold files of either.
 fn duplicate_ids_gate(ctx: &Context) -> Result<()> {
     let mut seen: HashMap<String, String> = HashMap::new();
     for (parent, name, f) in task::task_dirs(&ctx.ydir)? {
         let rel = task::rel_of(parent.as_deref(), &name);
         if let Some(first) = seen.insert(f.id.clone(), rel.clone()) {
+            let has_meta = |dir: &str| ctx.ydir.join(dir).join(task::META_FILE).exists();
+            let advice = match (created_here(ctx, &first), created_here(ctx, &rel)) {
+                (Some(a), Some(b)) if a != b => {
+                    "they are different tasks, rename one folder to a free id".to_string()
+                }
+                _ if has_meta(&first) != has_meta(&rel) => {
+                    let bare = if has_meta(&first) { &rel } else { &first };
+                    format!("{bare} has no m.yml, move out what you need and delete it")
+                }
+                _ => "delete one folder".to_string(),
+            };
             return Err(MergePending::new(format!(
-                "duplicate task id {}: {first}, {rel}; delete one folder, then: \
+                "duplicate task id {}: {first}, {rel}; {advice}, then: \
                  yman sync --continue",
                 f.id
             ))
@@ -546,6 +577,133 @@ fn report_split_closes(ctx: &Context) -> Result<()> {
     Ok(())
 }
 
+/// Where `scan` put a folder a merge repair works on.
+#[derive(Clone, Copy, PartialEq)]
+enum Found {
+    Task,
+    Shadowed,
+    Bare,
+}
+
+/// The folders the two merge repairs work on, as path, id and kind: the
+/// tasks and, when there is a merge base to prove anything against, the
+/// shadowed folders and those bare ones whose `m.yml` the base had. Asks git
+/// only when a bare folder exists.
+fn repair_dirs(ctx: &Context, base: Option<&str>) -> Result<Vec<(String, String, Found)>> {
+    let folder = |(parent, name, folder): task::TaskDir, found| {
+        (task::rel_of(parent.as_deref(), &name), folder.id, found)
+    };
+    let scan = task::scan(&ctx.ydir)?;
+    let mut dirs: Vec<_> = scan
+        .tasks
+        .into_iter()
+        .map(|dir| folder(dir, Found::Task))
+        .collect();
+    let Some(base) = base else {
+        return Ok(dirs);
+    };
+    dirs.extend(
+        scan.shadowed
+            .into_iter()
+            .map(|(dir, _)| folder(dir, Found::Shadowed)),
+    );
+    for dir in scan.bare {
+        let dir = folder(dir, Found::Bare);
+        if base_meta(ctx, base, &dir.0)?.is_some() {
+            dirs.push(dir);
+        }
+    }
+    Ok(dirs)
+}
+
+/// The text of a blob.
+fn blob(ctx: &Context, oid: &str) -> Result<String> {
+    Ok(ctx.wt.ok(&["cat-file", "blob", oid])?.stdout)
+}
+
+/// The `m.yml` that `base` had in the folder `rel`.
+fn base_meta(ctx: &Context, base: &str, rel: &str) -> Result<Option<String>> {
+    let spec = format!("{base}:{rel}/{}", task::META_FILE);
+    match ctx.wt.rev_parse(&spec)? {
+        Some(oid) => blob(ctx, &oid).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// When the task an `m.yml` describes was created. With the id it tells one
+/// task from another: 0.16.0 handed an id out twice, and `created` is a
+/// required field that a merge keeps. `None` for a file that does not parse.
+fn created(yml: &str) -> Option<DateTime<Utc>> {
+    crate::yml::parse(yml).ok().map(|meta| meta.created)
+}
+
+/// When the task in the folder `rel` on disk was created; `None` when its
+/// `m.yml` cannot be read, which proves nothing.
+fn created_here(ctx: &Context, rel: &str) -> Option<DateTime<Utc>> {
+    std::fs::read_to_string(ctx.ydir.join(rel).join(task::META_FILE))
+        .ok()
+        .and_then(|yml| created(&yml))
+}
+
+/// Did the base give the id `id` to more than one folder, as 0.16.0 could?
+/// Between folders `find` sees, only then does `created` have two tasks to
+/// tell apart; a person may also have corrected it.
+fn reused(base: &[TreeFolder], id: &str) -> bool {
+    base.iter()
+        .filter(|f| f.id == id && (f.task || f.meta.is_some()))
+        .count()
+        > 1
+}
+
+/// When the tasks the folders of the id `id` held in a commit were created.
+/// An `m.yml` that does not parse adds nothing.
+fn born_under(ctx: &Context, folders: &[TreeFolder], id: &str) -> Result<Vec<DateTime<Utc>>> {
+    let mut born = Vec::new();
+    for oid in folders.iter().filter(|f| f.id == id).flat_map(|f| &f.meta) {
+        born.extend(created(&blob(ctx, oid)?));
+    }
+    Ok(born)
+}
+
+/// Do the files left in `old` belong to the task in `live`, a folder of the
+/// same id? Between two folders `find` sees, the id settles it unless the base
+/// had it twice and `live` has the `created` of another of its folders; one
+/// the base did not have under the id was corrected by hand. For any other
+/// pair (`proof`) the two `created` must always be equal, since a side can
+/// bring in a second task of the id, and the base must have had the `m.yml` in
+/// `old` and none in `live`, too.
+fn same_task(
+    ctx: &Context,
+    base: Option<&str>,
+    id: &str,
+    old: &str,
+    live: &str,
+    proof: bool,
+) -> Result<bool> {
+    let Some(base) = base else {
+        return Ok(!proof);
+    };
+    let Some(was) = base_meta(ctx, base, old)? else {
+        return Ok(!proof);
+    };
+    if proof && base_meta(ctx, base, live)?.is_some() {
+        return Ok(false);
+    }
+    let (was, now) = (created(&was), created_here(ctx, live));
+    let equal = was.is_some() && was == now;
+    if equal || proof {
+        return Ok(equal);
+    }
+    let folders = tree_folders(ctx, base)?;
+    if !reused(&folders, id) {
+        return Ok(true);
+    }
+    let (Some(_), Some(now)) = (was, now) else {
+        return Ok(false);
+    };
+    Ok(!born_under(ctx, &folders, id)?.contains(&now))
+}
+
 /// Git carries a file the other side added under a folder this side moved —
 /// a retitle, a close — only when something was also added directly in that
 /// folder. An attachment on its own is `f/<name>`, one level down, and stays
@@ -555,34 +713,43 @@ fn report_split_closes(ctx: &Context) -> Result<()> {
 /// file the live folder already has is not moved over it; once every other
 /// file has moved, that collision stops the merge (exit 3), because the old
 /// folder would otherwise be published beside the live one.
-fn rejoin_split_folders(ctx: &Context) -> Result<()> {
-    let mut by_id: HashMap<String, Vec<String>> = HashMap::new();
-    for (parent, name, folder) in task::task_dirs(&ctx.ydir)? {
-        let rel = task::rel_of(parent.as_deref(), &name);
-        by_id.entry(folder.id).or_default().push(rel);
+///
+/// An id does not identify a task: [`same_task`] says which pairs are joined.
+/// A shadowed folder takes the files only when no other folder of the id has
+/// an `m.yml`.
+fn rejoin_split_folders(ctx: &Context, base: Option<&str>) -> Result<()> {
+    let mut by_id: HashMap<String, Vec<(String, Found)>> = HashMap::new();
+    for (rel, id, found) in repair_dirs(ctx, base)? {
+        by_id.entry(id).or_default().push((rel, found));
     }
     let mut ids: Vec<&String> = by_id.keys().collect();
     ids.sort_by(|a, b| task::cmp_id(a, b));
     // (id, old, live), one per folder that kept a file back.
     let mut blocked: Vec<(&String, &String, &String)> = Vec::new();
     for id in ids {
-        let rels = &by_id[id];
-        if rels.len() < 2 {
-            continue;
-        }
-        let (live, left): (Vec<&String>, Vec<&String>) = rels
+        let (mut live, left): (Vec<&(String, Found)>, Vec<_>) = by_id[id]
             .iter()
-            .partition(|rel| ctx.ydir.join(rel).join(task::META_FILE).exists());
-        // Two folders that both carry a task are a real conflict, and
-        // `duplicate_ids_gate` is what speaks up about it.
-        let [live] = live[..] else {
-            continue;
-        };
-        for old in left {
-            let files = ctx.wt.out(&["ls-files", "--", old])?;
+            .partition(|(rel, _)| ctx.ydir.join(rel).join(task::META_FILE).exists());
+        if live.iter().any(|(_, found)| *found != Found::Shadowed) {
+            live.retain(|(_, found)| *found != Found::Shadowed);
+        }
+        for (old, old_found) in left {
+            let mut to: Vec<&String> = Vec::new();
+            for (rel, found) in &live {
+                let ordinary = *old_found == Found::Task && *found == Found::Task;
+                if same_task(ctx, base, id, old, rel, !ordinary)? {
+                    to.push(rel);
+                }
+            }
+            // Two folders that both carry a task are a real conflict, and
+            // `duplicate_ids_gate` is what speaks up about it.
+            let [live] = to[..] else {
+                continue;
+            };
+            let files = ctx.wt.out(&["ls-files", "-z", "--", old])?;
             let mut n = 0;
             let mut kept_back = false;
-            for file in files.lines().filter(|l| !l.trim().is_empty()) {
+            for file in files.split('\0').filter(|l| !l.is_empty()) {
                 let Some(sub) = file.strip_prefix(old.as_str()) else {
                     continue;
                 };
@@ -630,31 +797,77 @@ fn rejoin_split_folders(ctx: &Context) -> Result<()> {
 /// unrelated add. What is left is a folder with neither `t.md` nor `m.yml`,
 /// which no command can load. The removal wins, as it does inside `m.yml`
 /// ("removed on one side goes"), and ids are never reused, so the files go
-/// too, each with a note. Only folders whose id the base had and one side
-/// dropped qualify; a folder broken by hand is left alone. Staged, not
+/// too, each with a note. Only a folder whose task the base had and one side
+/// dropped qualifies; a folder broken by hand is left alone. Staged, not
 /// committed. Costs no git process unless such a folder exists.
+///
+/// The folder's task is the one whose `m.yml` the base had in it. Where the
+/// base had none, it is any task of that id, and one side must lack them all.
+/// A task that got a new id is not removed: its folder is named and left.
 fn drop_deleted_remnants(ctx: &Context, base: &str, ours: &str, theirs: &str) -> Result<usize> {
     let mut remnants: Vec<(String, String)> = Vec::new();
-    for (parent, name, folder) in task::task_dirs(&ctx.ydir)? {
-        let rel = task::rel_of(parent.as_deref(), &name);
+    for (rel, id, _) in repair_dirs(ctx, Some(base))? {
         let dir = ctx.ydir.join(&rel);
         if !dir.join(task::MD_FILE).exists() && !dir.join(task::META_FILE).exists() {
-            remnants.push((rel, folder.id));
+            remnants.push((rel, id));
         }
     }
     if remnants.is_empty() {
         return Ok(0);
     }
-    let base_ids = tree_ids(ctx, base)?;
-    let our_ids = tree_ids(ctx, ours)?;
-    let their_ids = tree_ids(ctx, theirs)?;
+    let base_folders = tree_folders(ctx, base)?;
+    let our_folders = tree_folders(ctx, ours)?;
+    let their_folders = tree_folders(ctx, theirs)?;
     let mut dropped = 0;
-    for (rel, id) in remnants {
-        if !base_ids.contains(&id) || (our_ids.contains(&id) && their_ids.contains(&id)) {
+    'remnants: for (rel, id) in remnants {
+        // `None` stands for a task the base held without an `m.yml`.
+        let mut wanted: Vec<Option<DateTime<Utc>>> = Vec::new();
+        let in_place = base_folders
+            .iter()
+            .any(|f| f.rel == rel && f.meta.is_some());
+        for f in base_folders
+            .iter()
+            .filter(|f| f.id == id && if in_place { f.rel == rel } else { f.task })
+        {
+            let Some(oid) = &f.meta else {
+                wanted.push(None);
+                continue;
+            };
+            // Which task it was is not known, so nothing is deleted.
+            let Some(c) = created(&blob(ctx, oid)?) else {
+                continue 'remnants;
+            };
+            wanted.push(Some(c));
+        }
+        let born: Vec<DateTime<Utc>> = wanted.iter().flatten().copied().collect();
+        if !reused(&base_folders, &id) && !wanted.is_empty() {
+            // The id alone says which task it is.
+            wanted = vec![None];
+        }
+        if wanted.is_empty() {
+            continue;
+        }
+        let known = born_under(ctx, &base_folders, &id)?;
+        if !(lost(ctx, &our_folders, &rel, &id, &wanted, &known)?
+            || lost(ctx, &their_folders, &rel, &id, &wanted, &known)?)
+        {
             continue;
         }
         let files = ctx.wt.out(&["ls-files", "-s", "-z", "--", &rel])?;
         let n = files.split('\0').filter(|l| !l.is_empty()).count();
+        if n > 0 {
+            let new = match new_id(ctx, &our_folders, &base_folders, &born)? {
+                None => new_id(ctx, &their_folders, &base_folders, &born)?,
+                new => new,
+            };
+            if let Some(new) = new {
+                eprintln!(
+                    "warning: {rel} holds {n} file(s) of a task that may now be {new}; \
+                     move out what you need and delete {rel}"
+                );
+                continue;
+            }
+        }
         if n > 0 && !only_merged_in(ctx, &rel, &files, [base, ours, theirs])? {
             return Err(MergePending::new(format!(
                 "{rel} holds file(s) that are in no commit or that you staged by hand; \
@@ -717,23 +930,121 @@ fn only_merged_in(ctx: &Context, rel: &str, staged: &str, revs: [&str; 3]) -> Re
     Ok(true)
 }
 
-/// Every task id in `rev`'s tree, read from the folder names alone.
-fn tree_ids(ctx: &Context, rev: &str) -> Result<HashSet<String>> {
-    // `-r` as well as `-d`: a closed task is a tree one level down, and
-    // without it only the status directory itself would be listed.
-    let tree = ctx.wt.out(&["ls-tree", "-d", "-r", "--name-only", rev])?;
-    let mut ids: HashSet<String> = HashSet::new();
-    for name in tree.lines() {
-        let name = name.trim();
-        // `ls-tree` yields the folder itself, with no file under it, so ask
-        // about a path one segment longer than what `task_path_of` needs.
-        if let Some((rel, f)) = task::task_path_of(&format!("{name}/{}", task::META_FILE))
-            && rel == name
-        {
-            ids.insert(f.id);
+/// A task-named folder of a commit.
+struct TreeFolder {
+    rel: String,
+    id: String,
+    /// The blob of its `m.yml`.
+    meta: Option<String>,
+    /// Does it hold a `t.md`?
+    md: bool,
+    /// Is it a task by the rules of [`task::scan`]?
+    task: bool,
+}
+
+/// Every task-named folder in `rev`'s tree. Reads a file only for a folder
+/// under a dot directory.
+fn tree_folders(ctx: &Context, rev: &str) -> Result<Vec<TreeFolder>> {
+    let tree = ctx.wt.out(&["ls-tree", "-r", "-z", rev])?;
+    let mut folders: BTreeMap<String, TreeFolder> = BTreeMap::new();
+    // `<mode> <type> <oid>\t<path>`, NUL-terminated.
+    for entry in tree.split('\0') {
+        let Some((head, path)) = entry.split_once('\t') else {
+            continue;
+        };
+        let Some((rel, f)) = task::task_path_of(path) else {
+            continue;
+        };
+        let file = path[rel.len()..].trim_start_matches('/');
+        let folder = folders.entry(rel.clone()).or_insert(TreeFolder {
+            rel,
+            id: f.id,
+            meta: None,
+            md: false,
+            task: false,
+        });
+        if file == task::META_FILE {
+            folder.meta = head.rsplit(' ').next().map(str::to_string);
+        } else if file == task::MD_FILE {
+            folder.md = true;
         }
     }
-    Ok(ids)
+    let mut folders: Vec<TreeFolder> = folders.into_values().collect();
+    for f in &mut folders {
+        let dir = f.rel.rsplit_once('/').map(|(up, _)| up);
+        let mut failed = None;
+        let read = || {
+            blob(ctx, f.meta.as_deref()?)
+                .map_err(|e| failed = Some(e))
+                .ok()
+        };
+        f.task = task::counts_as_task(dir, f.meta.is_some(), read);
+        if let Some(e) = failed {
+            return Err(e);
+        }
+    }
+    Ok(folders)
+}
+
+/// Is every task of `wanted`, all of the id `id`, gone from a side? Nothing is
+/// deleted on a guess, so these count as the task: an `m.yml` that does not
+/// parse, one whose `created` is none of `known`, those the base had under the
+/// id (a person may have corrected it), a `t.md` without `m.yml`, and any file
+/// the side kept in the folder `rel` itself, such as a draft that `rm` left
+/// there for the person.
+fn lost(
+    ctx: &Context,
+    side: &[TreeFolder],
+    rel: &str,
+    id: &str,
+    wanted: &[Option<DateTime<Utc>>],
+    known: &[DateTime<Utc>],
+) -> Result<bool> {
+    for f in side.iter().filter(|f| f.id == id) {
+        let by_id_alone = f.task && wanted.contains(&None);
+        let there = match &f.meta {
+            _ if f.rel == rel || by_id_alone => true,
+            Some(oid) => match created(&blob(ctx, oid)?) {
+                Some(c) => f.task && (wanted.contains(&Some(c)) || !known.contains(&c)),
+                None => true,
+            },
+            None => f.md,
+        };
+        if there {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// A side's task created at a moment of `born`, under an id the base did not
+/// have: a person gave the task a new id, as the warning about a hidden task
+/// advises. Reads the commit, since a merge can give a new task the `created`
+/// of a removed one that git takes it for.
+fn new_id<'a>(
+    ctx: &Context,
+    side: &'a [TreeFolder],
+    base: &[TreeFolder],
+    born: &[DateTime<Utc>],
+) -> Result<Option<&'a str>> {
+    for f in side.iter().filter(|f| f.task) {
+        let Some(oid) = &f.meta else { continue };
+        if base.iter().all(|b| b.id != f.id)
+            && created(&blob(ctx, oid)?).is_some_and(|c| born.contains(&c))
+        {
+            return Ok(Some(&f.rel));
+        }
+    }
+    Ok(None)
+}
+
+/// The id of every task in `rev`'s tree.
+fn tree_ids(ctx: &Context, rev: &str) -> Result<HashSet<String>> {
+    Ok(tree_folders(ctx, rev)?
+        .into_iter()
+        .filter(|f| f.task)
+        .map(|f| f.id)
+        .collect())
 }
 
 /// Two people offline with the same id scheme will mint the same id. Ours
@@ -756,16 +1067,19 @@ fn renumber_collisions(
     let base_ids = tree_ids(ctx, base)?;
     let remote_ids = tree_ids(ctx, remote)?;
 
+    // A tree also holds folders `find` does not see, such as a shadowed one;
+    // those are nobody's task to move.
+    let here = ids::fs_ids(&ctx.ydir)?;
     let mut colliding: Vec<String> = tree_ids(ctx, LOCAL)?
         .into_iter()
-        .filter(|id| !base_ids.contains(id) && remote_ids.contains(id))
+        .filter(|id| !base_ids.contains(id) && remote_ids.contains(id) && here.contains(id))
         .collect();
     if colliding.is_empty() {
         return Ok(Vec::new());
     }
     colliding.sort_by(|a, b| task::cmp_id(a, b));
 
-    let mut taken: HashSet<String> = ids::fs_ids(&ctx.ydir)?;
+    let mut taken: HashSet<String> = here;
     taken.extend(remote_ids.iter().cloned());
     taken.extend(ids::assigned_in(ctx, &[LOCAL, remote])?);
 

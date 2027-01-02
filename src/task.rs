@@ -5,6 +5,7 @@
 use anyhow::{Result, bail};
 use chrono::{DateTime, Timelike, Utc};
 use std::cmp::Ordering;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub const MD_FILE: &str = "t.md";
@@ -471,63 +472,52 @@ pub fn load(ydir: &Path, dir: &Path) -> Result<Task> {
     })
 }
 
-/// `None` for `.yman/<task>`, `Some(status)` for `.yman/<status>/<task>`.
-/// Anything deeper is not a task folder.
+/// `None` for `.yman/<task>`, else the directories between `.yman` and the
+/// task, joined with `/`. Nothing inside a task folder, or inside `.git`, is a
+/// task folder.
 fn status_dir_of(ydir: &Path, dir: &Path) -> Result<Option<String>> {
-    let Some(up) = dir.parent() else {
-        bail!("task folder has no parent directory");
-    };
-    if up == ydir {
-        return Ok(None);
+    let not_a_task = || anyhow::anyhow!("task folder is not in a directory of .yman");
+    let up = dir.parent().ok_or_else(not_a_task)?;
+    let parts: Vec<String> = up
+        .strip_prefix(ydir)
+        .map_err(|_| not_a_task())?
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    if parts
+        .iter()
+        .any(|p| p == ".git" || FolderName::parse(p).is_some())
+    {
+        return Err(not_a_task());
     }
-    if up.parent() == Some(ydir) {
-        let name = up
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        if crate::config::is_status_dir_name(&name) {
-            return Ok(Some(name));
-        }
-    }
-    bail!("task folder is not directly under .yman or a status directory");
+    Ok((!parts.is_empty()).then(|| parts.join("/")))
 }
 
 /// The task folder a git path belongs to, as a path relative to `.yman`, with
-/// its parsed name. Accepts both `5.1.x/m.yml` and `done/5.1.x/m.yml`, and
-/// rejects root files such as `config.toml`.
+/// its parsed name: the first segment that is a task name, when something is
+/// under it. Rejects root files such as `config.toml`.
 ///
 /// Every place that reads paths out of git — the id history, the collision
-/// renumber, the merge check — goes through this, so a task keeps
-/// its identity when it moves into or out of a status directory.
+/// renumber, the merge check — goes through this, so a task keeps its identity
+/// when it moves between directories. It sees paths only, so it also accepts
+/// folders `scan` leaves out.
 pub fn task_path_of(path: &str) -> Option<(String, FolderName)> {
     let segs: Vec<&str> = path.split('/').collect();
-    let first = *segs.first()?;
-    if segs.len() >= 2
-        && let Some(folder) = FolderName::parse(first)
-    {
-        return Some((first.to_string(), folder));
-    }
-    if segs.len() >= 3 && crate::config::is_status_dir_name(first) {
-        let second = segs[1];
-        if let Some(folder) = FolderName::parse(second) {
-            return Some((rel_of(Some(first), second), folder));
-        }
-    }
-    None
+    let above = &segs[..segs.len().saturating_sub(1)];
+    above
+        .iter()
+        .enumerate()
+        .find_map(|(i, seg)| FolderName::parse(seg).map(|folder| (segs[..=i].join("/"), folder)))
 }
 
-/// Every task folder in `ydir`, at the top level and one directory down, in
-/// relative-path order. Non-directories and directories whose name is not a
-/// task name are ignored entirely.
-///
-/// The second level is found by *grammar*, not by consulting the configured
-/// terminal set: a task archived under a status that was later removed from
-/// `statuses.list` must still be found, or editing the config would make tasks
-/// disappear.
+/// Every task in `ydir`, loaded, in relative-path order.
 pub fn list(ydir: &Path) -> Result<Vec<Entry>> {
-    Ok(task_dirs(ydir)?
-        .into_iter()
+    Ok(entries(ydir, task_dirs(ydir)?))
+}
+
+/// Load the folders `scan` found.
+pub fn entries(ydir: &Path, dirs: Vec<TaskDir>) -> Vec<Entry> {
+    dirs.into_iter()
         .map(|(status_dir, name, folder)| {
             let dir = dir_of(ydir, status_dir.as_deref(), &name);
             match load(ydir, &dir) {
@@ -540,14 +530,38 @@ pub fn list(ydir: &Path) -> Result<Vec<Entry>> {
                 },
             }
         })
-        .collect())
+        .collect()
 }
 
-/// Every task folder in `ydir` as `(status directory, leaf name, parsed name)`,
-/// in relative-path order — the names only, nothing read from inside them.
-/// `list` loads all of these; `find` and `fs_ids` never do.
-pub fn task_dirs(ydir: &Path) -> Result<Vec<(Option<String>, String, FolderName)>> {
-    let mut rels: Vec<(Option<String>, String, FolderName)> = Vec::new();
+/// (directory relative to `.yman`, leaf name, parsed name)
+pub type TaskDir = (Option<String>, String, FolderName);
+
+/// What `scan` finds. Each list is in relative-path order, top level first.
+pub struct Scan {
+    pub tasks: Vec<TaskDir>,
+    /// Hidden folder and the relative path of the visible one with its id.
+    pub shadowed: Vec<(TaskDir, String)>,
+    /// Task-named folders without `m.yml` in an outside directory.
+    pub bare: Vec<TaskDir>,
+}
+
+/// Every task folder in `ydir`, by name: at the top level, in a *usual*
+/// directory (one whose name is a legal status name) and in any other,
+/// *outside* one. A task folder is never entered, nor is `.git` or a symlink.
+///
+/// Usual directories are found by grammar, not by consulting the configured
+/// terminal set: a task archived under a status that was later removed from
+/// `statuses.list` must still be found.
+///
+/// Outside directories are where yman 0.16.0 archived a task closed under a
+/// status such as `a/b`. A person's directories are outside ones too, so a
+/// folder there counts only with an `m.yml`, which under a dot directory must
+/// name that directory as its status; and it gives way to a task of the same
+/// id elsewhere.
+pub fn scan(ydir: &Path) -> Result<Scan> {
+    let mut tasks: Vec<TaskDir> = Vec::new();
+    let mut outside: Vec<TaskDir> = Vec::new();
+    let mut bare: Vec<TaskDir> = Vec::new();
     for entry in std::fs::read_dir(ydir)? {
         let entry = entry?;
         if !entry.file_type()?.is_dir() {
@@ -555,7 +569,7 @@ pub fn task_dirs(ydir: &Path) -> Result<Vec<(Option<String>, String, FolderName)
         }
         let name = entry.file_name().to_string_lossy().into_owned();
         if let Some(folder) = FolderName::parse(&name) {
-            rels.push((None, name, folder));
+            tasks.push((None, name, folder));
         } else if crate::config::is_status_dir_name(&name) {
             for nested in std::fs::read_dir(entry.path())? {
                 let nested = nested?;
@@ -564,14 +578,128 @@ pub fn task_dirs(ydir: &Path) -> Result<Vec<(Option<String>, String, FolderName)
                 }
                 let leaf = nested.file_name().to_string_lossy().into_owned();
                 if let Some(folder) = FolderName::parse(&leaf) {
-                    rels.push((Some(name.clone()), leaf, folder));
+                    tasks.push((Some(name.clone()), leaf, folder));
+                } else if leaf != ".git" {
+                    let rel = rel_of(Some(&name), &leaf);
+                    scan_outside(&nested.path(), &rel, &mut outside, &mut bare);
                 }
             }
+        } else if name != ".git" {
+            scan_outside(&entry.path(), &name, &mut outside, &mut bare);
         }
     }
-    // Top-level tasks first, then each status directory, both by name.
-    rels.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
-    Ok(rels)
+    let order = |a: &TaskDir, b: &TaskDir| (&a.0, &a.1).cmp(&(&b.0, &b.1));
+    tasks.sort_by(order);
+    outside.sort_by(order);
+    bare.sort_by(order);
+
+    let mut visible: HashMap<String, String> = HashMap::new();
+    for (status_dir, name, folder) in &tasks {
+        visible
+            .entry(folder.id.clone())
+            .or_insert_with(|| rel_of(status_dir.as_deref(), name));
+    }
+    let mut shadowed = Vec::new();
+    for dir in outside {
+        match visible.get(&dir.2.id) {
+            Some(other) => shadowed.push((dir, other.clone())),
+            None => tasks.push(dir),
+        }
+    }
+    tasks.sort_by(order);
+    Ok(Scan {
+        tasks,
+        shadowed,
+        bare,
+    })
+}
+
+/// The walk of the outside directory `dir`, whose path under `.yman` is `rel`.
+/// What cannot be read is skipped: it is not yman's to fail on.
+fn scan_outside(dir: &Path, rel: &str, found: &mut Vec<TaskDir>, bare: &mut Vec<TaskDir>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let path = entry.path();
+        if let Some(folder) = FolderName::parse(&name) {
+            let task = (Some(rel.to_string()), name, folder);
+            let has_meta = path.join(META_FILE).exists();
+            if counts_as_task(Some(rel), has_meta, || read_meta(&path)) {
+                found.push(task);
+            } else if !has_meta {
+                bare.push(task);
+            }
+        } else if name != ".git" {
+            scan_outside(&path, &format!("{rel}/{name}"), found, bare);
+        }
+    }
+}
+
+/// Is a task-named folder in the directory `dir` a task? The rule of `scan`,
+/// for a folder on disk or in a commit: at the top level and in a usual
+/// directory the name is enough; in an outside one it takes an `m.yml`, which
+/// under a dot directory must name that directory as its status. `meta` reads
+/// the file, and is called only for that last test. `scan` also lets a task
+/// of the same id elsewhere hide an outside folder.
+pub fn counts_as_task(
+    dir: Option<&str>,
+    has_meta: bool,
+    meta: impl FnOnce() -> Option<String>,
+) -> bool {
+    match dir {
+        None => true,
+        Some(dir) if crate::config::is_status_dir_name(dir) => true,
+        Some(dir) => {
+            has_meta
+                && (!dir.split('/').any(|p| p.starts_with('.'))
+                    || meta().is_some_and(|yml| meta_names_dir(&yml, dir)))
+        }
+    }
+}
+
+fn read_meta(folder: &Path) -> Option<String> {
+    std::fs::read_to_string(folder.join(META_FILE)).ok()
+}
+
+/// Does this `m.yml` hold a status that archives into `status_dir`? Empty and
+/// `.` parts do not survive the way from a status to a path.
+fn meta_names_dir(yml: &str, status_dir: &str) -> bool {
+    crate::yml::parse(yml).is_ok_and(|meta| {
+        meta.status
+            .split('/')
+            .filter(|p| !matches!(*p, "" | "."))
+            .eq(status_dir.split('/'))
+    })
+}
+
+/// Is the folder's status the directory it is in, as for a task yman archived?
+pub fn status_names_dir(ydir: &Path, task: &TaskDir) -> bool {
+    let (status_dir, name, _) = task;
+    status_dir.as_deref().is_some_and(|d| {
+        read_meta(&dir_of(ydir, Some(d), name)).is_some_and(|yml| meta_names_dir(&yml, d))
+    })
+}
+
+/// Name, on stderr, each task that a task of the same id hides.
+pub fn warn_shadowed(shadowed: &[(TaskDir, String)]) {
+    for ((status_dir, name, folder), other) in shadowed {
+        eprintln!(
+            "warning: {} is hidden: id {} is also used by {other}; rename the folder to a free id",
+            rel_of(status_dir.as_deref(), name),
+            folder.id
+        );
+    }
+}
+
+/// Every task folder in `ydir`, in relative-path order — the names only.
+/// `list` loads all of these; `find` and `fs_ids` never do.
+pub fn task_dirs(ydir: &Path) -> Result<Vec<TaskDir>> {
+    Ok(scan(ydir)?.tasks)
 }
 
 fn dir_of(ydir: &Path, status_dir: Option<&str>, name: &str) -> PathBuf {
@@ -651,8 +779,9 @@ impl Task {
     /// `wt` is the `.yman` runner for a tracked folder (`git mv`), `None` for a
     /// folder not yet tracked (plain rename). Creates the target status
     /// directory first (`git mv a b/a` fails when `b` is missing); after the
-    /// move, when the status directory changed, removes the old one
-    /// non-recursively and ignores the error (other tasks may still be in it).
+    /// move, when the status directory changed, removes the old one and then
+    /// its parents, non-recursively, stopping at the first that will not go
+    /// (other tasks may still be in it).
     /// Returns `Ok(false)` and does nothing when `from_rel == self.rel()`.
     pub fn relocate(&self, wt: Option<&crate::git::Git>, from_rel: &str) -> Result<bool> {
         let to_rel = self.rel();
@@ -668,13 +797,16 @@ impl Task {
             }
             None => std::fs::rename(self.ydir.join(from_rel), self.ydir.join(&to_rel))?,
         }
-        let old_parent = from_rel.split_once('/').map(|(p, _)| p);
-        if old_parent != self.status_dir.as_deref() {
-            // Git does not track directories, so the one we left behind is an
-            // untracked leftover. Non-recursive: it fails harmlessly while
-            // other tasks are still in there.
-            if let Some(p) = old_parent {
-                let _ = std::fs::remove_dir(self.ydir.join(p));
+        let mut left = from_rel.rsplit_once('/').map(|(p, _)| p);
+        if left != self.status_dir.as_deref() {
+            // Git does not track directories, so the ones we left behind are
+            // untracked leftovers. Non-recursive: it fails harmlessly while
+            // anything is still in there.
+            while let Some(p) = left {
+                if std::fs::remove_dir(self.ydir.join(p)).is_err() {
+                    break;
+                }
+                left = p.rsplit_once('/').map(|(up, _)| up);
             }
         }
         Ok(true)
@@ -1171,10 +1303,117 @@ mod tests {
             status_dir_of(ydir, &ydir.join("done").join("5.1.x")).unwrap(),
             Some("done".to_string())
         );
-        // Two levels down is not a task folder, and neither is a parent whose
-        // name could never be a status.
-        assert!(status_dir_of(ydir, &ydir.join("a").join("b").join("5.1.x")).is_err());
+        assert_eq!(
+            status_dir_of(ydir, &ydir.join("a").join("b").join("5.1.x")).unwrap(),
+            Some("a/b".to_string())
+        );
+        // Nothing inside a task folder is a task.
         assert!(status_dir_of(ydir, &ydir.join("5.9.other").join("5.1.x")).is_err());
+    }
+
+    #[test]
+    fn scan_finds_tasks_in_directories_with_unusable_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ydir = tmp.path();
+        let put = |rel: &str, yml: Option<&str>| {
+            std::fs::create_dir_all(ydir.join(rel)).unwrap();
+            if let Some(yml) = yml {
+                std::fs::write(ydir.join(rel).join(META_FILE), yml).unwrap();
+            }
+        };
+        let meta = |status: &str| crate::yml::render(&Meta::new(status.to_string(), Vec::new()));
+        let found = |scan: &Scan| -> Vec<String> {
+            scan.tasks
+                .iter()
+                .map(|(dir, name, _)| rel_of(dir.as_deref(), name))
+                .collect()
+        };
+        put("5.1.top", None);
+        put("done/5.2.usual", None);
+        let only_usual = scan(ydir).unwrap();
+        assert_eq!(found(&only_usual), ["5.1.top", "done/5.2.usual"]);
+        assert!(only_usual.bare.is_empty() && only_usual.shadowed.is_empty());
+
+        let long = "\u{44f}".repeat(33);
+        for (n, dir) in [
+            "\u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}",
+            "won't fix",
+            long.as_str(),
+            "-x",
+        ]
+        .iter()
+        .enumerate()
+        {
+            put(&format!("{dir}/5.{}.x", n + 10), Some(&meta(dir)));
+        }
+        put("a/b/5.20.nested", Some(&meta("a/b")));
+        put(".hid/5.21.dot", Some(&meta(".hid")));
+        put(".trash/5.22.gone", Some(&meta("done")));
+        put(".git/5.23.x", Some(&meta(".git")));
+        put("\u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}/5.24.bare", None);
+        put(
+            "\u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}/5.25.bad",
+            Some("nonsense"),
+        );
+        put("5.1.top/deeper/5.26.x", Some(&meta("x")));
+        put(
+            "\u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}/5.1.reused",
+            Some(&meta("x")),
+        );
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(ydir.join("won't fix"), ydir.join("link to")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            put("no entry/5.27.x", Some(&meta("no entry")));
+            std::fs::set_permissions(
+                ydir.join("no entry"),
+                std::fs::Permissions::from_mode(0o000),
+            )
+            .unwrap();
+        }
+
+        // A root user reads the directory whatever its mode.
+        let readable = std::fs::read_dir(ydir.join("no entry")).is_ok();
+        let got = scan(ydir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                ydir.join("no entry"),
+                std::fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
+        }
+        let got = got.unwrap();
+        let mut want = vec![
+            "5.1.top".to_string(),
+            "-x/5.13.x".to_string(),
+            ".hid/5.21.dot".to_string(),
+            "a/b/5.20.nested".to_string(),
+            "done/5.2.usual".to_string(),
+            "won't fix/5.11.x".to_string(),
+            "\u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}/5.10.x".to_string(),
+            "\u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}/5.25.bad".to_string(),
+            format!("{long}/5.12.x"),
+        ];
+        let mut rels = found(&got);
+        want.sort();
+        rels.sort();
+        if readable {
+            rels.retain(|r| !r.starts_with("no entry/"));
+        }
+        assert_eq!(rels, want);
+        let bare: Vec<&str> = got.bare.iter().map(|(_, n, _)| n.as_str()).collect();
+        assert_eq!(bare, ["5.24.bare"]);
+        let [(hidden, visible)] = &got.shadowed[..] else {
+            panic!("one shadowed folder");
+        };
+        assert_eq!(
+            (hidden.1.as_str(), visible.as_str()),
+            ("5.1.reused", "5.1.top")
+        );
+        assert!(!status_names_dir(ydir, hidden));
     }
 
     #[test]

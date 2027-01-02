@@ -238,9 +238,9 @@ dependency.
 - **The folder name is the source of truth** for priority and id. `m.yml` does
   not repeat them, and changing either is a `git mv` so history follows.
 - Entries in `.yman/` that are not directories, or whose names do not match, are
-  ignored entirely (`config.toml`, `state.md`, `.git`, dotfiles) — except that a directory
-  whose name is a legal status name is descended into, because closed tasks live
-  one level down (below).
+  ignored entirely (`config.toml`, `state.md`, `.git`, dotfiles) — except that
+  other directories are searched for task folders, because closed tasks live
+  in them (below).
 - A directory that matches but fails to load is a **broken task**: `ls` prints it
   with a `!` marker and the parse error; commands that target it fail.
 - Two folders with the same id is an error — `duplicate task id …` — and can
@@ -258,10 +258,27 @@ A task in a terminal status (§7) is stored at
   `done/` whose `m.yml` says `todo` is listed as `todo`, and the next `set`
   moves it where it belongs. This is what keeps a config change from bricking
   a repository, the same promise §6 makes about unknown status values.
-- The second level is found by *grammar* — any directory whose name is a legal
-  status name is descended into — not by consulting `statuses.terminal`. A task
+- A *usual* directory is one top-level directory whose name is a legal status
+  name. It is found by *grammar*, not by consulting `statuses.terminal`: a task
   archived under a status later removed from the list must still be found.
-- Nothing is nested deeper than one level.
+  Every task folder directly in it is a task, and yman only ever archives into
+  usual directories.
+- Any other directory is *outside*, nested ones included. yman 0.16.0 archived
+  a task closed under a status such as `a/b` or `won't fix` there, so task
+  folders in outside directories are found too, and the next `set`, or a verb
+  built on it such as `move` or `prio`, moves one where it belongs. No folder
+  is moved just for being found, and
+  `m.yml` is never rewritten because of where it was. A task folder in an
+  outside directory counts as a task when it contains `m.yml`, with two
+  exceptions:
+  - if any part of the directory's path starts with `.`, its `m.yml` must also
+    parse and hold a status equal to that path (so an editor's `.trash/` does
+    not bring tasks back);
+  - if its id is also at the top level or in a usual directory, it is
+    *shadowed*: not a task, but named in a warning by `ls` and `status` when
+    its status equals its directory path.
+- `.git`, symlinks and everything below a task folder are never entered, and an
+  outside directory that cannot be read is skipped.
 
 ### `slugify(title, max_bytes)`
 

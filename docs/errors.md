@@ -57,7 +57,11 @@ command on the left of the pipe; command substitution such as
 
 Messages that carry code 3, beyond the preflight and merge ones: a `sync`
 merge (clean or resumed) that would leave two folders for one id reports
-`duplicate task id <id>: <relA>, <relB>; delete one folder, then: yman sync --continue`,
+`duplicate task id <id>: <relA>, <relB>; delete one folder, then: yman sync --continue`
+(when the two `m.yml` differ in `created`:
+`duplicate task id <id>: <relA>, <relB>; they are different tasks, rename one folder to a free id, then: yman sync --continue`;
+when only one of them has an `m.yml`:
+`duplicate task id <id>: <relA>, <relB>; <rel> has no m.yml, move out what you need and delete it, then: yman sync --continue`),
 and one whose rejoin finds the same file in both folders reports
 `task <id> is split: <old> holds file(s) <live> already has; keep one copy of each in <live>, delete <old>, then: yman sync --continue  (or: yman sync --abort)`.
 A removed task's leftover folder is dropped only when everything tracked in
@@ -390,6 +394,8 @@ Never fatal, always stderr:
 | `warning: skipped <n> unreadable chunk(s) in <rel>/decisions.md` | `decisions` or `show` found chunks of a `decisions.md` that are not decisions; they are skipped, not counted |
 | `warning: skipped N unreadable task folder(s): <rels>` | `tags`, `tags rename`, `tags rm` and `rm` walking every task; also a close whose `blocked` task would otherwise be freed but relates to a broken folder that is not under a closed status directory |
 | `warning: <rel> still holds what git does not track, so yman ls lists it as broken; move out what you need and delete <rel> before the next yman sync` | `rm` removed the task but ignored or untracked files kept its folder; the files and the folder stay, and `ls` lists the folder as broken |
+| `warning: <rel> still holds what git does not track; move out what you need and delete <rel> before the next yman sync` | the same, for a task in a directory that is not a status directory: `ls` does not list the leftover folder |
+| `warning: <rel> is hidden: id <id> is also used by <other rel>; rename the folder to a free id` | `ls` or `status` found a task folder in a directory that is not a status directory, whose status names that directory and whose id another task has; one line per folder, exit code unchanged |
 | `warning: <path> not moved; <dest> already exists` | `sync` rejoining a split folder found the same file on both sides; the merge stops with `task <id> is split` (exit 3) |
 | `note: no project state yet; write one with yman state set -m <text>` | bare `state` found no `.yman/state.md` |
 | `note: added remote "origin" -> <url>` | `init --remote` created the remote |
@@ -401,6 +407,7 @@ Never fatal, always stderr:
 | `note: local has unpushed commits; run: yman sync` | `yman refresh` found local ahead of or diverged from the remote |
 | `note: rewrote N reference(s) to renumbered ids` | a collision renumber moved ids other tasks related to |
 | `note: moved N file(s) left under <old> into <rel>` | a merge left files under a folder the other side had moved |
+| `warning: <rel> holds N file(s) of a task that may now be <other rel>; move out what you need and delete <rel>` | a merge left files under the old folder of a task that one side gave a new id; `sync` leaves the folder as it is |
 | `note: dropped <rel>: task <id> was removed on one side; N file(s) added on the other are gone` | a merge left a comment or attachment under a task the other side had removed |
 | `note: dropped N reference(s) to <id>` | `rm` cleared the removed task out of other tasks' `related` |
 | `note: task <id> was closed to two different statuses; keep one of <relA>, <relB>` | a merge moved one task into two different closed-status directories |

@@ -67,7 +67,7 @@ fn task_log(ctx: &Context, id: &str, tip: &str, n: usize, lines: &mut Vec<String
     args.push("--".into());
     let pat = glob_escape(id);
     args.push(format!(":(glob)[0-9].{pat}.*/**"));
-    args.push(format!(":(glob)*/[0-9].{pat}.*/**"));
+    args.push(format!(":(glob)**/[0-9].{pat}.*/**"));
 
     let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
     let out = ctx.wt.out(&refs)?;

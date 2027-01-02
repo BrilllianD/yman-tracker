@@ -591,7 +591,7 @@ exits 5.
 ### `log`
 
 `-n` defaults to 20. With an id, the log is limited to the pathspecs
-`:(glob)[0-9].<id>.*/**` and `:(glob)*/[0-9].<id>.*/**`. The id is in the folder
+`:(glob)[0-9].<id>.*/**` and `:(glob)**/[0-9].<id>.*/**`. The id is in the folder
 name through a priority change, a retitle and a move into or out of a status
 directory, so those keep the task's full history without consulting git's
 rename detection, and `-n` stops the walk once enough commits are found.
@@ -1261,7 +1261,8 @@ broken; move out what you need and delete <rel> before the next yman sync`.
 The leftover's files are untouched — they can hold unsaved text — and the
 folder is not counted as unreadable in the skipped warning. `ls` lists it as
 broken until the person deletes the folder; a file that is not ignored would be
-committed by the next `sync`.
+committed by the next `sync`. A leftover in an outside directory has no `m.yml`
+and is not listed, so there the warning omits `, so yman ls lists it as broken`.
 
 Removing an open task that is not an epic frees its waiters the way
 closing it would: after `removed <id>`, a task in status `blocked` that lost
@@ -1604,7 +1605,10 @@ that is behind moves, because the other side's id is already published.
 
 - Candidates are ids of tasks **created locally since the merge base** that also
   exist on the remote. All three sets are read from folder names in
-  `ls-tree -d -r` — of the base, of `LOCAL` and of `REMOTE` — and an id created
+  `ls-tree -r` — of the base, of `LOCAL` and of `REMOTE`, by the rules of
+  [storage.md §5](storage.md#closed-tasks-live-one-level-down) for which folder
+  is a task (shadowing aside), so a task-named folder in a person's own
+  directory without `m.yml` is not one — and an id created
   locally is one `LOCAL` has that the base does not. Nothing here consults
   git's rename detection: adding a comment or an attachment to an existing task
   does not mint an id, and neither does a retitle or a close, both of which move
@@ -1646,6 +1650,18 @@ and the merge then stops with
 (exit 3). Keep one copy, delete the old folder, then `--continue`. The moves go
 into the merge commit, in a clean merge and under `--continue` alike.
 
+0.16.0 gave some ids out twice, so an id does not always identify a task. Where
+the merge base had an id in more than one folder, two folders are the same task
+only when `created` in their `m.yml` is equal too, or the receiving one has a
+`created` that no folder of that id had in the base, which a person corrected by
+hand; an `m.yml` that is missing or does not parse proves nothing. A folder in an outside directory
+([storage.md §5](storage.md#closed-tasks-live-one-level-down)) that has no
+`m.yml`, or that is shadowed, is joined with another only when `created` is
+equal, however often the base had the id, and the base had the `m.yml` of the
+folder to be emptied and none in the receiving one. Without
+that proof nothing is moved and the pair is not reported as split. A shadowed
+folder receives files only when no other folder of the id has an `m.yml`.
+
 ### Dropping a removed task's new files
 
 `rm` on one clone and a first comment or an attachment on the same task on
@@ -1653,10 +1669,19 @@ the other merge without a conflict into a folder that holds only the new
 files: no `t.md`, no `m.yml`, nothing any command can load. (When the other
 side also changed `m.yml`, git raises a modify/delete conflict instead and
 the merge stops as usual.) After the merge, a task folder with neither file
-whose id the merge base had and one side no longer has is removed with
-`git rm`, printing
+whose task the merge base had and one side no longer has, in any folder, is
+removed with `git rm`. The task is the one whose `m.yml` the base had in that
+folder, told apart as in the rejoin; where the base had none there, it is any
+task of that id, and one side must lack them all. An `m.yml` that does not
+parse, one whose `created` no folder of that id had in the base, a folder with a `t.md` and no `m.yml`, and any file a side still has in
+that very folder, such as a draft `rm` left there, count as the task still
+being there. A task created at the same moment under an id the base did not have
+may be the same one, renamed as the warning about a hidden task advises: then
+the folder stays, with
+`warning: <rel> holds N file(s) of a task that may now be <other rel>; move out what you need and delete <rel>`.
+The removal prints
 `note: dropped <rel>: task <id> was removed on one side; N file(s) added on the other are gone`.
-A folder broken by hand, whose id both sides still have, is left alone and
+A folder broken by hand, whose task both sides still have, is left alone and
 listed as broken. Untracked and ignored files stay on disk, and with them the
 folder; one holding nothing tracked at all — what `rm` leaves behind around a
 `*.swp` — has nothing to remove from git and is passed over without a note.
@@ -1688,7 +1713,8 @@ stays unmerged until the user stages a version, and `--continue` says so:
 `still unmerged: <files>; no markers to remove in <files>, stage the version to keep: yman git checkout --ours|--theirs -- <file> && yman git add <file>`.
 `sync` prints git's stderr from the failed merge, so a driver's
 `No such file or directory` is not lost. It then checks that `config.toml` loads, that
-every task folder the merge touched still loads and is marker-free, that no
+every task folder the merge touched is marker-free and, if it counts as a task,
+still loads, that no
 id has two folders, stages
 everything, commits with `--no-edit` (through the same commit path as every
 other yman commit, so a missing identity gets the same hint), and pushes;
@@ -1723,6 +1749,12 @@ with exit 3, and `sync` names the same pair on stderr when the merge fails:
 ```
 note: task 1 was closed to two different statuses; keep one of cancelled/5.1.fix-login, done/5.1.fix-login
 ```
+
+When `created` in the two `m.yml` differs, the folders are two tasks that got
+one id, and the message advises
+`they are different tasks, rename one folder to a free id` in place of
+`delete one folder`. When only one of the two has an `m.yml`, it advises
+`<rel> has no m.yml, move out what you need and delete it`.
 
 The check runs on every sync merge, clean or resumed, before the merge is
 committed. The note fires only for folders that carry the task (`m.yml`) under two

@@ -103,7 +103,11 @@ fn collect(ctx: &mut Context) -> Result<Report> {
         .collect();
     let mut other = 0usize;
     let mut broken = 0usize;
-    for entry in task::list(&ctx.ydir)? {
+    let mut scan = task::scan(&ctx.ydir)?;
+    scan.shadowed
+        .retain(|(dir, _)| task::status_names_dir(&ctx.ydir, dir));
+    task::warn_shadowed(&scan.shadowed);
+    for entry in task::entries(&ctx.ydir, scan.tasks) {
         match entry {
             Entry::Broken { .. } => broken += 1,
             Entry::Task(t) => match counts.iter_mut().find(|(s, _)| *s == t.meta.status) {
