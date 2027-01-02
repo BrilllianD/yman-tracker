@@ -1,5 +1,5 @@
 ## Now (2027-01-02)
-Slice S1b of epic #145 is finished and reviewed, and waits only for its merge into `main`. Nothing runs now.
+S1b is merged (`a424d32`, CI green), #148 is closed. S2b (#146) is being written by `implementer-claude`.
 
 ## In progress
 Epic #145 (audit of 0.16.0), tasks #146-#166 plus #180, approved by the owner on 2027-01-01. Each slice merges into
@@ -7,22 +7,22 @@ Epic #145 (audit of 0.16.0), tasks #146-#166 plus #180, approved by the owner on
 - Plan: `~/.claude/plans/curious-doodling-coral-of-5cf758ad-982c-4851-b979-cb7377528e0b.md`.
 - Run index (status of every slice, notes for the coming ones): `/mem/projects/yman/runs/2027-01-01-audit145-run.md`.
   Outline and constraints: `2027-01-01-audit145-outline.md` and `-outline-constraints.md` beside it.
-- Merged and pushed: S1, S2a, S9a, S8a, S12a (`main` = `cea7deb`). Closed: #149, #152, #159.
-- Claimed: #146 (S2b, S2c left), #148 (S1b), #162 (S9b task 1, S11), #163 (S12b-e).
-- Checkout: branch `fix/audit145-s1b-recovery` at `f573675`, clean, pushed. BASE_SHA of the slice: `cea7deb`.
+- Merged and pushed: S1, S2a, S9a, S8a, S12a, S1b (`main` = `a424d32`). Closed: #148, #149, #152, #159.
+- Claimed: #146 (S2b, S2c left), #162 (S9b task 1, S11), #163 (S12b-e).
+- Checkout: branch `fix/audit145-s2b-input`, BASE_SHA `a424d32`. Dispatched: Task 1 of the S2b plan.
 - Branch `fix/audit145-s9b-token` at `bddcb74`, pushed: task 2 done, task 1 (#155) not started.
 
 ## Unchecked results
-None. S1b: reviewer Approved, gate of `f573675` 8/8 (`~/work/yman-gate/s1b-run7`), accepted leftovers in
-`/mem/projects/yman/runs/2027-01-01-audit145-s1b-recheck5.md`.
+- S2b Task 1: report `/mem/projects/yman/runs/2027-01-01-audit145-s2b-task1-report.md`, one `fix:` commit on the branch, not
+  pushed by the implementer. If both are missing, the run was cut off: look at `git status` first.
 
 ## Next steps
-1. Merge S1b into `main`: `git merge --no-ff fix/audit145-s1b-recovery -F ~/work/yman-gate/merge-s1b.txt`, push, CI
-   green. The auto mode check refused this call on 2027-01-02.
-2. `yman done 148 -m "<commit>: <summary>"`, `yman sync`, update the run index.
+1. S2b: `sh ~/.claude/scripts/check-evidence report <report> <plan> 1`, full gate, push, then a `reviewer` and the second
+   review side by side, fix wave, re-review.
+2. Merge S2b into `main` (message from a file), push, CI green, update the run index. #146 stays open for S2c.
+   The auto mode check may refuse the merge call; the owner then allows it.
 3. Gate script for every slice: `bash ~/work/yman-gate/gate.sh /pro/tools/yman-tracker <log dir>` (about 40 s).
-4. S2b (#146): `/mem/projects/yman/runs/2027-01-01-audit145-s2b-plan.md`, one task, new branch off `main`. Read the S2b note in
-   the run index first: the prototype patch applies only in part.
+4. Plan S2c (#146, part 3): scout map, then `designer`, after S2b is merged.
 5. Then S3, S5a, S7, S8b, S9b task 1, S10a, S11 (plans ready), with S2c, S4, S5b, S6, S9c, S10b, S12b-e, S13, S14
    planned when their dependencies are merged.
 6. Release 0.17.0 (`release` skill) after the replay of the seven critical recipes and the two-clone runs with 0.16.0.
