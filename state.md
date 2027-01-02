@@ -11,11 +11,10 @@ release 0.17.0 at the end; each slice merges into `main` on green gates.
 - #167-#179 (minor findings, filed later under #145) are outside this run, so #145 stays open after it.
 - Merged: S1 (`4c474fe`), S2a (`cda3450`), S9a (`2dbc5b9`), S8a (`5884624`, #159 closed),
   S12a (`cea7deb`, first part of #163).
-- Now: `fix/audit145-s9b-token` is open. Its task 2 (`6d1be3a`, the stub checks uploads) is done and `main` is merged in;
-  task 1 (#155) waits for the owner, then `implementer-claude` writes it and the whole slice is reviewed.
-- All code waits for the owner's answer on twenty-three visible-behaviour points. Plans ready: S1b, S2b, S3, S5a, S7,
-  S8b, S9b task 1, S10a, S11. The points: `/mem/projects/yman/runs/2027-01-01-audit145-owner-questions.md`.
-- S12b is mapped and planned only after S9b and S10a are merged.
+- Now: S1b (#148, recovery) is in code on `fix/audit145-s1b-recovery`. The owner accepted all open points on 2027-01-02,
+  nothing waits for an answer. Next, in this order: S2b, S3, S5a, S7, S8b, S9b task 1 (branch `fix/audit145-s9b-token`,
+  task 2 is done there), S10a, S11; their plans are ready. S2c, S4, S5b, S6, S9c, S10b, S12b-e, S13, S14 need a plan.
+- #180 joined the run (slice S6).
 
 ## Next after the epic
 1. #125 and #126 were the client checks against a local server; then #119 and #122 (wait for the server
