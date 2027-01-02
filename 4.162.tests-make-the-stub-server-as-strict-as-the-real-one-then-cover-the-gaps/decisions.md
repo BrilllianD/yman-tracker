@@ -38,3 +38,11 @@ why: #176 item 1 and #175 item 7 will change exactly these
 evidence: inferred: text of #175 and #176
 result: open
 
+## 2027-01-02T16:32:52Z — Bronnikov Aleksandr
+
+phase: design
+decision: Cloud yman log exits 1 with unexpected answer when the server repeats a feed cursor; this is item 12 of #175
+why: today the loop never ends
+evidence: measured: owner's answer on 2027-01-02, all 23 points of the audit145 owner-questions note accepted
+result: keep
+
