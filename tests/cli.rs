@@ -7271,11 +7271,14 @@ fn a_broken_folder_in_a_status_dir_is_listed_with_its_path() {
         "status: done\n",
     )
     .unwrap();
+    // No `m.yml` at all: in a status directory it is still a broken task.
+    std::fs::create_dir_all(ydir.join("done").join("5.8.bare")).unwrap();
 
     let out = fx.yman(&fx.a).arg("ls").output().unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
     let text = stdout(&out);
     assert!(text.contains("done/5.9.hand-made"), "{text}");
+    assert!(text.contains("done/5.8.bare"), "{text}");
     assert!(text.contains("cannot read t.md"), "{text}");
 
     let text = stdout(&fx.yman(&fx.a).args(["ls", "--json"]).output().unwrap());
@@ -16903,5 +16906,311 @@ fn claim_lines_name_their_mode() {
                 .any(|l| l.contains("yman claim <id> -m \"on it\"") && l.contains("cloud mode")),
             "{name}: no cloud claim line"
         );
+    }
+}
+
+/// Put task `id` where yman 0.16.0 leaves a task closed under a status whose
+/// name is not usable: under `<status>/`, with that status in `m.yml`.
+/// Returns the new path relative to `.yman`.
+fn archive_as(fx: &Fx, clone: &std::path::Path, id: &str, status: &str) -> String {
+    fx.yman(clone).args(["done", id]).assert().success();
+    let from = fx.task_rel(clone, id);
+    let to = from.replacen("done", status, 1);
+    let ydir = clone.join(".yman");
+    std::fs::create_dir_all(ydir.join(status)).unwrap();
+    fx.git(&ydir, &["mv", "--", &from, &to]);
+    let meta = ydir.join(&to).join("m.yml");
+    let yml = std::fs::read_to_string(&meta).unwrap();
+    assert!(yml.contains("status: done\n"), "{yml}");
+    fx.write(
+        &meta,
+        &yml.replace("status: done\n", &format!("status: {status}\n")),
+    );
+    fx.yman(clone).args(["git", "add", "-A"]).assert().success();
+    fx.yman(clone)
+        .args(["git", "commit", "-q", "-m", &format!("archive {id}")])
+        .assert()
+        .success();
+    to
+}
+
+#[test]
+fn a_task_archived_under_an_unusable_status_is_found_and_moved() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.v2_config(&fx.a);
+    let ydir = fx.a.join(".yman");
+    for title in ["one", "two", "three", "four"] {
+        fx.yman(&fx.a).args(["add", title]).assert().success();
+    }
+    let run = |args: &[&str]| {
+        let out = fx.yman(&fx.a).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {}", stderr(&out));
+        stdout(&out)
+    };
+    let meta = |rel: &str| std::fs::read_to_string(ydir.join(rel).join("m.yml")).unwrap();
+
+    let one = archive_as(
+        &fx,
+        &fx.a,
+        "1",
+        "\u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}",
+    );
+    let two = archive_as(&fx, &fx.a, "2", "won't fix");
+    let three = archive_as(&fx, &fx.a, "3", "a/b");
+    for (id, title, status, rel) in [
+        (
+            "1",
+            "one",
+            "\u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}",
+            &one,
+        ),
+        ("2", "two", "won't fix", &two),
+        ("3", "three", "a/b", &three),
+    ] {
+        assert!(run(&["show", id]).contains(title), "show {id}");
+        let json = run(&["ls", "--all", "--json"]);
+        assert!(json.contains(&format!("\"status\":\"{status}\"")), "{json}");
+        assert!(json.contains(&format!("\"dir\":\"{rel}\"")), "{json}");
+        assert!(run(&["path", id]).trim_end().ends_with(rel.as_str()));
+        let log = run(&["log", id]);
+        assert!(log.contains(&format!("archive {id}")), "{log}");
+        run(&["comment", id, "-m", "still here"]);
+        assert!(ydir.join(rel).join("d.md").exists(), "comment {id}");
+        assert!(meta(rel).contains(&format!("status: {status}\n")));
+    }
+
+    // An untracked file travels with the folder, and an attachment joins it.
+    fx.write(&ydir.join(&one).join("note.txt"), "by hand\n");
+    let src = fx.a.join("trace.txt");
+    fx.write(&src, "trace\n");
+    run(&["attach", "1", src.to_str().unwrap()]);
+    run(&["move", "1", "done"]);
+    let done = fx.task_rel(&fx.a, "1");
+    assert!(done.starts_with("done/"), "{done}");
+    assert!(ydir.join(&done).join("note.txt").exists());
+    assert!(ydir.join(&done).join("f/trace.txt").exists());
+    assert!(
+        !ydir
+            .join("\u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}")
+            .exists()
+    );
+    assert_eq!(run(&["move", "1", "done"]), "no changes\n");
+
+    // Any other change keeps the status and moves the folder where it belongs.
+    run(&["prio", "2", "2"]);
+    let top = fx.task_rel(&fx.a, "2");
+    assert_eq!(top, "2.2.two");
+    assert!(meta(&top).contains("status: won't fix\n"));
+    assert!(!ydir.join("won't fix").exists());
+    run(&["move", "2", "done"]);
+    assert_eq!(fx.task_rel(&fx.a, "2"), "done/2.2.two");
+
+    // Both directories of a nested name are gone once they are empty.
+    fx.write(&ydir.join(&three).join("note.txt"), "by hand\n");
+    run(&["move", "3", "done"]);
+    let done = fx.task_rel(&fx.a, "3");
+    assert!(ydir.join(&done).join("note.txt").exists());
+    assert!(!ydir.join("a").exists());
+
+    let four = archive_as(&fx, &fx.a, "4", "a/b");
+    let editor = fx.editor_writing("retitle", "# four again\n");
+    fx.yman(&fx.a)
+        .env("EDITOR", &editor)
+        .env("VISUAL", &editor)
+        .args(["edit", "4"])
+        .assert()
+        .success();
+    assert!(!ydir.join(&four).exists());
+    assert!(ydir.join("a/b/5.4.four-again/m.yml").exists());
+    run(&["rm", "-f", "4"]);
+    fx.yman(&fx.a).args(["show", "4"]).assert().code(4);
+}
+
+#[test]
+fn a_reused_id_keeps_the_visible_task_working() {
+    let fx = Fx::new();
+    fx.shared(|| {
+        fx.v2_config(&fx.a);
+        for title in ["one", "two", "four"] {
+            fx.yman(&fx.a).args(["add", title]).assert().success();
+        }
+        fx.yman(&fx.a)
+            .args(["git", "mv", "5.3.four", "5.9.four"])
+            .assert()
+            .success();
+        fx.yman(&fx.a)
+            .args(["git", "commit", "-q", "-m", "free id 3"])
+            .assert()
+            .success();
+    });
+    let ydir = fx.a.join(".yman");
+    // `add` would never hand out 3 twice; 0.16.0 did, after a task it hid.
+    fx.yman(&fx.a)
+        .args(["git", "mv", "5.9.four", "5.3.four"])
+        .assert()
+        .success();
+    fx.yman(&fx.a)
+        .args(["git", "commit", "-q", "-m", "reuse id 3"])
+        .assert()
+        .success();
+    let before = stdout(
+        &fx.yman(&fx.a)
+            .args(["ls", "--all", "--json"])
+            .output()
+            .unwrap(),
+    );
+
+    let hidden = "\u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}";
+    let three = ydir.join(hidden).join("5.3.three");
+    std::fs::create_dir_all(&three).unwrap();
+    fx.write(&three.join("t.md"), "# three\n");
+    let meta = std::fs::read_to_string(ydir.join("5.3.four/m.yml")).unwrap();
+    // `./` and `//` are dropped when a status is turned into a directory.
+    fx.write(
+        &three.join("m.yml"),
+        &meta.replace("status: todo\n", &format!("status: ./{hidden}\n")),
+    );
+    fx.yman(&fx.a).args(["git", "add", "-A"]).assert().success();
+    fx.yman(&fx.a)
+        .args(["git", "commit", "-q", "-m", "hidden three"])
+        .assert()
+        .success();
+
+    let warning = format!(
+        "warning: {hidden}/5.3.three is hidden: id 3 is also used by 5.3.four; \
+         rename the folder to a free id\n"
+    );
+    let out = fx
+        .yman(&fx.a)
+        .args(["ls", "--all", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(stdout(&out), before);
+    assert_eq!(
+        stderr(&out).matches(&warning).count(),
+        1,
+        "{}",
+        stderr(&out)
+    );
+    let out = fx.yman(&fx.a).arg("status").output().unwrap();
+    assert_eq!(
+        stderr(&out).matches(&warning).count(),
+        1,
+        "{}",
+        stderr(&out)
+    );
+
+    let out = fx.yman(&fx.a).args(["show", "3"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("four"), "{}", stdout(&out));
+    assert!(!stderr(&out).contains("is hidden"), "{}", stderr(&out));
+    fx.yman(&fx.a)
+        .args(["set", "3", "-m", "note"])
+        .assert()
+        .success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+    assert!(ydir.join("5.3.four/d.md").exists());
+    assert!(!three.join("d.md").exists());
+    assert!(three.join("t.md").exists() && three.join("m.yml").exists());
+
+    let free = format!("{hidden}/5.8.three");
+    fx.yman(&fx.a)
+        .args(["git", "mv", &format!("{hidden}/5.3.three"), &free])
+        .assert()
+        .success();
+    fx.yman(&fx.a)
+        .args(["git", "commit", "-q", "-m", "rename"])
+        .assert()
+        .success();
+    let out = fx.yman(&fx.a).args(["show", "8"]).output().unwrap();
+    assert!(stdout(&out).contains("three"), "{}", stdout(&out));
+}
+
+#[test]
+fn sync_keeps_files_added_to_a_task_under_an_unusable_status() {
+    let fx = Fx::new();
+    let status = "\u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}";
+    fx.shared(|| {
+        fx.v2_config(&fx.a);
+        // Distinct metadata: git pairs renamed files by content, and five
+        // `m.yml` written in one second would otherwise be interchangeable.
+        for title in ["both", "comment", "attach", "remove", "old"] {
+            let tag = |n: u8| format!("{title}-{n}");
+            let who = format!("{title}-owner");
+            fx.yman(&fx.a)
+                .args(["add", title, "-a", &who])
+                .args(["-t", &tag(1), "-t", &tag(2), "-t", &tag(3)])
+                .assert()
+                .success();
+        }
+        for id in ["1", "2", "3", "4"] {
+            archive_as(&fx, &fx.a, id, status);
+        }
+    });
+    let src = fx.b.join("trace.txt");
+    fx.write(&src, "trace\n");
+    let src = src.to_str().unwrap();
+
+    fx.yman(&fx.a)
+        .args(["move", "1", "2", "3", "done"])
+        .assert()
+        .success();
+    fx.yman(&fx.a).args(["rm", "-f", "4"]).assert().success();
+    // What a 0.16.0 clone does to an open task.
+    archive_as(&fx, &fx.a, "5", status);
+
+    fx.yman(&fx.b)
+        .args(["move", "1", "done"])
+        .assert()
+        .success();
+    fx.yman(&fx.b)
+        .args(["comment", "2", "-m", "from b"])
+        .assert()
+        .success();
+    for id in ["3", "5"] {
+        fx.yman(&fx.b).args(["attach", id, src]).assert().success();
+    }
+    // A file with no `m.yml` change, which the removal can take with it.
+    let files = fx.b.join(".yman").join(status).join("5.4.remove/f");
+    std::fs::create_dir_all(&files).unwrap();
+    fx.write(&files.join("trace.txt"), "trace\n");
+    // A person's own directory, which no task ever lived in.
+    let keep = fx.b.join(".yman/keep notes/5.50.draft");
+    std::fs::create_dir_all(&keep).unwrap();
+    fx.write(&keep.join("draft.txt"), "draft\n");
+
+    fx.yman(&fx.a).arg("sync").assert().success();
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains(&format!(
+            "note: dropped {status}/5.4.remove: task 4 was removed on one side"
+        )),
+        "{}",
+        stderr(&out)
+    );
+    fx.yman(&fx.a).arg("sync").assert().success();
+
+    for clone in [&fx.a, &fx.b] {
+        let ydir = clone.join(".yman");
+        for rel in [
+            "done/5.1.both/m.yml",
+            "done/5.2.comment/d.md",
+            "done/5.3.attach/f/trace.txt",
+        ] {
+            assert!(ydir.join(rel).exists(), "{rel}");
+        }
+        for leaf in ["5.1.both", "5.2.comment", "5.3.attach", "5.4.remove"] {
+            assert!(!ydir.join(status).join(leaf).exists(), "{leaf}");
+        }
+        assert!(!ydir.join("5.5.old").exists());
+        assert!(ydir.join(status).join("5.5.old/f/trace.txt").exists());
+        assert!(ydir.join("keep notes/5.50.draft/draft.txt").exists());
+        let out = fx.yman(clone).args(["ls", "--all"]).output().unwrap();
+        assert!(!stderr(&out).contains("is hidden"), "{}", stderr(&out));
+        assert!(!stdout(&out).contains("broken"), "{}", stdout(&out));
+        fx.yman(clone).args(["show", "5"]).assert().success();
     }
 }

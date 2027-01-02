@@ -591,7 +591,7 @@ exits 5.
 ### `log`
 
 `-n` defaults to 20. With an id, the log is limited to the pathspecs
-`:(glob)[0-9].<id>.*/**` and `:(glob)*/[0-9].<id>.*/**`. The id is in the folder
+`:(glob)[0-9].<id>.*/**` and `:(glob)**/[0-9].<id>.*/**`. The id is in the folder
 name through a priority change, a retitle and a move into or out of a status
 directory, so those keep the task's full history without consulting git's
 rename detection, and `-n` stops the walk once enough commits are found.

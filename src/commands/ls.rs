@@ -97,7 +97,11 @@ pub fn run(ctx: &mut Context, a: LsArgs) -> Result<()> {
         (!task::is_unassigned(v)).then_some(v)
     });
 
-    for entry in task::list(&ctx.ydir)? {
+    let mut scan = task::scan(&ctx.ydir)?;
+    scan.shadowed
+        .retain(|(dir, _)| task::status_names_dir(&ctx.ydir, dir));
+    task::warn_shadowed(&scan.shadowed);
+    for entry in task::entries(&ctx.ydir, scan.tasks) {
         let rel = entry.rel();
         match entry {
             Entry::Broken { id, error, .. } => broken.push((id, rel, error)),

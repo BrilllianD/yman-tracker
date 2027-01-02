@@ -15,6 +15,10 @@ under [Releasing](README.md#releasing) in the README.
 
 ### Fixed
 
+- Closed tasks that an older yman archived under a status such as `готово` are
+  found again once `config.toml` names usable statuses. They keep their status;
+  `yman move <ids> <closed status>` closes them under the new one. A task whose
+  id was given out again stays hidden, and `ls` and `status` name its folder.
 - An id that was added and removed on one side of a sync merge is no longer
   given out again, in either clone; the scan sees the whole history and still
   runs as one `git log`.

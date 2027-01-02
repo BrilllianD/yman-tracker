@@ -102,7 +102,7 @@ fn resume(ctx: &mut Context, no_push: bool) -> Result<()> {
 /// the merge in progress. Both read their work off the disk and the
 /// trees, so a rerun after a failure part-way finishes what is left.
 fn repair_merge(ctx: &Context, base: Option<&str>) -> Result<()> {
-    rejoin_split_folders(ctx)?;
+    rejoin_split_folders(ctx, base)?;
     if let Some(base) = base {
         drop_deleted_remnants(ctx, base, "HEAD", "MERGE_HEAD")?;
     }
@@ -164,6 +164,14 @@ fn check_resolved_tasks(ctx: &Context) -> Result<()> {
                 "conflict markers or invalid task in {dir}: {file} still has merge markers"
             ))
             .into());
+        }
+        // A person's directory outside the status ones may hold a folder
+        // that is named like a task and never was one.
+        let outside = dir
+            .rsplit_once('/')
+            .is_some_and(|(up, _)| !crate::config::is_status_dir_name(up));
+        if outside && !path.join(task::META_FILE).exists() {
+            continue;
         }
         if let Err(e) = task::load(&ctx.ydir, &path) {
             return Err(MergePending::new(format!(
@@ -546,6 +554,43 @@ fn report_split_closes(ctx: &Context) -> Result<()> {
     Ok(())
 }
 
+/// The folders the two merge repairs work on: the tasks, plus the folders
+/// `scan` holds back that a repair still needs. A folder in an outside
+/// directory whose `m.yml` moved away is one when the merge base had that
+/// `m.yml`. A shadowed folder is one when nothing else of its id carries an
+/// `m.yml`: what shadows it is then a remnant of the task itself. Asks git only
+/// when a bare folder exists.
+fn repair_dirs(ctx: &Context, base: Option<&str>) -> Result<Vec<task::TaskDir>> {
+    let scan = task::scan(&ctx.ydir)?;
+    let mut dirs = scan.tasks;
+    if !scan.shadowed.is_empty() {
+        let live: HashSet<String> = dirs
+            .iter()
+            .filter(|(parent, name, _)| {
+                let rel = task::rel_of(parent.as_deref(), name);
+                ctx.ydir.join(rel).join(task::META_FILE).exists()
+            })
+            .map(|(_, _, folder)| folder.id.clone())
+            .collect();
+        dirs.extend(
+            scan.shadowed
+                .into_iter()
+                .map(|(dir, _)| dir)
+                .filter(|(_, _, folder)| !live.contains(&folder.id)),
+        );
+    }
+    if let Some(base) = base {
+        for dir in scan.bare {
+            let rel = task::rel_of(dir.0.as_deref(), &dir.1);
+            let meta = format!("{base}:{rel}/{}", task::META_FILE);
+            if ctx.wt.rev_parse(&meta)?.is_some() {
+                dirs.push(dir);
+            }
+        }
+    }
+    Ok(dirs)
+}
+
 /// Git carries a file the other side added under a folder this side moved —
 /// a retitle, a close — only when something was also added directly in that
 /// folder. An attachment on its own is `f/<name>`, one level down, and stays
@@ -555,9 +600,9 @@ fn report_split_closes(ctx: &Context) -> Result<()> {
 /// file the live folder already has is not moved over it; once every other
 /// file has moved, that collision stops the merge (exit 3), because the old
 /// folder would otherwise be published beside the live one.
-fn rejoin_split_folders(ctx: &Context) -> Result<()> {
+fn rejoin_split_folders(ctx: &Context, base: Option<&str>) -> Result<()> {
     let mut by_id: HashMap<String, Vec<String>> = HashMap::new();
-    for (parent, name, folder) in task::task_dirs(&ctx.ydir)? {
+    for (parent, name, folder) in repair_dirs(ctx, base)? {
         let rel = task::rel_of(parent.as_deref(), &name);
         by_id.entry(folder.id).or_default().push(rel);
     }
@@ -635,7 +680,7 @@ fn rejoin_split_folders(ctx: &Context) -> Result<()> {
 /// committed. Costs no git process unless such a folder exists.
 fn drop_deleted_remnants(ctx: &Context, base: &str, ours: &str, theirs: &str) -> Result<usize> {
     let mut remnants: Vec<(String, String)> = Vec::new();
-    for (parent, name, folder) in task::task_dirs(&ctx.ydir)? {
+    for (parent, name, folder) in repair_dirs(ctx, Some(base))? {
         let rel = task::rel_of(parent.as_deref(), &name);
         let dir = ctx.ydir.join(&rel);
         if !dir.join(task::MD_FILE).exists() && !dir.join(task::META_FILE).exists() {
@@ -756,16 +801,19 @@ fn renumber_collisions(
     let base_ids = tree_ids(ctx, base)?;
     let remote_ids = tree_ids(ctx, remote)?;
 
+    // A tree also holds folders `find` does not see, in a person's own
+    // directories; those are nobody's task to move.
+    let here = ids::fs_ids(&ctx.ydir)?;
     let mut colliding: Vec<String> = tree_ids(ctx, LOCAL)?
         .into_iter()
-        .filter(|id| !base_ids.contains(id) && remote_ids.contains(id))
+        .filter(|id| !base_ids.contains(id) && remote_ids.contains(id) && here.contains(id))
         .collect();
     if colliding.is_empty() {
         return Ok(Vec::new());
     }
     colliding.sort_by(|a, b| task::cmp_id(a, b));
 
-    let mut taken: HashSet<String> = ids::fs_ids(&ctx.ydir)?;
+    let mut taken: HashSet<String> = here;
     taken.extend(remote_ids.iter().cloned());
     taken.extend(ids::assigned_in(ctx, &[LOCAL, remote])?);
 
