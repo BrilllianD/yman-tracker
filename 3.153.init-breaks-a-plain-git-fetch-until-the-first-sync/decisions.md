@@ -14,3 +14,11 @@ why: A clone that may not push to refs/tasks/main would otherwise keep a broken 
 evidence: measured: git 2.56.1 exits 128 and origin/main does not move with the refspec and no ref on origin
 result: open
 
+## 2027-01-02T16:32:51Z — Bronnikov Aleksandr
+
+phase: design
+decision: sync, claim and init silently remove the exact refspec line that 0.16.0 wrote too early, and sync adds it back once origin has the tracker; init on an existing .yman no longer restores it
+why: the line breaks every plain git fetch while origin has no tracker
+evidence: measured: owner's answer on 2027-01-02, all 23 points of the audit145 owner-questions note accepted
+result: keep
+
