@@ -38,3 +38,11 @@ why: m.yml is the source of truth, and nothing is overwritten or given a new id 
 evidence: measured: owner's answer on 2027-01-02, all 23 points of the audit145 owner-questions note accepted
 result: keep
 
+## 2027-01-02T16:43:26Z — Bronnikov Aleksandr
+
+phase: -
+decision: sync's two merge repairs also take a shadowed folder when no visible folder of its id has an m.yml (the plan gives them only tasks and bare folders)
+why: A 0.16.0 close against an attach on another clone leaves an f/ remnant at the top level; by the shadow rule it would hide the real task and the rejoin would never run
+evidence: measured: sync_keeps_files_added_to_a_task_under_an_unusable_status goes red when these folders are left out
+result: open
+
