@@ -17804,3 +17804,109 @@ fn a_folder_that_is_no_task_does_not_have_to_load_in_a_stopped_merge() {
         .unwrap();
     assert!(out.status.success(), "{}", stderr(&out));
 }
+
+/// `rm` tells the person that the file stays, and it is committed by the next
+/// `sync`; that commit is no reason to delete it.
+#[test]
+fn sync_keeps_a_draft_that_rm_left_in_the_folder() {
+    let fx = Fx::new();
+    fx.shared_titles(&["one"]);
+    let draft = fx.b.join(".yman/5.1.one/draft.txt");
+    fx.write(&draft, "unsaved\n");
+    fx.yman(&fx.b).args(["rm", "-f", "1"]).assert().success();
+    fx.yman(&fx.a).args(["add", "two"]).assert().success();
+
+    let err = sync_b_after_a(&fx);
+    assert!(!err.contains("note: dropped"), "{err}");
+    assert_eq!(fx.read(&draft), "unsaved\n");
+}
+
+#[test]
+fn sync_leaves_a_folder_that_lost_its_task_files_by_hand() {
+    let fx = Fx::new();
+    fx.shared(|| {
+        fx.yman(&fx.a).args(["add", "one"]).assert().success();
+        fx.yman(&fx.a)
+            .args(["comment", "1", "-m", "kept"])
+            .assert()
+            .success();
+    });
+    let dir = fx.b.join(".yman/5.1.one");
+    for file in ["t.md", "m.yml"] {
+        std::fs::remove_file(dir.join(file)).unwrap();
+    }
+    fx.yman(&fx.a).args(["add", "two"]).assert().success();
+
+    let err = sync_b_after_a(&fx);
+    assert!(!err.contains("note: dropped"), "{err}");
+    assert!(fx.read(&dir.join("d.md")).contains("kept"));
+}
+
+/// What the warning about a hidden task tells the person to do.
+#[test]
+fn files_added_to_a_hidden_task_follow_it_to_its_new_id() {
+    let fx = Fx::new();
+    fx.shared(|| reused_id(&fx));
+    let old = format!("{UNUSABLE}/5.3.three");
+    let new = format!("{UNUSABLE}/5.9.three");
+    std::fs::rename(fx.a.join(".yman").join(&old), fx.a.join(".yman").join(&new)).unwrap();
+    commit_by_hand(&fx, &fx.a);
+    fx.write(&fx.b.join(".yman").join(&old).join("f/x"), "for three\n");
+
+    let err = sync_b_after_a(&fx);
+    assert!(!err.contains("note: dropped"), "{err}");
+    for clone in [&fx.a, &fx.b] {
+        let ydir = clone.join(".yman");
+        assert_eq!(fx.read(&ydir.join(&new).join("f/x")), "for three\n");
+        assert!(!ydir.join(&old).exists());
+        assert!(!ydir.join("5.3.four/f/x").exists());
+    }
+}
+
+/// The moved task cannot be read, so whether it is gone is not known.
+#[test]
+fn sync_deletes_nothing_while_the_task_may_still_be_there() {
+    for case in ["broken m.yml", "no m.yml"] {
+        let fx = Fx::new();
+        fx.shared(|| {
+            fx.v2_config(&fx.a);
+            fx.yman(&fx.a).args(["add", "one"]).assert().success();
+            archive_as(&fx, &fx.a, "1", ".hid");
+        });
+        let ydir = fx.a.join(".yman");
+        std::fs::rename(ydir.join(".hid/5.1.one"), ydir.join(".hid/5.1.new")).unwrap();
+        let meta = ydir.join(".hid/5.1.new/m.yml");
+        if case == "no m.yml" {
+            std::fs::remove_file(meta).unwrap();
+        } else {
+            fx.write(&meta, "nonsense\n");
+        }
+        commit_by_hand(&fx, &fx.a);
+        fx.write(&fx.b.join(".yman/.hid/5.1.one/f/x"), "late\n");
+
+        let err = sync_b_after_a(&fx);
+        assert!(!err.contains("note: dropped"), "{case}: {err}");
+        let kept = files_under(&fx.b.join(".yman/.hid"));
+        assert!(format!("{kept:?}").contains("f/x"), "{case}: {kept:?}");
+    }
+}
+
+/// Both folders are visible ones after the merge, and still two tasks.
+#[test]
+fn a_removed_task_does_not_give_its_files_to_a_closed_task_of_its_id() {
+    let fx = Fx::new();
+    fx.shared(|| reused_id(&fx));
+    fx.yman(&fx.a).args(["rm", "-f", "3"]).assert().success();
+    fx.yman(&fx.a)
+        .args(["move", "3", "done"])
+        .assert()
+        .success();
+    fx.write(&fx.b.join(".yman/5.3.four/f/x"), "for four\n");
+
+    let err = sync_b_after_a(&fx);
+    assert!(err.contains("note: dropped 5.3.four: task 3"), "{err}");
+    for clone in [&fx.a, &fx.b] {
+        assert!(clone.join(".yman/done/5.3.three/m.yml").exists());
+        assert!(!clone.join(".yman/done/5.3.three/f/x").exists());
+    }
+}

@@ -1658,7 +1658,11 @@ that has no `m.yml`, or that is shadowed, is joined with another only when the
 merge base had the `m.yml` of the folder to be emptied, had none in the
 receiving one, and the two are the same task. Without that proof nothing is
 moved and the pair is not reported as split. A shadowed folder receives files
-only when no other folder of the id has an `m.yml`.
+only when no other folder of the id has an `m.yml`. Two other folders of one id
+are joined unless the base's `m.yml` of the one and the `m.yml` of the other
+show two tasks. Files left behind by a task that one side gave a new id, as the
+warning about a hidden task advises, follow it there when only the id in the
+folder name changed.
 
 ### Dropping a removed task's new files
 
@@ -1670,8 +1674,9 @@ the merge stops as usual.) After the merge, a task folder with neither file
 whose task the merge base had and one side no longer has, in any folder, is
 removed with `git rm`. The task is the one whose `m.yml` the base had in that
 folder, told apart as in the rejoin; where the base had none there, it is any
-task of that id, and all of them must be gone from a side. An `m.yml` that does
-not parse, and a folder with a `t.md` and no `m.yml`, count as the task still
+task of that id, and one side must lack them all. An `m.yml` that does not
+parse, a folder with a `t.md` and no `m.yml`, and any file a side still has in
+that very folder, such as a draft `rm` left there, count as the task still
 being there. The removal prints
 `note: dropped <rel>: task <id> was removed on one side; N file(s) added on the other are gone`.
 A folder broken by hand, whose task both sides still have, is left alone and
