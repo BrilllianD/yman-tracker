@@ -17842,25 +17842,91 @@ fn sync_leaves_a_folder_that_lost_its_task_files_by_hand() {
     assert!(fx.read(&dir.join("d.md")).contains("kept"));
 }
 
-/// What the warning about a hidden task tells the person to do.
+/// What the warning about a hidden task tells the person to do, with and
+/// without a new title.
 #[test]
-fn files_added_to_a_hidden_task_follow_it_to_its_new_id() {
+fn sync_keeps_files_added_to_a_hidden_task_that_got_a_new_id() {
+    for leaf in ["5.9.three", "5.9.drei"] {
+        let fx = Fx::new();
+        fx.shared(|| reused_id(&fx));
+        let old = format!("{UNUSABLE}/5.3.three");
+        let new = format!("{UNUSABLE}/{leaf}");
+        let ydir = fx.a.join(".yman");
+        std::fs::rename(ydir.join(&old), ydir.join(&new)).unwrap();
+        commit_by_hand(&fx, &fx.a);
+        fx.write(&fx.b.join(".yman").join(&old).join("f/x"), "for three\n");
+
+        let err = sync_b_after_a(&fx);
+        assert!(
+            err.contains(&format!(
+                "warning: {old} holds 1 file(s) of a task that may now be {new}; move out what \
+                 you need and delete {old}\n"
+            )),
+            "{err}"
+        );
+        assert!(!err.contains("note: dropped"), "{err}");
+        for clone in [&fx.a, &fx.b] {
+            let ydir = clone.join(".yman");
+            assert_eq!(fx.read(&ydir.join(&old).join("f/x")), "for three\n");
+            assert!(!ydir.join("5.3.four/f/x").exists());
+        }
+    }
+}
+
+/// An id the base had once needs no `created` to tell tasks apart, and a
+/// person may have corrected that field.
+#[test]
+fn files_follow_a_moved_task_whose_created_was_corrected() {
+    for outside in [false, true] {
+        let fx = Fx::new();
+        let mut old = "5.1.one".to_string();
+        fx.shared(|| {
+            fx.v2_config(&fx.a);
+            fx.yman(&fx.a).args(["add", "one"]).assert().success();
+            if outside {
+                old = archive_as(&fx, &fx.a, "1", UNUSABLE);
+            }
+        });
+        born(&fx, &fx.a, &old, 1);
+        commit_by_hand(&fx, &fx.a);
+        fx.yman(&fx.a)
+            .args(["move", "1", "done"])
+            .assert()
+            .success();
+        fx.write(&fx.b.join(".yman").join(&old).join("f/x"), "late\n");
+
+        let err = sync_b_after_a(&fx);
+        assert!(!err.contains("note: dropped"), "{old}: {err}");
+        for clone in [&fx.a, &fx.b] {
+            let moved = clone.join(".yman/done/5.1.one/f/x");
+            assert_eq!(fx.read(&moved), "late\n", "{old}");
+        }
+    }
+}
+
+/// git takes the new task for the removed one under another name, and the
+/// merged `m.yml` then has the `created` of the removed one.
+#[test]
+fn a_removed_task_does_not_give_its_files_to_a_new_task_of_the_same_title() {
     let fx = Fx::new();
-    fx.shared(|| reused_id(&fx));
-    let old = format!("{UNUSABLE}/5.3.three");
-    let new = format!("{UNUSABLE}/5.9.three");
-    std::fs::rename(fx.a.join(".yman").join(&old), fx.a.join(".yman").join(&new)).unwrap();
-    commit_by_hand(&fx, &fx.a);
-    fx.write(&fx.b.join(".yman").join(&old).join("f/x"), "for three\n");
+    fx.shared(|| {
+        fx.yman(&fx.a).args(["add", "one"]).assert().success();
+        born(&fx, &fx.a, "5.1.one", 1);
+        commit_by_hand(&fx, &fx.a);
+    });
+    fx.yman(&fx.a).args(["rm", "-f", "1"]).assert().success();
+    fx.yman(&fx.a).args(["add", "one"]).assert().success();
+    let file = fx.tmp.path().join("x.txt");
+    fx.write(&file, "for the first\n");
+    fx.yman(&fx.b)
+        .args(["attach", "1"])
+        .arg(&file)
+        .assert()
+        .success();
 
     let err = sync_b_after_a(&fx);
-    assert!(!err.contains("note: dropped"), "{err}");
-    for clone in [&fx.a, &fx.b] {
-        let ydir = clone.join(".yman");
-        assert_eq!(fx.read(&ydir.join(&new).join("f/x")), "for three\n");
-        assert!(!ydir.join(&old).exists());
-        assert!(!ydir.join("5.3.four/f/x").exists());
-    }
+    assert!(err.contains("note: dropped 5.1.one: task 1"), "{err}");
+    assert!(!fx.b.join(".yman/5.2.one/f/x.txt").exists());
 }
 
 /// The moved task cannot be read, so whether it is gone is not known.

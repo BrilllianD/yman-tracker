@@ -1650,19 +1650,15 @@ and the merge then stops with
 (exit 3). Keep one copy, delete the old folder, then `--continue`. The moves go
 into the merge commit, in a clean merge and under `--continue` alike.
 
-0.16.0 gave some ids out twice, so an id does not identify a task. Two folders
-are the same task when the id is equal and `created` in their `m.yml` is equal;
-an `m.yml` that is missing or does not parse proves nothing. A folder in an
-outside directory ([storage.md §5](storage.md#closed-tasks-live-one-level-down))
-that has no `m.yml`, or that is shadowed, is joined with another only when the
-merge base had the `m.yml` of the folder to be emptied, had none in the
-receiving one, and the two are the same task. Without that proof nothing is
-moved and the pair is not reported as split. A shadowed folder receives files
-only when no other folder of the id has an `m.yml`. Two other folders of one id
-are joined unless the base's `m.yml` of the one and the `m.yml` of the other
-show two tasks. Files left behind by a task that one side gave a new id, as the
-warning about a hidden task advises, follow it there when only the id in the
-folder name changed.
+0.16.0 gave some ids out twice, so an id does not always identify a task. Where
+the merge base had an id in more than one folder, two folders are the same task
+only when `created` in their `m.yml` is equal too; an `m.yml` that is missing or
+does not parse proves nothing. A folder in an outside directory
+([storage.md §5](storage.md#closed-tasks-live-one-level-down)) that has no
+`m.yml`, or that is shadowed, is joined with another only when the base also had
+the `m.yml` of the folder to be emptied and none in the receiving one. Without
+that proof nothing is moved and the pair is not reported as split. A shadowed
+folder receives files only when no other folder of the id has an `m.yml`.
 
 ### Dropping a removed task's new files
 
@@ -1677,7 +1673,11 @@ folder, told apart as in the rejoin; where the base had none there, it is any
 task of that id, and one side must lack them all. An `m.yml` that does not
 parse, a folder with a `t.md` and no `m.yml`, and any file a side still has in
 that very folder, such as a draft `rm` left there, count as the task still
-being there. The removal prints
+being there. A task created at the same moment under an id the base did not have
+may be the same one, renamed as the warning about a hidden task advises: then
+the folder stays, with
+`warning: <rel> holds N file(s) of a task that may now be <other rel>; move out what you need and delete <rel>`.
+The removal prints
 `note: dropped <rel>: task <id> was removed on one side; N file(s) added on the other are gone`.
 A folder broken by hand, whose task both sides still have, is left alone and
 listed as broken. Untracked and ignored files stay on disk, and with them the

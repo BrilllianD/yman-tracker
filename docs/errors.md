@@ -403,6 +403,7 @@ Never fatal, always stderr:
 | `note: local has unpushed commits; run: yman sync` | `yman refresh` found local ahead of or diverged from the remote |
 | `note: rewrote N reference(s) to renumbered ids` | a collision renumber moved ids other tasks related to |
 | `note: moved N file(s) left under <old> into <rel>` | a merge left files under a folder the other side had moved |
+| `warning: <rel> holds N file(s) of a task that may now be <other rel>; move out what you need and delete <rel>` | a merge left files under the old folder of a task that one side gave a new id; `sync` leaves the folder as it is |
 | `note: dropped <rel>: task <id> was removed on one side; N file(s) added on the other are gone` | a merge left a comment or attachment under a task the other side had removed |
 | `note: dropped N reference(s) to <id>` | `rm` cleared the removed task out of other tasks' `related` |
 | `note: task <id> was closed to two different statuses; keep one of <relA>, <relB>` | a merge moved one task into two different closed-status directories |
