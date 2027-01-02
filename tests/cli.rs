@@ -17214,3 +17214,229 @@ fn sync_keeps_files_added_to_a_task_under_an_unusable_status() {
         fx.yman(clone).args(["show", "5"]).assert().success();
     }
 }
+
+/// Every file of the tree under `dir`, `.git` aside, as path and content.
+fn files_under(dir: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name() == ".git" {
+            continue;
+        }
+        if entry.file_type().unwrap().is_dir() {
+            out.extend(files_under(&entry.path()));
+        } else {
+            let bytes = std::fs::read(entry.path()).unwrap();
+            out.insert(entry.path(), String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
+    out
+}
+
+/// Each task of `clone`, as title and folder: those `ls --all` lists, and
+/// those its hidden warning names. Fails unless the titles are `expected`,
+/// each exactly once.
+fn accounted(
+    fx: &Fx,
+    clone: &std::path::Path,
+    expected: &[String],
+    stage: &str,
+) -> std::collections::BTreeMap<String, String> {
+    let out = fx
+        .yman(clone)
+        .args(["ls", "--all", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{stage}: {}", stderr(&out));
+    let json = stdout(&out);
+    let until_quote = |s: &str| s.split('"').next().unwrap().to_string();
+    let mut found: Vec<(String, String)> = json
+        .split("\"title\":\"")
+        .skip(1)
+        .map(|item| {
+            let (_, dir) = item.split_once("\"dir\":\"").unwrap();
+            (until_quote(item), until_quote(dir))
+        })
+        .collect();
+    for line in stderr(&out).lines() {
+        let Some((rel, _)) = line
+            .strip_prefix("warning: ")
+            .and_then(|l| l.split_once(" is hidden: "))
+        else {
+            continue;
+        };
+        let md = std::fs::read_to_string(clone.join(".yman").join(rel).join("t.md")).unwrap();
+        let title = md.lines().next().unwrap().trim_start_matches("# ");
+        found.push((title.to_string(), rel.to_string()));
+    }
+    let mut titles: Vec<&String> = found.iter().map(|(title, _)| title).collect();
+    titles.sort();
+    let mut want: Vec<&String> = expected.iter().collect();
+    want.sort();
+    assert_eq!(titles, want, "{stage} in {}", clone.display());
+    found.into_iter().collect()
+}
+
+#[test]
+fn no_task_is_lost_under_an_unusable_status_name() {
+    const KINDS: [&str; 5] = [
+        "done",
+        "\u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}",
+        "won't fix",
+        "a/b",
+        ".hid",
+    ];
+    // B only attaches to A's task of these kinds, and that task has no file
+    // yet: with nothing else added, git leaves the attachment behind under the
+    // old name. To the others B adds a comment too.
+    let attach_only = [KINDS[1], "a/b"];
+    let fx = Fx::new();
+    let mut titles: Vec<String> = Vec::new();
+    // What must still be in the folder of each task at the end.
+    let mut texts: Vec<Vec<String>> = Vec::new();
+
+    // `add`, with a text of its own in the title, the body and, when `attach`,
+    // an attachment.
+    // The metadata is distinct too: git pairs renamed files by content.
+    let mut create = |attach: bool| {
+        let n = titles.len() + 1;
+        let title = format!("title[{n}]");
+        let body = format!("body[{n}]");
+        let attached = format!("attached[{n}]");
+        let tag = |i: u8| format!("tag-{n}-{i}");
+        fx.yman(&fx.a)
+            .args(["add", &title, "-m", &body, "-a", &format!("owner-{n}")])
+            .args(["-t", &tag(1), "-t", &tag(2), "-t", &tag(3)])
+            .assert()
+            .success();
+        titles.push(title.clone());
+        texts.push(vec![title, body]);
+        if attach {
+            let src = fx.a.join(format!("a{n}.txt"));
+            fx.write(&src, &format!("{attached}\n"));
+            fx.yman(&fx.a)
+                .args(["attach", &n.to_string(), src.to_str().unwrap()])
+                .assert()
+                .success();
+            texts[n - 1].push(attached);
+        }
+        n.to_string()
+    };
+
+    // Per kind one task that A will move and B edit, and one left alone.
+    let mut moved: Vec<String> = Vec::new();
+    fx.shared(|| {
+        fx.v2_config(&fx.a);
+        for kind in KINDS {
+            for edited in [true, false] {
+                let id = create(!(edited && attach_only.contains(&kind)));
+                if kind == "done" {
+                    fx.yman(&fx.a).args(["done", &id]).assert().success();
+                } else {
+                    archive_as(&fx, &fx.a, &id, kind);
+                }
+                if edited {
+                    moved.push(id);
+                }
+            }
+        }
+        // A task under a reused id, as a 0.16.0 clone leaves it: it takes the
+        // id of a task in a usual directory, so it is hidden.
+        let id = create(true);
+        let rel = archive_as(&fx, &fx.a, &id, KINDS[1]);
+        let reused = rel.replacen(&format!(".{id}."), &format!(".{}.", moved[0]), 1);
+        fx.yman(&fx.a)
+            .args(["git", "mv", &rel, &reused])
+            .assert()
+            .success();
+        fx.yman(&fx.a)
+            .args(["git", "commit", "-q", "-m", "reuse an id"])
+            .assert()
+            .success();
+    });
+    for clone in [&fx.a, &fx.b] {
+        accounted(&fx, clone, &titles, "fixture");
+    }
+
+    // A closes its half; the one already in `done/` changes status instead.
+    for (kind, id) in KINDS.iter().zip(&moved) {
+        let to = if *kind == "done" { "cancelled" } else { "done" };
+        fx.yman(&fx.a).args(["move", id, to]).assert().success();
+    }
+    // B attaches to the same tasks, and comments on some of them.
+    for (kind, id) in KINDS.iter().zip(&moved) {
+        let n: usize = id.parse().unwrap();
+        let text = format!("from-b[{n}]");
+        let src = fx.b.join(format!("b{n}.txt"));
+        fx.write(&src, &format!("{text}\n"));
+        fx.yman(&fx.b)
+            .args(["attach", id, src.to_str().unwrap()])
+            .assert()
+            .success();
+        texts[n - 1].push(text);
+        if !attach_only.contains(kind) {
+            let text = format!("comment[{n}]");
+            fx.yman(&fx.b)
+                .args(["comment", id, "-m", &text])
+                .assert()
+                .success();
+            texts[n - 1].push(text);
+        }
+    }
+    // Uncommitted on B when it syncs: an edit and a new file in folders left
+    // alone, and a new file in one that A moved.
+    for (n, path) in [
+        (4, format!("{}/5.4.title-4/t.md", KINDS[1])),
+        (8, "a/b/5.8.title-8/note.txt".to_string()),
+        (5, "won't fix/5.5.title-5/note.txt".to_string()),
+    ] {
+        let path = fx.b.join(".yman").join(path);
+        let text = format!("dirty[{n}]");
+        let before = std::fs::read_to_string(&path).unwrap_or_default();
+        fx.write(&path, &format!("{before}\n{text}\n"));
+        texts[n - 1].push(text);
+    }
+    for clone in [&fx.a, &fx.b] {
+        accounted(&fx, clone, &titles, "edited");
+    }
+
+    fx.yman(&fx.a).arg("sync").assert().success();
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stdout(&out).contains("snapshotted 3 local change(s)"),
+        "{}",
+        stdout(&out)
+    );
+    fx.yman(&fx.a).arg("sync").assert().success();
+
+    // The second round has nothing new to carry.
+    let mut trees = Vec::new();
+    for stage in ["synced", "synced twice"] {
+        if stage == "synced twice" {
+            for clone in [&fx.a, &fx.b] {
+                fx.yman(clone).arg("sync").assert().success();
+            }
+        }
+        for (i, clone) in [&fx.a, &fx.b].into_iter().enumerate() {
+            let ydir = clone.join(".yman");
+            let folders = accounted(&fx, clone, &titles, stage);
+            for (title, texts) in titles.iter().zip(&texts) {
+                let files = files_under(&ydir.join(&folders[title]));
+                for text in texts {
+                    assert!(
+                        files.values().any(|f| f.contains(text)),
+                        "{stage} in {}: {text} is not in {}",
+                        clone.display(),
+                        folders[title]
+                    );
+                }
+            }
+            if stage == "synced" {
+                trees.push(files_under(&ydir));
+            } else {
+                assert_eq!(files_under(&ydir), trees[i], "{}", clone.display());
+            }
+        }
+    }
+}
