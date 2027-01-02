@@ -14,3 +14,11 @@ why: C3 reads exit 1 of merge-base as no common history, and the recipe now keep
 evidence: measured: git fetch --depth 1 of refs/tasks/main makes merge-base exit 1
 result: open
 
+## 2027-01-02T16:32:51Z — Bronnikov Aleksandr
+
+phase: design
+decision: The recipe for unrelated histories keeps unpushed tasks in the backup ref; they are added again by hand
+why: two unrelated histories have no base to merge them from
+evidence: measured: owner's answer on 2027-01-02, all 23 points of the audit145 owner-questions note accepted
+result: keep
+
