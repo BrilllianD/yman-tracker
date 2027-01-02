@@ -30,3 +30,11 @@ why: otherwise a forgotten value would be stored as a comment
 evidence: measured: owner's answer on 2027-01-02, all 23 points of the audit145 owner-questions note accepted
 result: keep
 
+## 2027-01-02T16:32:52Z — Bronnikov Aleksandr
+
+phase: design
+decision: A command that did its work but could not print the result exits 0; a full disk adds one warning
+why: an error code would invite a retry and a duplicate
+evidence: measured: owner's answer on 2027-01-02, all 23 points of the audit145 owner-questions note accepted
+result: keep
+
