@@ -57,7 +57,9 @@ command on the left of the pipe; command substitution such as
 
 Messages that carry code 3, beyond the preflight and merge ones: a `sync`
 merge (clean or resumed) that would leave two folders for one id reports
-`duplicate task id <id>: <relA>, <relB>; delete one folder, then: yman sync --continue`,
+`duplicate task id <id>: <relA>, <relB>; delete one folder, then: yman sync --continue`
+(when the two `m.yml` differ in `created`:
+`duplicate task id <id>: <relA>, <relB>; they are different tasks, rename one folder to a free id, then: yman sync --continue`),
 and one whose rejoin finds the same file in both folders reports
 `task <id> is split: <old> holds file(s) <live> already has; keep one copy of each in <live>, delete <old>, then: yman sync --continue  (or: yman sync --abort)`.
 A removed task's leftover folder is dropped only when everything tracked in

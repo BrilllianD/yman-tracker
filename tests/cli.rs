@@ -9053,6 +9053,7 @@ fn skill_files_keep_every_rule_reachable() {
             "exit-3.md",
             &[
                 "duplicate task id <id>: <a>, <b>; delete one folder",
+                "they are different tasks, rename one folder to a free id",
                 "settle the kept",
                 "read the cause first, fix it",
                 "to let the removal of task <id> win",
@@ -17876,7 +17877,7 @@ fn sync_keeps_files_added_to_a_hidden_task_that_got_a_new_id() {
 /// An id the base had once needs no `created` to tell tasks apart, and a
 /// person may have corrected that field.
 #[test]
-fn files_follow_a_moved_task_whose_created_was_corrected() {
+fn files_of_a_moved_task_whose_created_was_corrected_are_kept() {
     for outside in [false, true] {
         let fx = Fx::new();
         let mut old = "5.1.one".to_string();
@@ -17897,9 +17898,16 @@ fn files_follow_a_moved_task_whose_created_was_corrected() {
 
         let err = sync_b_after_a(&fx);
         assert!(!err.contains("note: dropped"), "{old}: {err}");
+        // Outside the status directories `created` is the only proof that the
+        // two folders are one task, so there the file stays where it was.
+        let dir = if outside {
+            old.as_str()
+        } else {
+            "done/5.1.one"
+        };
         for clone in [&fx.a, &fx.b] {
-            let moved = clone.join(".yman/done/5.1.one/f/x");
-            assert_eq!(fx.read(&moved), "late\n", "{old}");
+            let kept = clone.join(".yman").join(dir).join("f/x");
+            assert_eq!(fx.read(&kept), "late\n", "{old}");
         }
     }
 }
@@ -17974,5 +17982,118 @@ fn a_removed_task_does_not_give_its_files_to_a_closed_task_of_its_id() {
     for clone in [&fx.a, &fx.b] {
         assert!(clone.join(".yman/done/5.3.three/m.yml").exists());
         assert!(!clone.join(".yman/done/5.3.three/f/x").exists());
+    }
+}
+
+#[test]
+fn files_follow_a_moved_task_of_a_reused_id_whose_created_was_corrected() {
+    let fx = Fx::new();
+    fx.shared(|| reused_id(&fx));
+    born(&fx, &fx.a, "5.3.four", 5);
+    commit_by_hand(&fx, &fx.a);
+    fx.yman(&fx.a).args(["done", "3"]).assert().success();
+    fx.write(&fx.b.join(".yman/5.3.four/f/x"), "for four\n");
+
+    let err = sync_b_after_a(&fx);
+    assert!(!err.contains("note: dropped"), "{err}");
+    for clone in [&fx.a, &fx.b] {
+        let ydir = clone.join(".yman");
+        assert_eq!(fx.read(&ydir.join("done/5.3.four/f/x")), "for four\n");
+        assert!(!ydir.join("5.3.four").exists());
+    }
+}
+
+/// The base had the id once; the other task of it came from a side.
+#[test]
+fn files_of_a_hidden_task_do_not_reach_a_task_that_a_side_brought_in() {
+    let fx = Fx::new();
+    let mut old = String::new();
+    fx.shared(|| {
+        fx.v2_config(&fx.a);
+        fx.yman(&fx.a).args(["add", "three"]).assert().success();
+        old = archive_as(&fx, &fx.a, "1", UNUSABLE);
+        born(&fx, &fx.a, &old, 3);
+        commit_by_hand(&fx, &fx.a);
+    });
+    let ydir = fx.a.join(".yman");
+    std::fs::rename(ydir.join(&old), ydir.join(UNUSABLE).join("5.9.three")).unwrap();
+    fx.yman(&fx.a).args(["add", "mine"]).assert().success();
+    let mine = fx.task_rel(&fx.a, "10");
+    std::fs::rename(ydir.join(mine), ydir.join("5.1.mine")).unwrap();
+    born(&fx, &fx.a, "5.1.mine", 4);
+    commit_by_hand(&fx, &fx.a);
+    fx.write(&fx.b.join(".yman").join(&old).join("f/x"), "for three\n");
+
+    let err = sync_b_after_a(&fx);
+    assert!(!err.contains("note: moved"), "{err}");
+    assert!(!err.contains("note: dropped"), "{err}");
+    for clone in [&fx.a, &fx.b] {
+        let ydir = clone.join(".yman");
+        assert!(!ydir.join("5.1.mine/f/x").exists());
+        assert_eq!(fx.read(&ydir.join(&old).join("f/x")), "for three\n");
+    }
+}
+
+#[test]
+fn two_different_tasks_of_one_id_are_told_to_be_renamed_not_deleted() {
+    let fx = Fx::new();
+    fx.shared(|| {
+        reused_id(&fx);
+        let ydir = fx.a.join(".yman");
+        std::fs::create_dir_all(ydir.join("old tasks")).unwrap();
+        std::fs::rename(ydir.join("5.3.four"), ydir.join("old tasks/5.3.four")).unwrap();
+        commit_by_hand(&fx, &fx.a);
+    });
+    fx.yman(&fx.a).args(["add", "here"]).assert().success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+    fx.yman(&fx.b)
+        .args(["comment", "1", "-m", "there"])
+        .assert()
+        .success();
+
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains(&format!(
+            "duplicate task id 3: old tasks/5.3.four, {UNUSABLE}/5.3.three; they are different \
+             tasks, rename one folder to a free id, then: yman sync --continue"
+        )),
+        "{}",
+        stderr(&out)
+    );
+    let ydir = fx.b.join(".yman");
+    std::fs::rename(
+        ydir.join("old tasks/5.3.four"),
+        ydir.join("old tasks/5.30.four"),
+    )
+    .unwrap();
+    fx.yman(&fx.b)
+        .args(["sync", "--continue"])
+        .assert()
+        .success();
+    fx.yman(&fx.a).arg("sync").assert().success();
+    for clone in [&fx.a, &fx.b] {
+        assert!(fx.has_task(clone, "3") && fx.has_task(clone, "30"));
+    }
+}
+
+/// As above, but the task moved where a changed `created` proves nothing, so
+/// its file is neither moved nor dropped.
+#[test]
+fn a_file_stays_when_its_task_was_corrected_and_archived_outside() {
+    let fx = Fx::new();
+    fx.shared(|| reused_id(&fx));
+    let ydir = fx.a.join(".yman");
+    std::fs::rename(ydir.join("5.3.four"), ydir.join(UNUSABLE).join("5.3.four")).unwrap();
+    born(&fx, &fx.a, &format!("{UNUSABLE}/5.3.four"), 5);
+    commit_by_hand(&fx, &fx.a);
+    fx.write(&fx.b.join(".yman/5.3.four/f/x"), "for four\n");
+
+    let err = sync_b_after_a(&fx);
+    assert!(!err.contains("note: dropped"), "{err}");
+    for clone in [&fx.a, &fx.b] {
+        let ydir = clone.join(".yman");
+        assert_eq!(fx.read(&ydir.join("5.3.four/f/x")), "for four\n");
+        assert!(ydir.join(UNUSABLE).join("5.3.four/m.yml").exists());
     }
 }

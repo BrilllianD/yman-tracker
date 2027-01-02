@@ -198,13 +198,22 @@ fn check_resolved_tasks(ctx: &Context) -> Result<()> {
 /// This is the only thing that catches it. (A split made through yman also
 /// leaves markers in the kept `m.yml`, which the marker scan stops on first;
 /// a hand `git mv` leaves none.)
+///
+/// Two folders whose `created` differ are two tasks that got one id, as
+/// 0.16.0 could give it; deleting either would lose a task.
 fn duplicate_ids_gate(ctx: &Context) -> Result<()> {
     let mut seen: HashMap<String, String> = HashMap::new();
     for (parent, name, f) in task::task_dirs(&ctx.ydir)? {
         let rel = task::rel_of(parent.as_deref(), &name);
         if let Some(first) = seen.insert(f.id.clone(), rel.clone()) {
+            let advice = match (created_here(ctx, &first), created_here(ctx, &rel)) {
+                (Some(a), Some(b)) if a != b => {
+                    "they are different tasks, rename one folder to a free id"
+                }
+                _ => "delete one folder",
+            };
             return Err(MergePending::new(format!(
-                "duplicate task id {}: {first}, {rel}; delete one folder, then: \
+                "duplicate task id {}: {first}, {rel}; {advice}, then: \
                  yman sync --continue",
                 f.id
             ))
@@ -631,8 +640,8 @@ fn created_here(ctx: &Context, rel: &str) -> Option<DateTime<Utc>> {
 }
 
 /// Did the base give the id `id` to more than one folder, as 0.16.0 could?
-/// Only then does `created` have two tasks to tell apart; a person may also
-/// have corrected it.
+/// Between folders `find` sees, only then does `created` have two tasks to
+/// tell apart; a person may also have corrected it.
 fn reused(base: &[TreeFolder], id: &str) -> bool {
     base.iter()
         .filter(|f| f.id == id && (f.task || f.meta.is_some()))
@@ -640,10 +649,23 @@ fn reused(base: &[TreeFolder], id: &str) -> bool {
         > 1
 }
 
+/// When the tasks the folders of the id `id` held in a commit were created.
+/// An `m.yml` that does not parse adds nothing.
+fn born_under(ctx: &Context, folders: &[TreeFolder], id: &str) -> Result<Vec<DateTime<Utc>>> {
+    let mut born = Vec::new();
+    for oid in folders.iter().filter(|f| f.id == id).flat_map(|f| &f.meta) {
+        born.extend(created(&blob(ctx, oid)?));
+    }
+    Ok(born)
+}
+
 /// Do the files left in `old` belong to the task in `live`, a folder of the
 /// same id? Between two folders `find` sees, the id settles it unless the base
-/// had it twice and the two `created` differ. For any other pair (`proof`) the
-/// base must have had the `m.yml` in `old` and none in `live`, too.
+/// had it twice and `live` has the `created` of another of its folders; one
+/// the base did not have under the id was corrected by hand. For any other
+/// pair (`proof`) the two `created` must always be equal, since a side can
+/// bring in a second task of the id, and the base must have had the `m.yml` in
+/// `old` and none in `live`, too.
 fn same_task(
     ctx: &Context,
     base: Option<&str>,
@@ -661,13 +683,14 @@ fn same_task(
     if proof && base_meta(ctx, base, live)?.is_some() {
         return Ok(false);
     }
-    if !reused(&tree_folders(ctx, base)?, id) {
-        return Ok(true);
+    let (Some(was), Some(now)) = (created(&was), created_here(ctx, live)) else {
+        return Ok(!proof);
+    };
+    if was == now || proof {
+        return Ok(was == now);
     }
-    Ok(match (created(&was), created_here(ctx, live)) {
-        (Some(was), Some(now)) => was == now,
-        _ => !proof,
-    })
+    let folders = tree_folders(ctx, base)?;
+    Ok(!reused(&folders, id) || !born_under(ctx, &folders, id)?.contains(&now))
 }
 
 /// Git carries a file the other side added under a folder this side moved —
@@ -810,9 +833,12 @@ fn drop_deleted_remnants(ctx: &Context, base: &str, ours: &str, theirs: &str) ->
             // The id alone says which task it is.
             wanted = vec![None];
         }
-        if wanted.is_empty()
-            || !(lost(ctx, &our_folders, &rel, &id, &wanted)?
-                || lost(ctx, &their_folders, &rel, &id, &wanted)?)
+        if wanted.is_empty() {
+            continue;
+        }
+        let known = born_under(ctx, &base_folders, &id)?;
+        if !(lost(ctx, &our_folders, &rel, &id, &wanted, &known)?
+            || lost(ctx, &their_folders, &rel, &id, &wanted, &known)?)
         {
             continue;
         }
@@ -951,21 +977,24 @@ fn tree_folders(ctx: &Context, rev: &str) -> Result<Vec<TreeFolder>> {
 
 /// Is every task of `wanted`, all of the id `id`, gone from a side? Nothing is
 /// deleted on a guess, so these count as the task: an `m.yml` that does not
-/// parse, a `t.md` without `m.yml`, and any file the side kept in the folder
-/// `rel` itself, such as a draft that `rm` left there for the person.
+/// parse, one whose `created` is none of `known`, those the base had under the
+/// id (a person may have corrected it), a `t.md` without `m.yml`, and any file
+/// the side kept in the folder `rel` itself, such as a draft that `rm` left
+/// there for the person.
 fn lost(
     ctx: &Context,
     side: &[TreeFolder],
     rel: &str,
     id: &str,
     wanted: &[Option<DateTime<Utc>>],
+    known: &[DateTime<Utc>],
 ) -> Result<bool> {
     for f in side.iter().filter(|f| f.id == id) {
         let by_id_alone = f.task && wanted.contains(&None);
         let there = match &f.meta {
             _ if f.rel == rel || by_id_alone => true,
             Some(oid) => match created(&blob(ctx, oid)?) {
-                Some(c) => f.task && wanted.contains(&Some(c)),
+                Some(c) => f.task && (wanted.contains(&Some(c)) || !known.contains(&c)),
                 None => true,
             },
             None => f.md,

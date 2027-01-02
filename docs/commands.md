@@ -1652,11 +1652,13 @@ into the merge commit, in a clean merge and under `--continue` alike.
 
 0.16.0 gave some ids out twice, so an id does not always identify a task. Where
 the merge base had an id in more than one folder, two folders are the same task
-only when `created` in their `m.yml` is equal too; an `m.yml` that is missing or
-does not parse proves nothing. A folder in an outside directory
+only when `created` in their `m.yml` is equal too, or the receiving one has a
+`created` that no folder of that id had in the base, which a person corrected by
+hand; an `m.yml` that is missing or does not parse proves nothing. A folder in an outside directory
 ([storage.md §5](storage.md#closed-tasks-live-one-level-down)) that has no
-`m.yml`, or that is shadowed, is joined with another only when the base also had
-the `m.yml` of the folder to be emptied and none in the receiving one. Without
+`m.yml`, or that is shadowed, is joined with another only when `created` is
+equal, however often the base had the id, and the base had the `m.yml` of the
+folder to be emptied and none in the receiving one. Without
 that proof nothing is moved and the pair is not reported as split. A shadowed
 folder receives files only when no other folder of the id has an `m.yml`.
 
@@ -1671,7 +1673,7 @@ whose task the merge base had and one side no longer has, in any folder, is
 removed with `git rm`. The task is the one whose `m.yml` the base had in that
 folder, told apart as in the rejoin; where the base had none there, it is any
 task of that id, and one side must lack them all. An `m.yml` that does not
-parse, a folder with a `t.md` and no `m.yml`, and any file a side still has in
+parse, one whose `created` no folder of that id had in the base, a folder with a `t.md` and no `m.yml`, and any file a side still has in
 that very folder, such as a draft `rm` left there, count as the task still
 being there. A task created at the same moment under an id the base did not have
 may be the same one, renamed as the warning about a hidden task advises: then
@@ -1747,6 +1749,11 @@ with exit 3, and `sync` names the same pair on stderr when the merge fails:
 ```
 note: task 1 was closed to two different statuses; keep one of cancelled/5.1.fix-login, done/5.1.fix-login
 ```
+
+When `created` in the two `m.yml` differs, the folders are two tasks that got
+one id, and the message advises
+`they are different tasks, rename one folder to a free id` in place of
+`delete one folder`.
 
 The check runs on every sync merge, clean or resumed, before the merge is
 committed. The note fires only for folders that carry the task (`m.yml`) under two

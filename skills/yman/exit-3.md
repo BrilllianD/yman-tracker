@@ -10,6 +10,11 @@ continue. When both sides closed it through yman, `--continue` first refuses
 with `still unmerged` on the two `m.yml` copies: delete the unwanted folder,
 settle the kept `m.yml` (one value per key, no markers), then continue.
 
+When the message says `they are different tasks, rename one folder to a free id`
+instead of `delete one folder`, two tasks share the id: delete neither. Pick an
+id that no folder has and `yman log <id>` prints nothing for, rename one folder
+(`5.<id>.<slug>`), then continue.
+
 Any other failure once the merge has started ends
 `<cause>; the merge is still in progress; fix that, then: yman sync --continue
 (or: yman sync --abort)`, also exit 3 with no unmerged files: read the cause

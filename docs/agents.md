@@ -76,7 +76,7 @@ stdout carries data only. Errors (`error: ...`), warnings and notes go to stderr
     6  claim: the task is taken, nothing changed; pick another
 
 On 3: read stderr, the cause comes first. `yman status` names unmerged files: remove the markers. A no-marker file needs a side: `yman git checkout --ours|--theirs -- <file> && yman git add <file>`.
-With none, delete the folder the message names (`duplicate task id`, `task <id> is split`, `holds file(s)`), then `yman sync --continue` or `--abort`.
+With none, delete the folder the message names (`duplicate task id`, `task <id> is split`, `holds file(s)`), then `yman sync --continue` or `--abort`. If it says `different tasks`, rename one to a free id, delete neither.
 
 ## Cost and attribution
 
