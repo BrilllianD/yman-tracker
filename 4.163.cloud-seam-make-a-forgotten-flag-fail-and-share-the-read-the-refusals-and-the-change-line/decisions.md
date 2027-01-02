@@ -14,3 +14,11 @@ why: docs/commands.md and a test pin both today; printing a note changes visible
 evidence: measured: cloud_init_ignores_git_flags asserts exit 0 and empty stderr; docs/commands.md section 4
 result: open
 
+## 2027-01-02T16:32:52Z — Bronnikov Aleksandr
+
+phase: design
+decision: Plain yman init in cloud mode prints one note about the git-mode flags it ignores, as a task of its own
+why: silence hides that --hooks or --remote did nothing
+evidence: measured: owner's answer on 2027-01-02, all 23 points of the audit145 owner-questions note accepted
+result: keep
+
