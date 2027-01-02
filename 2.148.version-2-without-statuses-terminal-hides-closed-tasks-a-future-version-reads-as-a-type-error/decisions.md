@@ -54,3 +54,11 @@ why: The plan's planted defect for step 1 stayed green on it: its hand-made fold
 evidence: measured: red with the defect after the addition
 result: open
 
+## 2027-01-02T16:49:21Z — Bronnikov Aleksandr
+
+phase: -
+decision: The key check of S1b looks for each text in its task's own folder, not anywhere in the worktree, and the two tasks B only attaches to have no attachment before the edits
+why: A search of the whole worktree and a fixture where every task already had an f/ file both stayed green with bare folders not given to the merge repairs
+evidence: measured: with the earlier attachment git carried f/ by directory rename and the planted defect passed; without it the test fails with from-b[3] is not in done/5.3.title-3
+result: open
+
