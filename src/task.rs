@@ -620,7 +620,6 @@ fn scan_outside(dir: &Path, rel: &str, found: &mut Vec<TaskDir>, bare: &mut Vec<
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let dotted = rel.split('/').any(|p| p.starts_with('.'));
     for entry in entries.flatten() {
         if !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
@@ -629,10 +628,11 @@ fn scan_outside(dir: &Path, rel: &str, found: &mut Vec<TaskDir>, bare: &mut Vec<
         let path = entry.path();
         if let Some(folder) = FolderName::parse(&name) {
             let task = (Some(rel.to_string()), name, folder);
-            if !path.join(META_FILE).exists() {
-                bare.push(task);
-            } else if !dotted || meta_names_dir(&path, rel) {
+            let has_meta = path.join(META_FILE).exists();
+            if counts_as_task(Some(rel), has_meta, || read_meta(&path)) {
                 found.push(task);
+            } else if !has_meta {
+                bare.push(task);
             }
         } else if name != ".git" {
             scan_outside(&path, &format!("{rel}/{name}"), found, bare);
@@ -640,13 +640,36 @@ fn scan_outside(dir: &Path, rel: &str, found: &mut Vec<TaskDir>, bare: &mut Vec<
     }
 }
 
-/// Does the `m.yml` in `folder` hold a status that archives into `status_dir`?
-/// Empty and `.` parts do not survive the way from a status to a path.
-fn meta_names_dir(folder: &Path, status_dir: &str) -> bool {
-    let Ok(yml) = std::fs::read_to_string(folder.join(META_FILE)) else {
-        return false;
-    };
-    crate::yml::parse(&yml).is_ok_and(|meta| {
+/// Is a task-named folder in the directory `dir` a task? The rule of `scan`,
+/// for a folder on disk or in a commit: at the top level and in a usual
+/// directory the name is enough; in an outside one it takes an `m.yml`, which
+/// under a dot directory must name that directory as its status. `meta` reads
+/// the file, and is called only for that last test. `scan` also lets a task
+/// of the same id elsewhere hide an outside folder.
+pub fn counts_as_task(
+    dir: Option<&str>,
+    has_meta: bool,
+    meta: impl FnOnce() -> Option<String>,
+) -> bool {
+    match dir {
+        None => true,
+        Some(dir) if crate::config::is_status_dir_name(dir) => true,
+        Some(dir) => {
+            has_meta
+                && (!dir.split('/').any(|p| p.starts_with('.'))
+                    || meta().is_some_and(|yml| meta_names_dir(&yml, dir)))
+        }
+    }
+}
+
+fn read_meta(folder: &Path) -> Option<String> {
+    std::fs::read_to_string(folder.join(META_FILE)).ok()
+}
+
+/// Does this `m.yml` hold a status that archives into `status_dir`? Empty and
+/// `.` parts do not survive the way from a status to a path.
+fn meta_names_dir(yml: &str, status_dir: &str) -> bool {
+    crate::yml::parse(yml).is_ok_and(|meta| {
         meta.status
             .split('/')
             .filter(|p| !matches!(*p, "" | "."))
@@ -657,9 +680,9 @@ fn meta_names_dir(folder: &Path, status_dir: &str) -> bool {
 /// Is the folder's status the directory it is in, as for a task yman archived?
 pub fn status_names_dir(ydir: &Path, task: &TaskDir) -> bool {
     let (status_dir, name, _) = task;
-    status_dir
-        .as_deref()
-        .is_some_and(|d| meta_names_dir(&dir_of(ydir, Some(d), name), d))
+    status_dir.as_deref().is_some_and(|d| {
+        read_meta(&dir_of(ydir, Some(d), name)).is_some_and(|yml| meta_names_dir(&yml, d))
+    })
 }
 
 /// Name, on stderr, each task that a task of the same id hides.
@@ -1350,6 +1373,8 @@ mod tests {
             .unwrap();
         }
 
+        // A root user reads the directory whatever its mode.
+        let readable = std::fs::read_dir(ydir.join("no entry")).is_ok();
         let got = scan(ydir);
         #[cfg(unix)]
         {
@@ -1375,8 +1400,9 @@ mod tests {
         let mut rels = found(&got);
         want.sort();
         rels.sort();
-        // A root user reads the directory whatever its mode.
-        rels.retain(|r| !r.starts_with("no entry/"));
+        if readable {
+            rels.retain(|r| !r.starts_with("no entry/"));
+        }
         assert_eq!(rels, want);
         let bare: Vec<&str> = got.bare.iter().map(|(_, n, _)| n.as_str()).collect();
         assert_eq!(bare, ["5.24.bare"]);

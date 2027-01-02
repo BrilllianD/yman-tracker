@@ -48,8 +48,16 @@ fn warn_leftover(gone: &task::Task) {
     }
     if gone.dir().symlink_metadata().is_ok() {
         let rel = gone.rel();
+        // `scan` does not list a folder without `m.yml` in an outside
+        // directory.
+        let listed = task::counts_as_task(gone.status_dir.as_deref(), false, || None);
+        let broken = if listed {
+            ", so yman ls lists it as broken"
+        } else {
+            ""
+        };
         eprintln!(
-            "warning: {rel} still holds what git does not track, so yman ls lists it as broken; \
+            "warning: {rel} still holds what git does not track{broken}; \
              move out what you need and delete {rel} before the next yman sync"
         );
     }

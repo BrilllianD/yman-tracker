@@ -17440,3 +17440,367 @@ fn no_task_is_lost_under_an_unusable_status_name() {
         }
     }
 }
+
+const UNUSABLE: &str = "\u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}";
+
+/// Give the task at `rel` a `created` of its own. Tasks added within one
+/// second share it, and it is what tells two tasks of one id apart.
+fn born(fx: &Fx, clone: &std::path::Path, rel: &str, day: u8) {
+    let path = clone.join(".yman").join(rel).join("m.yml");
+    let yml: String = fx
+        .read(&path)
+        .lines()
+        .map(|l| {
+            if l.starts_with("created: ") {
+                format!("created: 2020-01-0{day}T00:00:00Z\n")
+            } else {
+                format!("{l}\n")
+            }
+        })
+        .collect();
+    fx.write(&path, &yml);
+}
+
+/// Commit what is in `.yman` by hand, as a person would.
+fn commit_by_hand(fx: &Fx, clone: &std::path::Path) {
+    fx.yman(clone).args(["git", "add", "-A"]).assert().success();
+    fx.yman(clone)
+        .args(["git", "commit", "-q", "-m", "by hand"])
+        .assert()
+        .success();
+}
+
+/// `four`, visible, reuses the id of `three`, which 0.16.0 archived under
+/// [`UNUSABLE`] and which is hidden behind it.
+fn reused_id(fx: &Fx) {
+    fx.v2_config(&fx.a);
+    for title in ["one", "two", "three", "four"] {
+        fx.yman(&fx.a).args(["add", title]).assert().success();
+    }
+    archive_as(fx, &fx.a, "3", UNUSABLE);
+    fx.yman(&fx.a)
+        .args(["git", "mv", "5.4.four", "5.3.four"])
+        .assert()
+        .success();
+    born(fx, &fx.a, &format!("{UNUSABLE}/5.3.three"), 3);
+    born(fx, &fx.a, "5.3.four", 4);
+    commit_by_hand(fx, &fx.a);
+    fx.yman(&fx.a)
+        .args(["comment", "3", "-m", "of four"])
+        .assert()
+        .success();
+}
+
+/// `a` publishes what it did, then `b` syncs and must succeed, as must a
+/// second sync of `a`. Returns what `b`'s sync said on stderr.
+fn sync_b_after_a(fx: &Fx) -> String {
+    fx.yman(&fx.a).arg("sync").assert().success();
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    fx.yman(&fx.a).arg("sync").assert().success();
+    stderr(&out)
+}
+
+#[test]
+fn a_removed_task_does_not_give_its_new_files_to_a_hidden_task_of_its_id() {
+    let fx = Fx::new();
+    fx.shared(|| reused_id(&fx));
+    fx.yman(&fx.a).args(["rm", "-f", "3"]).assert().success();
+    fx.write(&fx.b.join(".yman/5.3.four/f/x"), "for four\n");
+
+    let err = sync_b_after_a(&fx);
+    assert!(
+        err.contains("note: dropped 5.3.four: task 3 was removed on one side"),
+        "{err}"
+    );
+    for clone in [&fx.a, &fx.b] {
+        let three = clone.join(".yman").join(UNUSABLE).join("5.3.three");
+        assert!(three.join("m.yml").exists());
+        assert!(!three.join("f/x").exists());
+        assert!(!clone.join(".yman/5.3.four").exists());
+    }
+}
+
+#[test]
+fn a_hand_broken_task_is_not_moved_into_another_folder_of_its_id() {
+    for other in [format!("{UNUSABLE}/5.3.three"), "old copies/5.3.x".into()] {
+        let fx = Fx::new();
+        fx.shared(|| {
+            reused_id(&fx);
+            let hidden = fx.a.join(".yman").join(UNUSABLE).join("5.3.three");
+            let copy = fx.a.join(".yman").join(&other);
+            if hidden != copy {
+                std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+                std::fs::rename(&hidden, &copy).unwrap();
+                commit_by_hand(&fx, &fx.a);
+            }
+        });
+        let four = fx.b.join(".yman/5.3.four");
+        std::fs::remove_file(four.join("m.yml")).unwrap();
+        let there = files_under(&fx.b.join(".yman").join(&other));
+        let mine = files_under(&four);
+        fx.yman(&fx.a).args(["add", "unrelated"]).assert().success();
+
+        let err = sync_b_after_a(&fx);
+        assert!(
+            !err.contains("note: moved") && !err.contains("is split"),
+            "{other}: {err}"
+        );
+        assert_eq!(files_under(&four), mine, "{other}");
+        assert_eq!(
+            files_under(&fx.b.join(".yman").join(&other)),
+            there,
+            "{other}"
+        );
+    }
+}
+
+#[test]
+fn files_added_to_a_removed_hidden_task_do_not_reach_the_task_of_its_id() {
+    let fx = Fx::new();
+    fx.shared(|| reused_id(&fx));
+    let rel = format!("{UNUSABLE}/5.3.three");
+    fx.yman(&fx.a)
+        .args(["git", "rm", "-rq", "--", &rel])
+        .assert()
+        .success();
+    commit_by_hand(&fx, &fx.a);
+    fx.write(&fx.b.join(".yman").join(&rel).join("f/x"), "for three\n");
+
+    let err = sync_b_after_a(&fx);
+    assert!(!err.contains("note: moved"), "{err}");
+    assert!(
+        err.contains(&format!(
+            "note: dropped {rel}: task 3 was removed on one side"
+        )),
+        "{err}"
+    );
+    for clone in [&fx.a, &fx.b] {
+        assert!(!clone.join(".yman/5.3.four/f/x").exists());
+        assert!(!clone.join(".yman").join(&rel).exists());
+    }
+}
+
+/// git quotes such a name unless asked for NUL-separated paths.
+#[cfg(unix)]
+#[test]
+fn a_left_behind_file_with_a_quoted_name_follows_its_task() {
+    let fx = Fx::new();
+    fx.shared(|| {
+        fx.v2_config(&fx.a);
+        fx.yman(&fx.a).args(["add", "one"]).assert().success();
+        archive_as(&fx, &fx.a, "1", UNUSABLE);
+    });
+    fx.yman(&fx.a)
+        .args(["move", "1", "done"])
+        .assert()
+        .success();
+    let old = fx.b.join(".yman").join(UNUSABLE).join("5.1.one");
+    for name in ["a\"b.png", "c\\d.txt"] {
+        fx.write(&old.join("f").join(name), "by hand\n");
+    }
+
+    sync_b_after_a(&fx);
+    for clone in [&fx.a, &fx.b] {
+        for name in ["a\"b.png", "c\\d.txt"] {
+            assert!(
+                clone.join(".yman/done/5.1.one/f").join(name).exists(),
+                "{name}"
+            );
+        }
+    }
+}
+
+/// A folder that is not the removed task, though it has its id, does not
+/// keep the task's remnant alive.
+#[test]
+fn a_removal_wins_beside_a_folder_of_the_same_id() {
+    for case in [".trash", "notes", "hidden"] {
+        let fx = Fx::new();
+        fx.shared(|| {
+            if case == "hidden" {
+                reused_id(&fx);
+                return;
+            }
+            fx.v2_config(&fx.a);
+            fx.yman(&fx.a).args(["add", "one"]).assert().success();
+            if case == "notes" {
+                fx.write(&fx.a.join(".yman/notes/5.1.draft/draft.txt"), "draft\n");
+            }
+        });
+        let leaf = if case == "hidden" {
+            "5.3.four"
+        } else {
+            "5.1.one"
+        };
+        if case == ".trash" {
+            std::fs::create_dir_all(fx.a.join(".yman/.trash")).unwrap();
+            fx.yman(&fx.a)
+                .args(["git", "mv", "5.1.one", ".trash/5.1.x"])
+                .assert()
+                .success();
+            commit_by_hand(&fx, &fx.a);
+        } else if case == "notes" {
+            // `rm` refuses the id: `notes` is a status directory to yman.
+            fx.yman(&fx.a)
+                .args(["git", "rm", "-rq", "--", leaf])
+                .assert()
+                .success();
+            commit_by_hand(&fx, &fx.a);
+        } else {
+            fx.yman(&fx.a).args(["rm", "-f", "3"]).assert().success();
+        }
+        fx.write(&fx.b.join(".yman").join(leaf).join("f/a"), "late\n");
+
+        let err = sync_b_after_a(&fx);
+        assert!(
+            err.contains(&format!("note: dropped {leaf}: task ")),
+            "{case}: {err}"
+        );
+        assert!(!fx.b.join(".yman").join(leaf).exists(), "{case}");
+    }
+}
+
+#[test]
+fn a_task_named_folder_of_a_person_renumbers_nothing() {
+    let fx = Fx::new();
+    fx.shared_titles(&["one"]);
+    fx.write(
+        &fx.a.join(".yman/keep notes/5.2.draft/draft.txt"),
+        "draft\n",
+    );
+    fx.yman(&fx.b).args(["add", "two"]).assert().success();
+
+    fx.yman(&fx.a).arg("sync").assert().success();
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        !stdout(&out).contains("renumbered 2 ->"),
+        "{}",
+        stdout(&out)
+    );
+    assert!(fx.b.join(".yman/5.2.two/m.yml").exists());
+}
+
+#[test]
+fn a_task_named_folder_of_a_person_in_the_base_hides_no_collision() {
+    let fx = Fx::new();
+    fx.shared(|| {
+        fx.write(
+            &fx.a.join(".yman/keep notes/5.2.draft/draft.txt"),
+            "draft\n",
+        );
+    });
+    // Both clones give id 2 to a task, as clones that never saw the draft do.
+    for (clone, title) in [(&fx.a, "from-a"), (&fx.b, "from-b")] {
+        fx.yman(clone).args(["add", title]).assert().success();
+        let rel = fx.task_rel(clone, "3");
+        fx.yman(clone)
+            .args(["git", "mv", &rel, &format!("5.2.{title}")])
+            .assert()
+            .success();
+        commit_by_hand(&fx, clone);
+    }
+
+    fx.yman(&fx.a).arg("sync").assert().success();
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(stdout(&out).contains("renumbered 2 ->"), "{}", stdout(&out));
+}
+
+#[test]
+fn rm_of_a_task_outside_the_status_directories_does_not_promise_a_broken_listing() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.v2_config(&fx.a);
+    fx.yman(&fx.a).args(["add", "one"]).assert().success();
+    let rel = archive_as(&fx, &fx.a, "1", UNUSABLE);
+    let swap = fx.a.join(".yman").join(&rel).join(".t.md.swp");
+    fx.write(&swap, "vim swap\n");
+
+    let out = fx.yman(&fx.a).args(["rm", "-f", "1"]).output().unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "warning: {rel} still holds what git does not track; move out what you need and \
+             delete {rel} before the next yman sync\n"
+        )
+    );
+    assert!(swap.exists());
+}
+
+#[test]
+fn one_id_in_two_outside_directories_is_a_duplicate() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.v2_config(&fx.a);
+    fx.yman(&fx.a).args(["add", "one"]).assert().success();
+    let rel = archive_as(&fx, &fx.a, "1", UNUSABLE);
+    let copy = fx.a.join(".yman/old copies/5.1.x");
+    std::fs::create_dir_all(&copy).unwrap();
+    for file in ["t.md", "m.yml"] {
+        std::fs::copy(fx.a.join(".yman").join(&rel).join(file), copy.join(file)).unwrap();
+    }
+
+    let out = fx.yman(&fx.a).args(["show", "1"]).output().unwrap();
+    assert!(!out.status.success());
+    assert!(
+        stderr(&out).contains(&format!("duplicate task id 1: old copies/5.1.x, {rel}")),
+        "{}",
+        stderr(&out)
+    );
+}
+
+/// The other half: a status that `statuses.list` still names.
+#[test]
+fn a_task_under_an_unusable_status_that_is_still_listed_is_shown_with_it() {
+    let fx = Fx::new();
+    fx.yman(&fx.a).arg("init").assert().success();
+    fx.v2_config(&fx.a);
+    let config = fx.a.join(".yman/config.toml");
+    let listed = fx.read(&config).replace(
+        "\"cancelled\"]\ndefault",
+        "\"cancelled\", \"won't fix\"]\ndefault",
+    );
+    assert!(listed.contains("won't fix"), "{listed}");
+    fx.set_config(&fx.a, &listed);
+    fx.yman(&fx.a).args(["add", "one"]).assert().success();
+    archive_as(&fx, &fx.a, "1", "won't fix");
+
+    let out = fx
+        .yman(&fx.a)
+        .args(["ls", "--all", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert!(
+        stdout(&out).contains("\"status\":\"won't fix\""),
+        "{}",
+        stdout(&out)
+    );
+}
+
+/// A folder `scan` leaves out is nobody's task, so it need not load.
+#[test]
+fn a_folder_that_is_no_task_does_not_have_to_load_in_a_stopped_merge() {
+    let fx = Fx::new();
+    fx.shared_titles(&["one"]);
+    fx.write(&fx.a.join(".yman/.trash/5.22.gone/m.yml"), "nonsense\n");
+    for (clone, body) in [(&fx.a, "from A"), (&fx.b, "from B")] {
+        fx.write(
+            &clone.join(".yman/5.1.one/t.md"),
+            &format!("# one\n\n{body}\n"),
+        );
+    }
+    fx.yman(&fx.a).arg("sync").assert().success();
+    fx.yman(&fx.b).arg("sync").assert().code(3);
+    fx.write(&fx.b.join(".yman/5.1.one/t.md"), "# one\n\nfrom both\n");
+
+    let out = fx
+        .yman(&fx.b)
+        .args(["sync", "--continue"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", stderr(&out));
+}
