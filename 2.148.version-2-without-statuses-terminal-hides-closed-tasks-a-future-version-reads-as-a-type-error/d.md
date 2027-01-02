@@ -18,3 +18,7 @@ Correction: the merge commit on main is 4c474fe, not 9c65ddc (the merge had fail
 
 Reopened: closed by a subagent before the review and the merge; closes with the merge of slice S1b.
 
+## 2027-01-02T18:25:33Z — Bronnikov Aleksandr
+
+a424d32: yman refuses an unusable done status and names a future config version (S1); tasks that 0.16.0 archived under such a status are found again, and sync keeps their files with the right task (S1b)
+
