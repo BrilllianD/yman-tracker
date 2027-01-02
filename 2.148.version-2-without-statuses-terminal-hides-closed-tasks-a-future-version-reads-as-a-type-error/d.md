@@ -10,3 +10,7 @@ S1 of the #145 run: on it
 
 Correction: the merge commit on main is 4c474fe, not 9c65ddc (the merge had failed when the previous comment was written).
 
+## 2027-01-02T16:49:21Z — Bronnikov Aleksandr
+
+9e5099c: key check that every task under an unusable status name is accounted for (slice S1b, after f25f210)
+
