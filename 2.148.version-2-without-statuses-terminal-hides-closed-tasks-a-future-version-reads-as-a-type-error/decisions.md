@@ -30,3 +30,11 @@ why: A duplicate-id error would block the visible task, and renumbering would ne
 evidence: measured: add --status=готово followed by add gives the same id twice
 result: open
 
+## 2027-01-02T16:32:51Z — Bronnikov Aleksandr
+
+phase: design
+decision: Recovered tasks keep the status in their m.yml and stay open until yman move; a folder whose id a visible task uses stays hidden with a warning; hand-kept copies in a directory that is not a status are listed
+why: m.yml is the source of truth, and nothing is overwritten or given a new id without the person
+evidence: measured: owner's answer on 2027-01-02, all 23 points of the audit145 owner-questions note accepted
+result: keep
+
