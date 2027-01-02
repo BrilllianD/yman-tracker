@@ -14,3 +14,11 @@ why: yman never forces refs/tasks/main; commits between the converted one and th
 evidence: measured: prototype; git push --force-with-lease back to the converted commit, then retire, publishes the right address
 result: open
 
+## 2027-01-02T16:32:52Z — Bronnikov Aleksandr
+
+phase: design
+decision: retire compares the server's address as exact text and never replaces a wrong tombstone on origin; it names it and the person moves the ref back
+why: a wrong tombstone may be someone else's, and replacing it loses the only pointer
+evidence: measured: owner's answer on 2027-01-02, all 23 points of the audit145 owner-questions note accepted
+result: keep
+
