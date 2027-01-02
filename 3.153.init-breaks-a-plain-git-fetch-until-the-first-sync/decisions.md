@@ -22,3 +22,11 @@ why: the line breaks every plain git fetch while origin has no tracker
 evidence: measured: owner's answer on 2027-01-02, all 23 points of the audit145 owner-questions note accepted
 result: keep
 
+## 2027-01-02T16:32:51Z — Bronnikov Aleksandr
+
+phase: design
+decision: A refspec that cannot be updated gives a warning on stderr and does not change the exit code
+why: the next sync tries again and no task data depends on it
+evidence: measured: owner's answer on 2027-01-02, all 23 points of the audit145 owner-questions note accepted
+result: keep
+
