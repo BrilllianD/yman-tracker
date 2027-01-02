@@ -18097,3 +18097,43 @@ fn a_file_stays_when_its_task_was_corrected_and_archived_outside() {
         assert!(ydir.join(UNUSABLE).join("5.3.four/m.yml").exists());
     }
 }
+
+/// An `m.yml` that does not parse proves nothing where the base had the id
+/// twice: the file stays, and the stop does not advise deleting it.
+#[test]
+fn a_file_is_not_given_to_an_unreadable_task_of_a_reused_id() {
+    let fx = Fx::new();
+    fx.shared(|| reused_id(&fx));
+    fx.yman(&fx.a).args(["rm", "-f", "3"]).assert().success();
+    fx.yman(&fx.a)
+        .args(["move", "3", "done"])
+        .assert()
+        .success();
+    fx.write(&fx.a.join(".yman/done/5.3.three/m.yml"), "nonsense\n");
+    commit_by_hand(&fx, &fx.a);
+    fx.yman(&fx.a).arg("sync").assert().success();
+    fx.write(&fx.b.join(".yman/5.3.four/f/x"), "for four\n");
+
+    let out = fx.yman(&fx.b).arg("sync").output().unwrap();
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains(
+            "duplicate task id 3: 5.3.four, done/5.3.three; 5.3.four has no m.yml, move out what \
+             you need and delete it, then: yman sync --continue"
+        ),
+        "{}",
+        stderr(&out)
+    );
+    let ydir = fx.b.join(".yman");
+    assert_eq!(fx.read(&ydir.join("5.3.four/f/x")), "for four\n");
+    assert!(!ydir.join("done/5.3.three/f/x").exists());
+    // The command `exit-3.md` gives for finding a free id.
+    for (id, used) in [("3", true), ("77", false)] {
+        let spec = format!(":(glob)**/[0-9].{id}.*/**");
+        let log = fx.git(
+            &ydir,
+            &["log", "--oneline", "HEAD", "MERGE_HEAD", "--", &spec],
+        );
+        assert_eq!(!log.trim().is_empty(), used, "{id}: {log}");
+    }
+}

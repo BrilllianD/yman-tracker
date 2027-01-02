@@ -1753,7 +1753,8 @@ note: task 1 was closed to two different statuses; keep one of cancelled/5.1.fix
 When `created` in the two `m.yml` differs, the folders are two tasks that got
 one id, and the message advises
 `they are different tasks, rename one folder to a free id` in place of
-`delete one folder`.
+`delete one folder`. When only one of the two has an `m.yml`, it advises
+`<rel> has no m.yml, move out what you need and delete it`.
 
 The check runs on every sync merge, clean or resumed, before the merge is
 committed. The note fires only for folders that carry the task (`m.yml`) under two

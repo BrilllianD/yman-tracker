@@ -12,8 +12,15 @@ settle the kept `m.yml` (one value per key, no markers), then continue.
 
 When the message says `they are different tasks, rename one folder to a free id`
 instead of `delete one folder`, two tasks share the id: delete neither. Pick an
-id that no folder has and `yman log <id>` prints nothing for, rename one folder
-(`5.<id>.<slug>`), then continue.
+id for which this prints nothing, rename one folder (`5.<id>.<slug>`), then
+continue:
+
+```sh
+yman git log --oneline HEAD MERGE_HEAD -- ':(glob)**/[0-9].<id>.*/**'
+```
+
+When it says `<folder> has no m.yml, move out what you need and delete it`, that
+folder holds only files left behind: move them into the task they belong to.
 
 Any other failure once the merge has started ends
 `<cause>; the merge is still in progress; fix that, then: yman sync --continue

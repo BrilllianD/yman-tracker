@@ -200,17 +200,23 @@ fn check_resolved_tasks(ctx: &Context) -> Result<()> {
 /// a hand `git mv` leaves none.)
 ///
 /// Two folders whose `created` differ are two tasks that got one id, as
-/// 0.16.0 could give it; deleting either would lose a task.
+/// 0.16.0 could give it; deleting either would lose a task. A folder without
+/// `m.yml` beside one that has it may hold files of either.
 fn duplicate_ids_gate(ctx: &Context) -> Result<()> {
     let mut seen: HashMap<String, String> = HashMap::new();
     for (parent, name, f) in task::task_dirs(&ctx.ydir)? {
         let rel = task::rel_of(parent.as_deref(), &name);
         if let Some(first) = seen.insert(f.id.clone(), rel.clone()) {
+            let has_meta = |dir: &str| ctx.ydir.join(dir).join(task::META_FILE).exists();
             let advice = match (created_here(ctx, &first), created_here(ctx, &rel)) {
                 (Some(a), Some(b)) if a != b => {
-                    "they are different tasks, rename one folder to a free id"
+                    "they are different tasks, rename one folder to a free id".to_string()
                 }
-                _ => "delete one folder",
+                _ if has_meta(&first) != has_meta(&rel) => {
+                    let bare = if has_meta(&first) { &rel } else { &first };
+                    format!("{bare} has no m.yml, move out what you need and delete it")
+                }
+                _ => "delete one folder".to_string(),
             };
             return Err(MergePending::new(format!(
                 "duplicate task id {}: {first}, {rel}; {advice}, then: \
@@ -683,14 +689,19 @@ fn same_task(
     if proof && base_meta(ctx, base, live)?.is_some() {
         return Ok(false);
     }
-    let (Some(was), Some(now)) = (created(&was), created_here(ctx, live)) else {
-        return Ok(!proof);
-    };
-    if was == now || proof {
-        return Ok(was == now);
+    let (was, now) = (created(&was), created_here(ctx, live));
+    let equal = was.is_some() && was == now;
+    if equal || proof {
+        return Ok(equal);
     }
     let folders = tree_folders(ctx, base)?;
-    Ok(!reused(&folders, id) || !born_under(ctx, &folders, id)?.contains(&now))
+    if !reused(&folders, id) {
+        return Ok(true);
+    }
+    let (Some(_), Some(now)) = (was, now) else {
+        return Ok(false);
+    };
+    Ok(!born_under(ctx, &folders, id)?.contains(&now))
 }
 
 /// Git carries a file the other side added under a folder this side moved —
