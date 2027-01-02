@@ -9,11 +9,11 @@ Epic #145 (audit of 0.16.0), tasks #146-#166 plus #180, approved by the owner on
   Outline and constraints: `2027-01-01-audit145-outline.md` and `-outline-constraints.md` beside it.
 - Merged and pushed: S1, S2a, S9a, S8a, S12a (`main` = `cea7deb`). Closed: #149, #152, #159.
 - Claimed: #146 (S2b, S2c left), #148 (S1b), #162 (S9b task 1, S11), #163 (S12b-e).
-- Checkout: branch `fix/audit145-s1b-recovery` at `076a585`, clean, pushed. BASE_SHA of the slice: `cea7deb`.
+- Checkout: branch `fix/audit145-s1b-recovery` at `f573675`, clean, pushed. BASE_SHA of the slice: `cea7deb`.
 - Branch `fix/audit145-s9b-token` at `bddcb74`, pushed: task 2 done, task 1 (#155) not started.
 
 ## Unchecked results
-None. S1b: reviewer Approved, gate of `076a585` 8/8 (`~/work/yman-gate/s1b-run7`), accepted leftovers in
+None. S1b: reviewer Approved, gate of `f573675` 8/8 (`~/work/yman-gate/s1b-run7`), accepted leftovers in
 `/mem/projects/yman/runs/2027-01-01-audit145-s1b-recheck5.md`.
 
 ## Next steps
