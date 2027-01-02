@@ -1,5 +1,5 @@
 ## Now (2027-01-02)
-S1b is merged (`a424d32`, CI green), #148 is closed. S2b (#146) is being written by `implementer-claude`.
+S1b is merged (`a424d32`, CI green), #148 is closed. S2b (#146) is written and pushed (`3775b21`), its reviews are running.
 
 ## In progress
 Epic #145 (audit of 0.16.0), tasks #146-#166 plus #180, approved by the owner on 2027-01-01. Each slice merges into
@@ -9,16 +9,16 @@ Epic #145 (audit of 0.16.0), tasks #146-#166 plus #180, approved by the owner on
   Outline and constraints: `2027-01-01-audit145-outline.md` and `-outline-constraints.md` beside it.
 - Merged and pushed: S1, S2a, S9a, S8a, S12a, S1b (`main` = `a424d32`). Closed: #148, #149, #152, #159.
 - Claimed: #146 (S2b, S2c left), #162 (S9b task 1, S11), #163 (S12b-e).
-- Checkout: branch `fix/audit145-s2b-input`, BASE_SHA `a424d32`. Dispatched: Task 1 of the S2b plan.
+- Checkout: branch `fix/audit145-s2b-input`, BASE_SHA `a424d32`. Task 1 done: `3775b21`, pushed, gate 8/8.
 - Branch `fix/audit145-s9b-token` at `bddcb74`, pushed: task 2 done, task 1 (#155) not started.
 
 ## Unchecked results
-- S2b Task 1: report `/mem/projects/yman/runs/2027-01-01-audit145-s2b-task1-report.md`, one `fix:` commit on the branch, not
-  pushed by the implementer. If both are missing, the run was cut off: look at `git status` first.
+- S2b reviews over `a424d32..3775b21`, both started 2027-01-02. Codex writes
+  `/mem/projects/yman/runs/2027-01-01-audit145-s2b-second1.md`. The reviewer's final message is to be saved as
+  `2027-01-01-audit145-s2b-findings.md` beside it; if that file is missing, run the reviewer again.
 
 ## Next steps
-1. S2b: `sh ~/.claude/scripts/check-evidence report <report> <plan> 1`, full gate, push, then a `reviewer` and the second
-   review side by side, fix wave, re-review.
+1. S2b: check each `S<n>` against the code, one fix wave (`implementer-claude`), gate, push, one re-review.
 2. Merge S2b into `main` (message from a file), push, CI green, update the run index. #146 stays open for S2c.
    The auto mode check may refuse the merge call; the owner then allows it.
 3. Gate script for every slice: `bash ~/work/yman-gate/gate.sh /pro/tools/yman-tracker <log dir>` (about 40 s).
