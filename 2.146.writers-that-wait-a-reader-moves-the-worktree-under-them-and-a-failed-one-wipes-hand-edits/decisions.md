@@ -38,3 +38,11 @@ why: the folder in .yman would need the lock while the editor is open; a produce
 evidence: inferred: cloud add -e and comment -e already work this way with the same helpers
 result: open
 
+## 2027-01-02T16:32:51Z — Bronnikov Aleksandr
+
+phase: design
+decision: Piped text is not saved when the check after taking the lock fails; editor text is kept and its file is named
+why: the sender of a pipe still has the text, a person in an editor does not
+evidence: measured: owner's answer on 2027-01-02, all 23 points of the audit145 owner-questions note accepted
+result: keep
+
